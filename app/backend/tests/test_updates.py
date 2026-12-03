@@ -496,7 +496,7 @@ def test_ein_gebautes_abbild_liegt_bereit(monkeypatch):
     assert manifest.get_method() == "HEAD"
     assert manifest.get_header("Authorization") == "Bearer abc"
     assert "application/vnd.oci.image.index.v1+json" in manifest.get_header("Accept")
-    assert manifest.get_header("User-agent") == "satcortex"
+    assert "satcortex" not in manifest.get_header("User-agent")
     # Ueber Tor, wie die Versionsabfrage selbst.
     [proxy] = r.handler
     assert isinstance(proxy, urllib.request.ProxyHandler)

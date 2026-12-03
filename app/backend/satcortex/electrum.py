@@ -69,6 +69,11 @@ ABOS_HOECHSTENS = 20_000
 UNBEKANNT = -32601
 UNGUELTIG = -32602
 KNOTEN_LEHNT_AB = 2
+# Derselbe Code fuer "der Knoten dahinter antwortet nicht": ElectrumX nennt
+# beides DAEMON_ERROR. Gebraucht, solange das Kontobuch nie gelesen werden
+# konnte (electrumserver.Bestand) -- dann gibt es KEINE Antwort zu einem
+# Skripthash, statt einer falschen.
+KNOTEN_NICHT_BEREIT = 2
 # Weder JSON-RPC noch Electrum nennen einen Code fuer "zu viel"; -32000 ist
 # der Bereich der Implementierung.
 ZU_VIEL = -32000

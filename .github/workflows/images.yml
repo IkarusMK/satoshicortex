@@ -71,6 +71,19 @@ env:
   DOCKER_BUILD_SUMMARY: "false"
   BUILDX_METADATA_PROVENANCE: "disabled"
 
+# One run per ref at a time. Two runs for the same place -- the schedule and
+# a manual start on main, or the same tag pushed twice -- used to push the
+# same names at the same moment, and whichever finished last decided what
+# latest pointed at (review of 2026-12-02).
+#
+# Deliberately NOT one lock for everything: GitHub keeps only ONE waiting
+# run per group and cancels the one waiting before it. A single group could
+# therefore cancel the build of a release because the daily schedule and a
+# Renovate merge arrived while another build was running.
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
 # Nur Lesen fuer den ganzen Ablauf. Das Schreibrecht auf die Registry
 # bekommt ALLEIN der Auftrag, der wirklich schiebt (siehe "images" unten).
 #
@@ -303,6 +316,11 @@ jobs:
           # Lauf ausgefuehrt wird, auch fuer Installationshaken
           # fremder Pakete. Befund vom 22.09.2026.
           persist-credentials: false
+          # The whole history WITH the tags. Without them the checkout holds
+          # a single commit, "git describe" below found nothing and every
+          # image built outside a tag push was called "dev" -- the registry
+          # has a satcortex-tor:dev from exactly that (review of 2026-12-02).
+          fetch-depth: 0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
         with:
@@ -343,18 +361,20 @@ jobs:
           # suffix; that stays exactly as written there.
           LND_VERSION="$(grep -oE '^LND_VERSION=[^[:space:]]+' example.env | head -1 | cut -d= -f2)"
           # On demand, what was typed in applies. Without input it falls back
-          # to the usual source -- for our own images to the last tag, because
-          # "main" is useless as an image number.
-          PROJECT="${GITHUB_REF_NAME#v}"
-          case "$PROJECT" in
-            v[0-9]*|[0-9]*) : ;;
-            *) PROJECT="$(git describe --tags --abbrev=0 2>/dev/null || echo dev)"
-               PROJECT="${PROJECT#v}" ;;
-          esac
+          # to the usual source -- for our own images to the last release
+          # tag, because "main" is useless as an image number. And NEVER to
+          # "dev": until 2026-12-02 a missing tag quietly became exactly that.
           case "$NAME" in
             satcortex-bitcoind) TAG="$BITCOIN_VERSION" ;;
             satcortex-lnd)      TAG="$LND_VERSION" ;;
-            *)                  TAG="$PROJECT" ;;
+            *)
+              TAG="${GITHUB_REF_NAME#v}"
+              case "$TAG" in
+                [0-9]*) : ;;
+                *) TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*')" \
+                     || { echo "No release tag in this checkout -- refusing to name the image 'dev'"; exit 1; }
+                   TAG="${TAG#v}" ;;
+              esac ;;
           esac
           # NICHT als Ausdruck in die Schale eingesetzt: WUNSCH_VERSION
           # kommt aus einem
@@ -374,7 +394,27 @@ jobs:
             echo "New third-party version found: $TAG"
           fi
           test -n "$TAG" || { echo "No version for $NAME"; exit 1; }
+
+          # Our own images are built from the source of the release they are
+          # named after -- not from whatever main is today. On a tag push
+          # that is already the checkout; for the weekly Tor rebuild and a
+          # manual start it is not: satcortex:1.6.0 would otherwise have been
+          # overwritten with untested code from main (review of 2026-12-02).
+          # A number without a tag is refused instead of built from main.
+          # The images of Core and LND carry THEIR number and build from the
+          # Dockerfile on main, as before.
+          case "$NAME" in
+            satcortex|satcortex-tor)
+              TAG="${TAG#v}"
+              QUELLE="refs/tags/v$TAG"
+              git rev-parse --quiet --verify "$QUELLE^{commit}" >/dev/null \
+                || { echo "There is no tag v$TAG -- $NAME is only ever built from a release"; exit 1; }
+              git -c advice.detachedHead=false checkout --quiet "$QUELLE"
+              echo "Source: v$TAG" ;;
+          esac
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          # The commit the image really comes from, for its label.
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
           # The registry demands lowercase, github.repository_owner returns the
           # account's spelling (IkarusMK). Without this the build fails with
@@ -407,22 +447,37 @@ jobs:
           # So on a tag push: latest only for the HIGHEST release tag. If the
           # list cannot be read, the step fails -- loudly, instead of quietly
           # leaving latest where it was.
-          if [ "$EREIGNIS" = "workflow_dispatch" ] \
-             && [ -n "$WUNSCH_VERSION" ]; then
-            echo "also_latest=" >> "$GITHUB_OUTPUT"
-            echo "On demand with a fixed version: latest stays where it is."
-          elif [ "$REF_TYP" = "tag" ]; then
+          #
+          # REVIEW OF 2026-12-02: a manual start WITHOUT a version moved
+          # latest too -- for the app onto untested code from main, for Core
+          # and LND possibly back to an older number than the schedule had
+          # built. A manual start from a branch now never moves latest. (One
+          # started FROM a tag counts as that tag, as before.) The weekly Tor
+          # rebuild moves it only if it is the newest release.
+          latest_wenn_neueste() {   # the release number this build carries
             HOECHSTE="$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" \
                           --jq '.[].ref' \
                         | sed 's#^refs/tags/v##' \
                         | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)"
             test -n "$HOECHSTE" || { echo "Newest release tag unknown"; exit 1; }
-            if [ "${GITHUB_REF_NAME#v}" = "$HOECHSTE" ]; then
+            if [ "$1" = "$HOECHSTE" ]; then
               echo "also_latest=ghcr.io/$OWNER/$NAME:latest" >> "$GITHUB_OUTPUT"
             else
               echo "also_latest=" >> "$GITHUB_OUTPUT"
-              echo "$GITHUB_REF_NAME is not the newest release (v$HOECHSTE): latest stays where it is."
+              echo "v$1 is not the newest release (v$HOECHSTE): latest stays where it is."
             fi
+          }
+          if [ "$EREIGNIS" = "workflow_dispatch" ] \
+             && [ -n "$WUNSCH_VERSION" ]; then
+            echo "also_latest=" >> "$GITHUB_OUTPUT"
+            echo "On demand with a fixed version: latest stays where it is."
+          elif [ "$REF_TYP" = "tag" ]; then
+            latest_wenn_neueste "${GITHUB_REF_NAME#v}"
+          elif [ "$EREIGNIS" = "workflow_dispatch" ]; then
+            echo "also_latest=" >> "$GITHUB_OUTPUT"
+            echo "On demand from a branch: latest stays where it is."
+          elif [ "$NAME" = "satcortex" ] || [ "$NAME" = "satcortex-tor" ]; then
+            latest_wenn_neueste "$TAG"
           else
             echo "also_latest=ghcr.io/$OWNER/$NAME:latest" >> "$GITHUB_OUTPUT"
           fi
@@ -456,7 +511,7 @@ jobs:
             ${{ steps.ver.outputs.also_latest }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ steps.ver.outputs.revision }}
             org.opencontainers.image.licenses=Apache-2.0
           cache-from: type=gha
           cache-to: type=gha,mode=max

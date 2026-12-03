@@ -452,9 +452,10 @@ def hole(adresse: str, proxy: Optional[str] = None,
     """Einen Feed abrufen. Wirft Abgewiesen, wenn daraus nichts wird."""
     anfrage = urllib.request.Request(adresse, headers={
         "Accept": "application/rss+xml, application/atom+xml, text/xml, */*",
-        # Kein Kennzeichen, das den Betreiber wiedererkennbar macht. Ueber Tor
-        # waere ein individueller Name genau die Spur, die der Umweg vermeidet.
-        "User-Agent": "satcortex",
+        # Kein Kennzeichen, das Software oder Betreiber verraet. Ueber Tor
+        # waere ein eigener Name genau die Spur, die der Umweg vermeidet
+        # (siehe abweisung.BROWSERKENNUNG).
+        "User-Agent": abweisung.BROWSERKENNUNG,
     })
     try:
         with _oeffner(proxy).open(anfrage,

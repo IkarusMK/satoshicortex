@@ -219,11 +219,15 @@ def laden(knoten, name: str) -> None:
 
 
 def anmelden(knoten, schluessel: Schluessel, art: str, seit: int = 0,
-             zeitlimit: float = IMPORT_ZEITLIMIT_SEKUNDEN) -> str:
+             zeitlimit: float = IMPORT_ZEITLIMIT_SEKUNDEN,
+             bestaetigt_ab: Optional[int] = None) -> str:
     """Ein Konto als Nur-Lese-Wallet anmelden und seine Geschichte suchen.
 
     seit: Unix-Zeit, ab der gesucht wird. 0 heisst die ganze Kette --
     richtig, wenn niemand weiss, seit wann das Konto benutzt wird.
+    bestaetigt_ab: ab wann eine fruehere Suche nachweislich FERTIG wurde
+    (der Aufrufer hat importdescriptors erfolgreich zurueckkehren sehen).
+    None heisst: keine Suche ist bestaetigt.
     Kehrt erst zurueck, wenn Core fertig gesucht hat.
     """
     kette = knoten.ruf("getblockchaininfo").get("chain", "")
@@ -240,17 +244,23 @@ def anmelden(knoten, schluessel: Schluessel, art: str, seit: int = 0,
         if fehler.code != _WALLET_GIBT_ES_SCHON:
             raise
         laden(knoten, name)
-    # Sind die Deskriptoren schon da, ist das Konto schon angemeldet -- und
-    # durchsucht ab dem Zeitpunkt, den Core sich dazu gemerkt hat. Ein
-    # spaeteres oder gleiches Datum fuegt nichts hinzu. Ein FRUEHERES schon:
-    # aus dem Betrieb, 29.09.2026, fehlte sonst die aeltere Geschichte, und
-    # ein zweites Anmelden half nicht.
+    # Sind die Deskriptoren schon da, ist das Konto schon angemeldet. Ein
+    # FRUEHERES Datum fuegt Geschichte hinzu: aus dem Betrieb, 29.09.2026,
+    # fehlte sonst die aeltere, und ein zweites Anmelden half nicht.
+    #
+    # Ein gleiches oder spaeteres Datum fuegt nur dann nichts hinzu, wenn die
+    # Suche ab dort auch FERTIG wurde. Dass die Deskriptoren dastehen, sagt
+    # das nicht: Core legt sie an, BEVOR es sucht (DER BEFUND VOM
+    # 02.12.2026). Brach die Suche ab -- Core neu gestartet, Verbindung weg
+    # --, standen sie mit ihrem Datum da, und jedes weitere Anmelden kehrte
+    # hier sofort zurueck. Ob sie fertig wurde, weiss nur der Aufrufer.
     vorhanden = {d.get("desc", "").split("#")[0]: d for d in (
         knoten.ruf("listdescriptors", wallet=name) or {}).get("descriptors", [])}
-    if empfang in vorhanden and wechsel in vorhanden:
+    if (empfang in vorhanden and wechsel in vorhanden
+            and bestaetigt_ab is not None):
         bisher = min(int(vorhanden[d].get("timestamp") or 0)
                      for d in (empfang, wechsel))
-        if int(seit) >= bisher:
+        if int(seit) >= max(bisher, int(bestaetigt_ab)):
             return name
     # Der Bereich muss den bisherigen einschliessen: Core lehnt sonst ab,
     # sobald der Vorrat gewachsen ist ("new range must include current

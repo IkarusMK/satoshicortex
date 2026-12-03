@@ -19,7 +19,12 @@ SocksPort 0.0.0.0:9052 ExtendedErrors
 # Versionsabfrage ueber Tor schicken, OHNE eine zusaetzliche Abhaengigkeit:
 # Pythons Standardbibliothek spricht kein SOCKS, aber sehr wohl HTTP-Proxy.
 # Der Port wird nirgends auf dem Host veroeffentlicht.
-HTTPTunnelPort 0.0.0.0:9080
+#
+# IsolateDestAddr: jedes Ziel bekommt seinen eigenen Kreis. Ohne den Schalter
+# kamen Kurse, Nachrichten und Versionsabfrage alle aus DEMSELBEN
+# Ausgangsknoten -- fuer jeden, der mehrere dieser Anbieter sieht, das Profil
+# genau eines Knotens (Durchsicht vom 02.12.2026).
+HTTPTunnelPort 0.0.0.0:9080 IsolateDestAddr
 
 # KEIN Steuerport. Bis 0.62.0 stand hier einer, im ganzen Compose-Netz
 # erreichbar, damit bitcoind und LND ihre Onion-Dienste selbst anlegen

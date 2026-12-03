@@ -38,6 +38,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
+from . import abweisung
+
 log = logging.getLogger(__name__)
 
 # Zeitlimit je Versuch -- grosszuegig, weil der Weg ueber Tor geht.
@@ -408,8 +410,9 @@ def hole_versionen(proxy: Optional[str] = None,
     )
     anfrage = urllib.request.Request(projekt.quelle, headers={
         "Accept": "application/atom+xml",
-        # Kein Kennzeichen, das den Betreiber wiedererkennbar macht.
-        "User-Agent": "satcortex",
+        # Kein Kennzeichen, das Software oder Betreiber verraet (siehe
+        # abweisung.BROWSERKENNUNG).
+        "User-Agent": abweisung.BROWSERKENNUNG,
     })
 
     roh = None
@@ -499,7 +502,7 @@ def abbild_bereit(projekt: Projekt, version: Tuple[int, ...],
     oeffner = urllib.request.build_opener(
         urllib.request.ProxyHandler({"https": proxy, "http": proxy} if proxy else {})
     )
-    kopf = {"User-Agent": "satcortex"}
+    kopf = {"User-Agent": abweisung.BROWSERKENNUNG}
     letzter = ""
     for versuch in range(1, VERSUCHE + 1):
         schritt = "token"

@@ -5,6 +5,8 @@ import time
 from collections import namedtuple
 from pathlib import Path
 
+import threading
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -2262,6 +2264,14 @@ class LndVollstaendig(FakeLnd):
             if m == "ausbleiben":
                 from satcortex import lnd as lnd_modul
                 raise lnd_modul.Beschaeftigt("kein Wort innerhalb der Frist")
+            # Der Strom endet sauber (FIN), ohne Endergebnis -- etwa weil
+            # LND neu startet.
+            if m == "ende":
+                return
+            # Die Verbindung reisst mitten im Strom ab (RST).
+            if m == "abbruch":
+                from satcortex import lnd as lnd_modul
+                raise lnd_modul.NichtErreichbar("Connection reset by peer")
             yield m
         yield {"result": {"status": "SUCCEEDED", "value_sat": "1500",
                           "fee_sat": "2", "payment_preimage": "beleg",
@@ -5047,6 +5057,66 @@ def test_mit_beidem_richtig_wird_getilgt(client, lnd_da, tmp_path,
         "mit vorgetaeuschtem 'aus' darf gar nicht erst geloescht werden"
 
 
+# DER BEFUND VOM 02.12.2026: der Hintergrundlauf des Loeschens wartete, bis
+# lnd.zustand() "aus" sagte -- und zustand() sagt "aus" auch bei einem
+# ZEITLIMIT. Unmittelbar davor wird die Wallet zur Passwortpruefung
+# entsperrt; genau dann laedt LND den Kanalgraphen und antwortet langsam.
+# Ein zu langsames LND galt als verschwunden, und das rmtree lief neben einem
+# laufenden LND.
+
+def _tilgung_im_hintergrund(client, lnd_da, tmp_path, monkeypatch, danach):
+    """Die Tilgung durchlaufen lassen; nach der Pruefung im Handler meldet
+    /v1/state, was `danach` sagt. Gibt die Datei zurueck, die bleiben soll
+    oder nicht."""
+    from satcortex import api as api_modul
+    from satcortex import lnd as lnd_modul
+    _richte_ein(client)
+    lnd_da.stand = "LOCKED"
+    lnd_dir = tmp_path / "fast" / "lnd"
+    lnd_dir.mkdir(parents=True, exist_ok=True)
+    zeuge = lnd_dir / "wallet.db"
+    zeuge.write_text("meine wallet")
+    monkeypatch.setattr(api_modul, "WALLET_NEUSTART_FRIST", 1.0)
+    monkeypatch.setattr(api_modul, "WALLET_NEUSTART_TAKT", 0.05)
+    monkeypatch.setattr(api_modul, "TOR_NEUSTART_PAUSE_SEKUNDEN", 0.0)
+
+    echt = lnd_da.ruf
+    gefragt = {"n": 0}
+
+    def ruf(pfad, *a, **k):
+        if pfad == "/v1/state":
+            gefragt["n"] += 1
+            if gefragt["n"] > 1:          # die erste ist die im Handler
+                if danach == "zeitlimit":
+                    raise lnd_modul.Beschaeftigt("keine Antwort in 10 s")
+                if danach == "abgelehnt":
+                    raise lnd_modul.NichtErreichbar("Connection refused")
+        return echt(pfad, *a, **k)
+
+    lnd_da.ruf = ruf
+    assert _tilgung(client).status_code == 200
+    for faden in threading.enumerate():
+        if faden.name == "lnd-neustart":
+            faden.join(timeout=10)
+    return zeuge
+
+
+def test_ein_zu_langsames_lnd_gilt_nicht_als_gestoppt(client, lnd_da,
+                                                      tmp_path, monkeypatch):
+    """ROT vorher: die Wallet-Datei war weg, waehrend LND noch lief."""
+    zeuge = _tilgung_im_hintergrund(client, lnd_da, tmp_path, monkeypatch,
+                                    "zeitlimit")
+    assert zeuge.exists(), "geloescht, obwohl LND nur langsam antwortete"
+
+
+def test_ein_wirklich_gestopptes_lnd_wird_getilgt(client, lnd_da, tmp_path,
+                                                  monkeypatch):
+    """Die Gegenseite: die Verbindung wird abgelehnt -- dann ist LND weg."""
+    zeuge = _tilgung_im_hintergrund(client, lnd_da, tmp_path, monkeypatch,
+                                    "abgelehnt")
+    assert not zeuge.exists()
+
+
 def test_mit_auto_entsperren_laesst_sich_nicht_sperren(client, lnd_da,
                                                         tmp_path):
     """Mit Auto-Entsperren entsperrt LND sich beim Start selbst -- ein
@@ -6532,6 +6602,66 @@ def test_bleibt_die_antwort_aus_kommt_die_kennung_mit(client, lnd_voll,
     assert lnd_voll.gezahlt is not None
 
 
+# ── Ein Strom ohne Endergebnis ist kein Fehlschlag (02.12.2026) ─────────────
+#
+# DER BEFUND VOM 02.12.2026: endete LNDs Zahl-Strom ohne SUCCEEDED oder
+# FAILED -- sauber (FIN, etwa beim Neustart von LND), mit einer Fehlerzeile
+# oder durch einen Abriss --, meldete die Anwendung "gescheitert" (400) oder
+# "LND antwortet nicht" (503). Beides gibt den Knopf wieder frei. Die Zahlung
+# kann aber laufen: LND nimmt angefangene Zahlungen nach dem Neustart wieder
+# auf. Beim Umschichten entsteht jedes Mal eine NEUE Rechnung -- ein zweiter
+# Druck schichtet wirklich ein zweites Mal um.
+
+@pytest.mark.parametrize("ausgang", ["ende", "abbruch", "fehlerzeile"])
+def test_ohne_endergebnis_ist_die_zahlung_unklar_und_nicht_gescheitert(
+        client, lnd_voll, monkeypatch, ausgang):
+    """ROT vorher: 400 zahlung_gescheitert (ende, fehlerzeile) bzw. 503
+    lnd_antwortet_nicht (abbruch) -- der Knopf waere wieder frei gewesen."""
+    _kanalbereit(client, monkeypatch)
+    zeile = ({"error": {"code": 14, "message": "server shutting down"}}
+             if ausgang == "fehlerzeile" else ausgang)
+    lnd_voll.zahl_meldungen = [{"result": {"status": "IN_FLIGHT",
+                                           "payment_hash": "aa"}}, zeile]
+    a = client.post("/api/lightning/rechnung/zahlen", json={
+        "rechnung": "lnbc15u1abc", "pin": PIN})
+    assert a.status_code == 504, a.text
+    d = a.json()["detail"]
+    assert d["meldung"] == "zahlung_unklar"
+    assert d["kennung"] == "aa"
+
+
+@pytest.mark.parametrize("ausgang", ["ende", "abbruch", "fehlerzeile"])
+def test_ohne_endergebnis_ist_das_umschichten_unklar(client, lnd_voll,
+                                                     monkeypatch, ausgang):
+    """ROT vorher: 400 umschichten_gescheitert bzw. 503 -- und ein zweiter
+    Druck haette mit einer neuen Rechnung ein zweites Mal umgeschichtet."""
+    _kanalbereit(client, monkeypatch)
+    _ring(lnd_voll)
+    zeile = ({"error": {"code": 14, "message": "server shutting down"}}
+             if ausgang == "fehlerzeile" else ausgang)
+    lnd_voll.zahl_meldungen = [{"result": {"status": "IN_FLIGHT"}}, zeile]
+    a = client.post("/api/lightning/umschichten", json={
+        "von": "12345", "nach": KENNUNG66, "betrag": 20_000, "pin": PIN})
+    assert a.status_code == 504, a.text
+    d = a.json()["detail"]
+    assert d["meldung"] == "umschichten_unklar"
+    assert d["kennung"] == "cd" * 32
+
+
+def test_ein_endgueltiges_scheitern_bleibt_ein_scheitern(client, lnd_voll,
+                                                         monkeypatch):
+    """Die Gegenseite: FAILED heisst FAILED -- dann darf der Knopf frei sein."""
+    _kanalbereit(client, monkeypatch)
+    lnd_voll.zahl_meldungen = [
+        {"result": {"status": "IN_FLIGHT"}},
+        {"result": {"status": "FAILED",
+                    "failure_reason": "FAILURE_REASON_NO_ROUTE"}}, "ende"]
+    a = client.post("/api/lightning/rechnung/zahlen", json={
+        "rechnung": "lnbc15u1abc", "pin": PIN})
+    assert a.status_code == 400, a.text
+    assert a.json()["detail"]["meldung"] == "zahlung_gescheitert"
+
+
 def test_das_ergebnis_laesst_sich_ohne_pin_abwarten(client, lnd_voll,
                                                     monkeypatch):
     """Nur lesend: es wird zugehoert, bewegt wird nichts."""
@@ -7520,12 +7650,28 @@ ROUTING_KANAL = {"active": True, "peer_alias": "Alpha", "chan_id": "1001",
                  "local_balance": "3000000", "remote_balance": "2000000"}
 
 
+# Die eigene Seite des Routing-Kanals, wie GetChanInfo sie liefert.
+#
+# Seit dem 02.12.2026 setzt die Automatik nichts mehr, wenn LND die geltenden
+# Werte eines Kanals nicht nennt (siehe die Tests zu diesem Datum unten).
+# Bis dahin lieferte diese Attrappe fuer ROUTING_KANAL weder Gebuehrenbericht
+# noch Linie -- die Tests liefen also genau ueber die Ersatzwerte (Satz der
+# Automatik, Grundgebuehr 0, Zeitsperre 144), die der Befund betraf. Ein
+# echtes LND kennt seine eigenen Kanaele.
+ROUTING_LINIE = {
+    "node1_pub": ROUTING_KANAL["remote_pubkey"], "node2_pub": "02" + "ab" * 32,
+    "node2_policy": {"time_lock_delta": 80, "fee_base_msat": "0",
+                     "fee_rate_milli_msat": "150",
+                     "max_htlc_msat": "4950000000"}}
+
+
 @pytest.fixture
 def lnd_netzgraph(monkeypatch, tmp_path):
     from satcortex import api as api_modul
     knoten = LndMitNetzgraph()
     knoten.macaroons = tmp_path / "mac"
     knoten.macaroons.mkdir(parents=True, exist_ok=True)
+    knoten.linie = ROUTING_LINIE
     monkeypatch.setattr(api_modul.lnd, "Knoten", lambda **kw: knoten)
     return knoten
 
@@ -8207,6 +8353,146 @@ def test_die_kanalliste_zeigt_was_die_automatik_taete(client, lnd_netzgraph):
         "gebuehr": "fest", "hoechstbetrag": "fest", "stufe": 2,
         "wuerde_ppm": 125, "wuerde_hoechstbetrag_sat": 1_500_000,
         "zuletzt_s": None, "wartet": False, "misst_noch": True}
+
+
+# ── Was LND nicht nennt, wird nicht erfunden (02.12.2026) ───────────────────
+#
+# DER BEFUND VOM 02.12.2026: UpdateChannelPolicy setzt Satz, Grundgebuehr und
+# Zeitsperre immer zusammen. Nannte LND die geltenden Werte nicht
+# (Gebuehrenbericht und GetChanInfo unlesbar), setzte die Automatik
+# Ersatzwerte: den Satz der Automatik -- auch fuer einen Kanal auf "fest" --,
+# Grundgebuehr 0 und Zeitsperre 144. Die Steuerung je Kanal setzte beim
+# festen Hoechstbetrag sogar 0 ppm.
+
+def _gebuehrenwahl_setzen(client, wahl):
+    from satcortex import state as state_modul
+    state_modul.Ablage(str(client.tmp / "config")).merke_gebuehrenwahl(wahl)
+
+
+def _automatik_bereit(client, lnd_netzgraph, anteil=0.1):
+    _richte_ein(client)
+    _messreihe(client, [120, 130, 125, 140, 135, 128, 132, 138])
+    lnd_netzgraph.eigen = 40
+    lnd_netzgraph.kanaele_roh = [ROUTING_KANAL]
+    _fuellstaende(client, anteil=anteil, verfuegbar=500_000)
+    _messen(client)
+
+
+@pytest.mark.parametrize("gebuehr", ["fest", "automatik"])
+def test_ohne_geltende_werte_setzt_die_automatik_nichts(client, lnd_netzgraph,
+                                                       gebuehr):
+    """ROT vorher: bei "fest" kam der Satz der Automatik (375 ppm), bei
+    "automatik" Grundgebuehr 0 und Zeitsperre 144 -- Werte, die niemand
+    gewaehlt hatte."""
+    _automatik_bereit(client, lnd_netzgraph)
+    _gebuehrenwahl_setzen(client, {"kanaele": {
+        ROUTING_KANAL["channel_point"]: {"gebuehr": gebuehr,
+                                         "hoechstbetrag": "fuellstand"}}})
+    lnd_netzgraph.linie = None
+    lnd_netzgraph.faellt_aus = {"/v1/fees"}
+    ergebnis = client.app.state.gebuehren_nachziehen()
+    assert lnd_netzgraph.gebuehren is None, lnd_netzgraph.gebuehren
+    assert ergebnis["getan"] is False
+    assert ergebnis["grund"] == "linie_unlesbar"
+    # Und der Kanal bleibt faellig: beim naechsten Lauf wird es neu versucht.
+    eintrag = _wahl(client)["kanaele"][ROUTING_KANAL["channel_point"]]
+    assert not eintrag.get("zuletzt_s")
+
+
+def test_die_automatik_behaelt_grundgebuehr_und_zeitsperre(client,
+                                                          lnd_netzgraph):
+    """Die Gegenseite: was LND nennt, geht unveraendert wieder mit."""
+    _automatik_bereit(client, lnd_netzgraph)
+    lnd_netzgraph.linie = {**ROUTING_LINIE, "node2_policy": {
+        **ROUTING_LINIE["node2_policy"], "time_lock_delta": 40,
+        "fee_base_msat": "1000"}}
+    r = client.post("/api/lightning/gebuehrenautomatik", json={"automatik": True})
+    assert r.json()["getan"] is True, r.json()
+    gesetzt = lnd_netzgraph.gebuehren
+    assert gesetzt["time_lock_delta"] == 40
+    assert gesetzt["base_fee_msat"] == "1000"
+
+
+@pytest.mark.parametrize("wunsch", [
+    {"gebuehr": "automatik", "hoechstbetrag": "fest",
+     "hoechstbetrag_sat": 800_000},
+    {"gebuehr": "fest", "satz_ppm": 400, "hoechstbetrag": "fuellstand"},
+], ids=["fester-hoechstbetrag", "fester-satz-ohne-grundgebuehr"])
+def test_die_steuerung_erfindet_keine_werte(client, lnd_netzgraph, wunsch):
+    """ROT vorher: 200 -- mit 0 ppm beim festen Hoechstbetrag, und
+    Grundgebuehr 0 und Zeitsperre 144 beim festen Satz.
+
+    Der Gebuehrenbericht der Attrappe nennt diesen Kanal nicht, und eine
+    Linie gibt es nicht -- LND hat die Werte also nicht genannt."""
+    _richte_ein(client)
+    lnd_netzgraph.kanaele_roh = [ROUTING_KANAL]
+    lnd_netzgraph.linie = None
+    r = client.post("/api/lightning/kanal/steuerung", json={
+        "punkt": ROUTING_KANAL["channel_point"], **wunsch})
+    assert r.status_code == 502, r.text
+    assert r.json()["detail"]["meldung"] == "kz_werte_unlesbar"
+    assert lnd_netzgraph.gebuehren is None, lnd_netzgraph.gebuehren
+
+
+def test_was_der_mensch_angibt_braucht_lnd_nicht_zu_nennen(client,
+                                                          lnd_netzgraph):
+    """Satz und Grundgebuehr von Hand: dann fehlt nur die Zeitsperre -- und
+    die steht in der Linie. Dass der Gebuehrenbericht den Kanal nicht nennt,
+    haelt nichts auf."""
+    _richte_ein(client)
+    lnd_netzgraph.kanaele_roh = [ROUTING_KANAL]
+    r = client.post("/api/lightning/kanal/steuerung", json={
+        "punkt": ROUTING_KANAL["channel_point"], "gebuehr": "fest",
+        "satz_ppm": 400, "basis_msat": 500, "hoechstbetrag": "fuellstand"})
+    assert r.status_code == 200, r.text
+    gesetzt = lnd_netzgraph.gebuehren
+    assert (gesetzt["fee_rate_ppm"], gesetzt["base_fee_msat"],
+            gesetzt["time_lock_delta"]) == (400, "500", 80)
+
+
+def test_der_hintergrund_ueberschreibt_keine_handeinstellung(client,
+                                                            lnd_netzgraph):
+    """ROT vorher: der Hintergrundlauf las die Wahl am Anfang, setzte danach
+    bei LND den Satz der Automatik und schrieb seine alte Kopie zurueck --
+    der Kanal, den jemand inzwischen auf "fest" gestellt hatte, stand
+    danach wieder auf Automatik, mit dem Satz der Automatik bei LND."""
+    import threading as faeden
+    _automatik_bereit(client, lnd_netzgraph)
+    _gebuehrenwahl_setzen(client, {"automatik": True})
+    drin, los = faeden.Event(), faeden.Event()
+    echt = lnd_netzgraph.ruf
+    gesetzt = []
+
+    def ruf(pfad, macaroon="readonly", daten=None, zeitlimit=None):
+        if pfad.split("?")[0] == "/v1/chanpolicy":
+            if not gesetzt:
+                gesetzt.append("hintergrund")
+                drin.set()
+                los.wait(timeout=10)
+            else:
+                gesetzt.append("hand")
+        return echt(pfad, macaroon, daten, zeitlimit)
+
+    lnd_netzgraph.ruf = ruf
+    hintergrund = faeden.Thread(target=client.app.state.gebuehren_nachziehen)
+    hintergrund.start()
+    assert drin.wait(timeout=10)
+    antworten = []
+    hand = faeden.Thread(target=lambda: antworten.append(client.post(
+        "/api/lightning/kanal/steuerung", json={
+            "punkt": ROUTING_KANAL["channel_point"], "gebuehr": "fest",
+            "satz_ppm": 777, "basis_msat": 0, "hoechstbetrag": "fest",
+            "hoechstbetrag_sat": 800_000})))
+    hand.start()
+    hand.join(timeout=1.0)           # vorher war sie hier schon fertig
+    los.set()
+    hintergrund.join(timeout=10)
+    hand.join(timeout=10)
+    assert antworten and antworten[0].status_code == 200, antworten
+    assert gesetzt == ["hintergrund", "hand"]
+    assert lnd_netzgraph.gebuehren["fee_rate_ppm"] == 777
+    eintrag = _wahl(client)["kanaele"][ROUTING_KANAL["channel_point"]]
+    assert eintrag["gebuehr"] == "fest"
 
 
 def test_der_ertrag_je_kanal(client, lnd_netzgraph):

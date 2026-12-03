@@ -232,7 +232,8 @@ def test_eine_schon_vorhandene_wallet_wird_nur_geladen():
     """Dasselbe Konto noch einmal: Core lehnt einen zweiten Import ab, weil
     der Vorrat inzwischen gewachsen ist ("new range must include current
     range = [0,1003]" -- an der Regtest-Kette gefunden, 28.09.2026). Sind
-    die Deskriptoren schon da, wird also nur geladen."""
+    die Deskriptoren schon da UND ist die Suche ueber die ganze Kette
+    bestaetigt fertig (seit 02.12.2026), wird also nur geladen."""
     empfang, wechsel = lesewallet.deskriptoren(TPUB_SCHLUESSEL.normiert, "wpkh")
     core = _core_zum_anmelden(
         createwallet=rpc.RpcFehler("Database already exists.", -4),
@@ -241,7 +242,7 @@ def test_eine_schon_vorhandene_wallet_wird_nur_geladen():
             {"desc": empfang + "#abcdefgh", "active": True, "range": [0, 1003]},
             {"desc": wechsel + "#abcdefgh", "active": True, "range": [0, 1001]},
         ]})
-    lesewallet.anmelden(core, TPUB_SCHLUESSEL, "wpkh")
+    lesewallet.anmelden(core, TPUB_SCHLUESSEL, "wpkh", bestaetigt_ab=0)
     assert core.gerufen("loadwallet")
     assert not core.gerufen("importdescriptors")
 
@@ -285,10 +286,28 @@ def test_ohne_datum_heisst_auch_beim_zweiten_mal_die_ganze_kette():
 @pytest.mark.parametrize("seit", [1_700_000_000, 1_800_000_000])
 def test_ein_gleiches_oder_spaeteres_datum_sucht_nicht_noch_einmal(seit):
     """Was schon durchsucht ist, bleibt durchsucht -- ein spaeteres Datum
-    kann nichts hinzufuegen."""
+    kann nichts hinzufuegen. "Durchsucht" heisst seit dem 02.12.2026: die
+    Anwendung hat die Suche ab diesem Datum fertig werden SEHEN."""
     core, _e, _w = _core_mit_vorhandenem_konto(1_700_000_000)
-    lesewallet.anmelden(core, TPUB_SCHLUESSEL, "wpkh", seit=seit)
+    lesewallet.anmelden(core, TPUB_SCHLUESSEL, "wpkh", seit=seit,
+                        bestaetigt_ab=1_700_000_000)
     assert not core.gerufen("importdescriptors")
+
+
+@pytest.mark.parametrize("bestaetigt_ab", [None, 1_800_000_000])
+def test_eine_nicht_bestaetigte_suche_wird_wiederholt(bestaetigt_ab):
+    """DER BEFUND VOM 02.12.2026: Core legt die Deskriptoren an, BEVOR es
+    sucht. Brach die Suche ab (Core neu gestartet), standen sie mit ihrem
+    Datum da -- und jedes weitere Anmelden mit demselben Datum kehrte sofort
+    zurueck. Der Rat in der Oberflaeche ("abmelden und wieder anmelden")
+    aenderte nichts.
+
+    ROT vorher: kein importdescriptors."""
+    core, _e, _w = _core_mit_vorhandenem_konto(1_700_000_000)
+    lesewallet.anmelden(core, TPUB_SCHLUESSEL, "wpkh", seit=1_700_000_000,
+                        bestaetigt_ab=bestaetigt_ab)
+    [(params, _wallet)] = core.gerufen("importdescriptors")
+    assert all(d["timestamp"] == 1_700_000_000 for d in params[0])
 
 
 def test_der_vorrat_wird_ausdruecklich_angegeben():

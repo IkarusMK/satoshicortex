@@ -417,3 +417,114 @@ def test_eine_unbrauchbare_heimnetz_adresse_wird_abgewiesen(betrieb, host):
     with pytest.raises(lesewallet.SchluesselFehler) as fehler:
         betrieb.heimnetz_host_setzen(host)
     assert fehler.value.schluessel == "el_heim_host_ungueltig"
+
+
+
+# ── Eine abgebrochene Suche ist keine fertige (02.12.2026) ──────────────────
+#
+# Mit dem ECHTEN lesewallet.anmelden und einem Core, der sich merkt, was
+# importiert wurde: Core legt die Deskriptoren an, bevor es sucht.
+
+class SuchCore:
+    def __init__(self):
+        self.wallets = {}
+        self.importe = []
+        self.abbrechen = 0
+        self.halt = None             # ein Event: die Suche haengt bis dahin
+
+    def ruf(self, methode, *params, zeitlimit=None, wallet=None):
+        if methode == "getblockchaininfo":
+            return {"chain": "regtest"}
+        if methode == "createwallet":
+            if params[0] in self.wallets:
+                raise rpc.RpcFehler("Database already exists.", -4)
+            self.wallets[params[0]] = {}
+            return {"name": params[0]}
+        if methode == "loadwallet":
+            raise rpc.RpcFehler("already loaded", -35)
+        if methode == "listdescriptors":
+            return {"descriptors": [
+                {"desc": d + "#abcdefgh", "timestamp": t, "range": [0, 999]}
+                for d, t in self.wallets.get(wallet, {}).items()]}
+        if methode == "getdescriptorinfo":
+            return {"descriptor": params[0] + "#abcdefgh"}
+        if methode == "importdescriptors":
+            for a in params[0]:
+                self.wallets[wallet][a["desc"].split("#")[0]] = a["timestamp"]
+            self.importe.append(wallet)
+            if self.halt is not None:
+                self.halt.wait(5)
+            if self.abbrechen:
+                self.abbrechen -= 1
+                raise rpc.NichtErreichbar("Verbindung weg -- Core startet neu")
+            return [{"success": True} for _ in params[0]]
+        if methode == "getwalletinfo":
+            return {"scanning": False}
+        if methode == "unloadwallet":
+            return {}
+        return None
+
+    def stapel(self, aufrufe, zeitlimit=None, wallet=None):
+        return [self.ruf(m, *p, wallet=wallet) for m, p in aufrufe]
+
+
+def _echter_betrieb(tmp_path, core, zustand=None):
+    zustand = zustand or Ablage(str(tmp_path / "zustand"))
+    return electrumbetrieb.Betrieb(lambda: core, zustand,
+                                   str(tmp_path / "electrum"), version="test",
+                                   host="127.0.0.1", port=0)
+
+
+def _konto(b, wallet):
+    return next(k for k in b.lage()["konten"] if k["wallet"] == wallet)
+
+
+@pytest.mark.parametrize("vorher_abmelden", [True, False])
+def test_nach_einer_abgebrochenen_suche_wird_wirklich_neu_gesucht(
+        tmp_path, vorher_abmelden):
+    """ROT vorher: ein einziges importdescriptors -- das zweite Anmelden
+    sah die Deskriptoren und kehrte sofort zurueck."""
+    core = SuchCore()
+    core.abbrechen = 1
+    b = _echter_betrieb(tmp_path, core)
+    wallet = b.konto_anmelden(VPUB, None, "BitBox", None)["wallet"]
+    _fertig(b)
+    assert _konto(b, wallet)["fehler"] == "el_suche_gescheitert"
+    if vorher_abmelden:
+        b.konto_abmelden(wallet)
+    b.konto_anmelden(VPUB, None, "BitBox", None)
+    _fertig(b)
+    assert core.importe == [wallet, wallet]
+    assert _konto(b, wallet)["fehler"] is None
+
+
+def test_eine_fertige_suche_wird_gemerkt_und_nicht_wiederholt(tmp_path):
+    core = SuchCore()
+    b = _echter_betrieb(tmp_path, core)
+    wallet = b.konto_anmelden(VPUB, None, "BitBox", "2026-01-01")["wallet"]
+    _fertig(b)
+    konto = _konto(b, wallet)
+    assert konto["gesucht_ab"] == 1_767_225_600 and "suche_offen" not in konto
+    b.konto_anmelden(VPUB, None, "BitBox", "2026-01-01")
+    _fertig(b)
+    assert core.importe == [wallet]
+
+
+def test_ein_neustart_mitten_in_der_suche_wird_gemeldet(tmp_path):
+    """ROT vorher: nach dem Neustart stand das Konto ohne jeden Hinweis da
+    -- mit dem, was Core bis zum Abbruch gefunden hatte."""
+    core = SuchCore()
+    core.halt = threading.Event()
+    zustand = Ablage(str(tmp_path / "zustand"))
+    vorher = _echter_betrieb(tmp_path, core, zustand)
+    wallet = vorher.konto_anmelden(VPUB, None, "BitBox", None)["wallet"]
+    for _ in range(100):
+        if core.importe:
+            break
+        threading.Event().wait(0.01)
+    # Die Anwendung startet neu, waehrend die Suche laeuft.
+    nachher = _echter_betrieb(tmp_path, core, zustand)
+    asyncio.run(nachher.beim_start())
+    assert _konto(nachher, wallet)["fehler"] == "el_suche_unterbrochen"
+    core.halt.set()
+    _fertig(vorher)

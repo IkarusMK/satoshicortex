@@ -122,8 +122,9 @@ def _oeffner(proxy: Optional[str]):
 def _hole_json(adresse: str, proxy: Optional[str]) -> Dict:
     anfrage = urllib.request.Request(adresse, headers={
         "Accept": "application/json",
-        # Kein Kennzeichen, das den Betreiber wiedererkennbar macht.
-        "User-Agent": "satcortex",
+        # Kein Kennzeichen, das Software oder Betreiber verraet (siehe
+        # abweisung.BROWSERKENNUNG).
+        "User-Agent": abweisung.BROWSERKENNUNG,
     })
     try:
         with _oeffner(proxy).open(anfrage,

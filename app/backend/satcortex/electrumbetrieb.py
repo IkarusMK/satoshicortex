@@ -59,6 +59,10 @@ def heimnetz_host_pruefen(host: str) -> str:
 # Ein Konto, dessen Wallet es in Core nicht gibt: seine Anmeldung wurde nie
 # fertig -- die Anwendung startete neu, waehrend es auf seine Suche wartete.
 UNTERBROCHEN = "el_unterbrochen"
+# Die Anwendung wurde neu gestartet, waehrend eine Suche lief. Ob Core sie
+# zu Ende gebracht hat, weiss niemand -- das Konto wird weiter gelesen, aber
+# die Suche gilt nicht als fertig (BEFUND VOM 02.12.2026).
+SUCHE_UNTERBROCHEN = "el_suche_unterbrochen"
 
 
 class _Vertreter:
@@ -87,6 +91,12 @@ def _seit_lesen(seit: Optional[str]) -> int:
         raise lesewallet.SchluesselFehler("el_datum")
     return int(datetime.datetime(tag.year, tag.month, tag.day,
                                  tzinfo=datetime.timezone.utc).timestamp())
+
+
+def _ersetzt(konten: List[Dict], konto: Dict) -> List[Dict]:
+    """Eine neue Liste, in der das Konto mit derselben Wallet ersetzt ist."""
+    return [konto if k.get("wallet") == konto["wallet"] else k
+            for k in konten]
 
 
 class Betrieb:
@@ -176,35 +186,44 @@ class Betrieb:
             if wallet in self._suchend:
                 return {"wallet": wallet}       # sucht schon oder wartet
             konten = self._konten()
-            if not any(k.get("wallet") == wallet for k in konten):
+            konto = next((k for k in konten if k.get("wallet") == wallet),
+                         None)
+            if konto is None:
                 if len(konten) >= KONTEN_HOECHSTENS:
                     raise lesewallet.SchluesselFehler("el_zu_viele")
-                konten.append({
-                    "wallet": wallet, "name": name, "art": art,
-                    "angelegt": datetime.datetime.now(
-                        datetime.timezone.utc).isoformat()})
-                self._merken(konten)
+                konto = {"wallet": wallet, "name": name, "art": art,
+                         "angelegt": datetime.datetime.now(
+                             datetime.timezone.utc).isoformat()}
+                konten = konten + [konto]
+            # Vermerkt, BEVOR gesucht wird: startet die Anwendung mittendrin
+            # neu, sieht beim_start, dass diese Suche nie fertig wurde.
+            bestaetigt = konto.get("gesucht_ab")
+            self._merken(_ersetzt(konten, {**konto, "suche_offen": True}))
             self._suchend.add(wallet)
             self._fehler.pop(wallet, None)
 
         faden = threading.Thread(
-            target=self._suchen, args=(schluessel, art, zeit, wallet),
+            target=self._suchen,
+            args=(schluessel, art, zeit, wallet, bestaetigt),
             name=f"electrum-anmelden-{wallet[-6:]}", daemon=True)
         self._faeden = [f for f in self._faeden if f.is_alive()] + [faden]
         faden.start()
         return {"wallet": wallet}
 
-    def _suchen(self, schluessel, art: str, zeit: int, wallet: str) -> None:
+    def _suchen(self, schluessel, art: str, zeit: int, wallet: str,
+                bestaetigt: Optional[int] = None) -> None:
+        fertig_ab: Optional[int] = None
         try:
             with self._suche:
                 with self._sperre:
                     self._aktiv = wallet
                 try:
                     lesewallet.anmelden(self.knoten, schluessel, art,
-                                        seit=zeit)
+                                        seit=zeit, bestaetigt_ab=bestaetigt)
                 finally:
                     with self._sperre:
                         self._aktiv = None
+            fertig_ab = zeit
             log.info("Electrum: Konto %s angemeldet", wallet)
         except lesewallet.SchluesselFehler as fehler:
             with self._sperre:
@@ -220,8 +239,27 @@ class Betrieb:
         finally:
             with self._sperre:
                 self._suchend.discard(wallet)
+                self._suche_beenden(wallet, fertig_ab)
             self._bestand.veraltet()
             self.anstossen()
+
+    def _suche_beenden(self, wallet: str, fertig_ab: Optional[int]) -> None:
+        """Den Vermerk "suche_offen" loeschen und, wenn die Suche FERTIG
+        wurde, merken, ab wann das Konto durchsucht ist. Unter _sperre.
+
+        Eine gescheiterte Suche laesst gesucht_ab, wie es war: das naechste
+        Anmelden mit demselben Datum sucht dann wirklich noch einmal.
+        """
+        konten = self._konten()
+        konto = next((k for k in konten if k.get("wallet") == wallet), None)
+        if konto is None:
+            return                      # waehrenddessen abgemeldet
+        neu = {k: v for k, v in konto.items() if k != "suche_offen"}
+        if fertig_ab is not None:
+            bisher = konto.get("gesucht_ab")
+            neu["gesucht_ab"] = (fertig_ab if bisher is None
+                                 else min(int(bisher), fertig_ab))
+        self._merken(_ersetzt(konten, neu))
 
     def konto_abmelden(self, wallet: str) -> None:
         """Nur, was hier angemeldet wurde -- nie eine fremde Wallet."""
@@ -291,6 +329,14 @@ class Betrieb:
         """Nach einem Neustart der Anwendung: jedes Konto nachsehen -- auch
         bei ausgeschaltetem Dienst, damit die Liste stimmt --, dann an, wenn
         er an war."""
+        with self._sperre:
+            for konto in self._konten():
+                wallet = konto.get("wallet")
+                if (wallet and konto.get("suche_offen")
+                        and wallet not in self._suchend):
+                    log.warning("Electrum: die Suche fuer %s wurde durch "
+                                "einen Neustart unterbrochen", wallet)
+                    self._fehler[wallet] = SUCHE_UNTERBROCHEN
         for wallet in self.wallets():
             try:
                 self._fehlt(wallet)

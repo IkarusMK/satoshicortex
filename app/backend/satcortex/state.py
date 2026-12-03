@@ -266,7 +266,10 @@ class Ablage:
         self.speichern(e)
 
     # Was von einem angemeldeten Konto festgehalten wird -- und nichts sonst.
-    KONTOFELDER = ("wallet", "name", "art", "angelegt")
+    # gesucht_ab: ab wann eine Suche nachweislich fertig wurde; suche_offen:
+    # eine Suche lief, als zuletzt gespeichert wurde (02.12.2026).
+    KONTOFELDER = ("wallet", "name", "art", "angelegt", "gesucht_ab",
+                   "suche_offen")
 
     def merke_electrumwahl(self, wahl: Dict) -> None:
         """Den Electrum-Schalter und die Konten festhalten -- ohne Schluessel."""

@@ -660,6 +660,41 @@ def test_zweimal_kanal_oeffnen_fuehrt_nur_einmal_aus(roh, lnd_da,
     assert len(aufrufe) == 1
 
 
+def _rechnung_gelesen(monkeypatch):
+    monkeypatch.setattr(lnd, "rechnung_lesen", lambda *a, **k: {
+        "offener_betrag": False, "betrag": 1000, "rechnung": "lnbcrt1x",
+        "kennung": "cd" * 32, "zweck": "", "ziel": KENNUNG})
+
+
+# DIE DURCHSICHT VOM 02.12.2026: die Sperre gegen das doppelte Absenden
+# stand nur an senden und kanal/oeffnen. Die anderen vier Wege hinter der PIN
+# liefen beide durch -- beim Umschichten heisst das zwei Rundwege und zweimal
+# die Weiterleitungsgebuehr, beim Nachbessern zwei Kind-Transaktionen.
+# ROT vorher, jeder: beide Anfragen erreichten LND.
+@pytest.mark.parametrize("pfad,rumpf,ziel,vorher", [
+    ("/api/lightning/rechnung/zahlen", {"rechnung": "lnbcrt1x"}, "zahle",
+     _rechnung_gelesen),
+    ("/api/lightning/umschichten",
+     {"von": "123", "nach": KENNUNG, "betrag": 10_000}, "umschichten",
+     lambda mp: mp.setattr(lnd, "kanaele", lambda *a, **k: [])),
+    ("/api/lightning/kanal/schliessen", {"punkt": PUNKT, "erzwingen": True},
+     "kanal_schliessen", None),
+    ("/api/lightning/senden/nachbessern", {"txid": "ab" * 32, "ausgang": 1},
+     "gebuehr_erhoehen", None),
+], ids=["zahlen", "umschichten", "schliessen", "nachbessern"])
+def test_jeder_geldweg_laeuft_nur_einmal_zugleich(roh, lnd_da, monkeypatch,
+                                                  pfad, rumpf, ziel, vorher):
+    _sendebereit(roh, lnd_da, monkeypatch)
+    if vorher:
+        vorher(monkeypatch)
+    rumpf = {**rumpf, "konto_passwort": KONTO_PW}
+    b, a, aufrufe = _gleichzeitig(roh, pfad, rumpf, monkeypatch, ziel)
+    assert b.status_code == 409, b.text
+    assert b.json()["detail"]["meldung"] == "vorgang_laeuft_schon"
+    assert len(aufrufe) == 1
+    assert a.status_code == 400, a.text
+
+
 def test_nach_dem_ersten_senden_geht_das_naechste_wieder(roh, lnd_da,
                                                          monkeypatch):
     """Die Sperre haelt nur, solange der Vorgang laeuft."""

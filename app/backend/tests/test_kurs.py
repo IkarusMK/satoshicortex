@@ -415,9 +415,10 @@ def test_abruf_gibt_json_zurueck_und_verraet_nichts(monkeypatch):
     o = _oeffner_ersetzen(monkeypatch, _Antwort(b'{"last": "67830.00"}'))
     assert K._hole_json("https://example.invalid/x", "http://tor:9080") == {
         "last": "67830.00"}
-    # Kein Kennzeichen, an dem der Betreiber wiedererkennbar waere.
+    # Kein Kennzeichen, an dem Software oder Betreiber wiedererkennbar waere
+    # (seit 02.12.2026 auch nicht "satcortex", test_kennung_nach_aussen).
     kennung = o.anfrage.get_header("User-agent")
-    assert kennung == "satcortex"
+    assert kennung == K.abweisung.BROWSERKENNUNG
     assert "satoshi" not in kennung.lower()
     assert o.frist == K.ZEITSPERRE_SEKUNDEN
 

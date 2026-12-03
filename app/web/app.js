@@ -57,6 +57,8 @@ const I18N = {
     gb_abstand_3: "Alle 3 Tage (Schnitt über 72 Stunden)",
     kz_wartet: "Gespeichert. Die Automatik wirkt, sobald sieben Tage Netzmessung vorliegen.",
     kz_misst: "Gespeichert. Gesetzt wird, sobald der Füllstand dieses Kanals lange genug gemessen ist – mindestens den halben Zeitraum, über den gemittelt wird.",
+    kz_unlesbar: "Gespeichert. LND nennt die geltenden Werte dieses Kanals gerade nicht – gesetzt wird erst, wenn sie lesbar sind.",
+    kz_werte_unlesbar: "LND hat die geltenden Werte dieses Kanals gerade nicht genannt. Deine Wahl ist gespeichert, bei LND wurde nichts geändert – bitte gleich noch einmal versuchen.",
     kz_misst_noch: "misst noch den Füllstand",
     gb_a_misst: "Eingeschaltet. Kanäle ohne ausreichende Messreihe warten, bis ihr Füllstand mindestens den halben Zeitraum gemessen ist – nach dem Augenblick wird nie entschieden.",
     kz_kanal_unbekannt: "Diesen Kanal kennt LND nicht mehr – lade die Seite neu.",
@@ -392,6 +394,7 @@ const I18N = {
     el_port_belegt: "Der Electrum-Dienst konnte nicht starten: sein Port ist belegt.",
     el_suche_gescheitert: "Die Suche ist gescheitert. Einzelheiten stehen im Protokoll – melde das Konto ab und wieder an.",
     el_unterbrochen: "Die Anmeldung wurde durch einen Neustart unterbrochen, bevor die Suche begann. Melde das Konto ab und wieder an.",
+    el_suche_unterbrochen: "Ein Neustart hat die Suche unterbrochen – die Geschichte kann unvollständig sein. Melde das Konto ab und wieder an, dann wird neu gesucht.",
     fz_tor_aktiv: "Bereit, die .onion für Zeus steht.",
     fz_tor_bereit: "Bereit. Beim ersten Gerät startet Tor einmal kurz neu.",
     fz_lightning_nicht_bereit: "Lightning ist noch nicht bereit. Schlüssel gibt es erst mit laufender, entsperrter Wallet.",
@@ -1253,6 +1256,7 @@ const I18N = {
     nur_ueber_oidc: "Von außen geht die Anmeldung nur über deinen Ausweisdienst. Das lokale Konto ist die Nottür und öffnet sich nur im Heimnetz.",
     oidc_zu_viele_starts: "Zu viele Anmeldeversuche in kurzer Zeit. Bitte in einer Minute noch einmal versuchen.",
     herkunft_unzulaessig: "Dieser Aufruf kam von einer fremden Seite und wurde abgewiesen. Bitte die Oberfläche direkt über die Adresse deines Knotens öffnen.",
+    anfrage_zu_gross: "Die Anfrage war zu groß und wurde nicht angenommen. Eine Kanalsicherung darf bis zu 4 MB groß sein.",
     g_user: "Benutzername", g_pass: "Passwort",
     g_anlegen: "Konto anlegen", g_anmelden: "Anmelden",
     g_pass_hint: "Mindestens 10 Zeichen.",
@@ -1487,7 +1491,7 @@ const I18N = {
     kanal_abgelehnt: "Dein Knoten hat das abgelehnt: {einzelheit}",
     rechnung_unlesbar: "Diese Rechnung ließ sich nicht lesen: {einzelheit}",
     zahlung_gescheitert: "Die Zahlung kam nicht durch: {einzelheit}",
-    zahlung_unklar: "Keine Antwort innerhalb der Wartezeit. Die Zahlung kann trotzdem unterwegs sein — NICHT wiederholen, sondern gleich in den Kanälen nachsehen.",
+    zahlung_unklar: "Kein Ergebnis von LND erhalten. Die Zahlung kann trotzdem unterwegs sein — NICHT wiederholen, sondern gleich in den Kanälen nachsehen.",
     sendung_unklar: "Keine Antwort innerhalb der Wartezeit. Die Überweisung kann trotzdem unterwegs sein — NICHT noch einmal senden, sondern erst unter Bewegungen nachsehen, ob sie dort steht.",
     kanal_unklar: "Keine Antwort innerhalb der Wartezeit. Der Vorgang kann trotzdem laufen — NICHT wiederholen, sondern erst in der Kanalliste nachsehen.",
     betrag_fehlt: "Diese Rechnung nennt keinen Betrag. Trag einen ein.",
@@ -1637,6 +1641,8 @@ const I18N = {
     gb_abstand_3: "Every 3 days (72-hour average)",
     kz_wartet: "Saved. The automation acts once seven days of network measurement are in.",
     kz_misst: "Saved. It is set once this channel's fill level has been measured long enough – at least half the period it averages over.",
+    kz_unlesbar: "Saved. LND does not report this channel's current values right now – it is set once they can be read.",
+    kz_werte_unlesbar: "LND did not report this channel's current values. Your choice is saved, nothing was changed at LND – please try again in a moment.",
     kz_misst_noch: "still measuring the fill level",
     gb_a_misst: "On. Channels without enough measurements wait until their fill level has been measured for at least half the period – it never decides on the moment.",
     kz_kanal_unbekannt: "LND no longer knows this channel – reload the page.",
@@ -1972,6 +1978,7 @@ const I18N = {
     el_port_belegt: "The Electrum service could not start: its port is in use.",
     el_suche_gescheitert: "The search failed. Details are in the log – remove the account and register it again.",
     el_unterbrochen: "A restart interrupted the registration before its search began. Remove the account and register it again.",
+    el_suche_unterbrochen: "A restart interrupted the search – the history may be incomplete. Remove the account and register it again to search anew.",
     fz_tor_aktiv: "Ready, the .onion for Zeus is up.",
     fz_tor_bereit: "Ready. With the first device, Tor restarts once briefly.",
     fz_lightning_nicht_bereit: "Lightning is not ready yet. Keys are available only with a running, unlocked wallet.",
@@ -2831,6 +2838,7 @@ const I18N = {
     nur_ueber_oidc: "From outside, sign-in goes through your identity provider only. The local account is the emergency door and opens on your home network alone.",
     oidc_zu_viele_starts: "Too many sign-in attempts in a short time. Please try again in a minute.",
     herkunft_unzulaessig: "This request came from another site and was refused. Please open the interface directly at your node's own address.",
+    anfrage_zu_gross: "The request was too large and was not accepted. A channel backup may be up to 4 MB.",
     g_user: "Username", g_pass: "Password",
     g_anlegen: "Create account", g_anmelden: "Sign in",
     g_pass_hint: "At least 10 characters.",
@@ -3065,7 +3073,7 @@ const I18N = {
     kanal_abgelehnt: "Your node refused that: {einzelheit}",
     rechnung_unlesbar: "That invoice could not be read: {einzelheit}",
     zahlung_gescheitert: "The payment did not get through: {einzelheit}",
-    zahlung_unklar: "No answer within the waiting time. The payment may still be on its way — do NOT repeat it, check the channels instead.",
+    zahlung_unklar: "No result from LND. The payment may still be on its way — do NOT repeat it, check the channels instead.",
     sendung_unklar: "No answer within the waiting time. The transfer may still be on its way — do NOT send again, check under Movements whether it is there.",
     kanal_unklar: "No answer within the waiting time. The operation may still be running — do NOT repeat it, check the channel list first.",
     betrag_fehlt: "This invoice names no amount. Enter one.",
@@ -7582,7 +7590,8 @@ async function kanalSteuern(k, wunsch, knopf, meldung) {
     const grund = ((antwort || {}).automatik || {}).grund;
     const wartet = ["sammelt_noch", "keine_messung"].includes(grund);
     meldung.textContent = wartet ? t("kz_wartet")
-      : grund === "misst_fuellstand" ? t("kz_misst") : t("kz_gesetzt");
+      : grund === "misst_fuellstand" ? t("kz_misst")
+      : grund === "linie_unlesbar" ? t("kz_unlesbar") : t("kz_gesetzt");
     ladeLightningKanaele();
   } catch (e) {
     const d = (e && e.detail) || {};

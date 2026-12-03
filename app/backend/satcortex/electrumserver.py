@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from . import electrum, kontobuch, lesewallet, rpc
+from . import electrum, lesewallet, rpc
 
 log = logging.getLogger(__name__)
 
@@ -246,6 +246,12 @@ def fingerabdruck(verzeichnis: str) -> str:
 
 # ── Der Bestand: Kontobuch, zwischengespeichert ────────────────────────────
 
+# Wie lange nach einem gescheiterten Lesen keine Frage einer App ein neues
+# Lesen ausloest. Der Takt des Melders (auffrischen) versucht es trotzdem
+# weiter; eine Kontenaenderung (veraltet ohne Mindestalter) wartet nie.
+LESEN_PAUSE_NACH_FEHLER = 10.0
+
+
 class Bestand:
     """Haelt das Kontobuch bereit, statt es bei jeder Frage neu zu lesen.
 
@@ -256,32 +262,54 @@ class Bestand:
 
     Scheitert das Lesen, bleibt der alte Stand stehen. Eine leere Wallet
     saehe aus, als waere das Geld weg.
+
+    DER BEFUND VOM 02.12.2026: GAB es noch keinen alten Stand, kam genau
+    diese leere Wallet heraus -- ein leeres Buch, in dem kein Skripthash
+    "unserer" ist, also Saldo 0 ohne ein Wort. Jetzt gibt es dann einen
+    Fehler an die App (KNOTEN_NICHT_BEREIT): sie zeigt "Server-Fehler",
+    nicht "kein Geld". Und weil der Stand dabei nie frisch wurde, las jede
+    einzelne Frage neu, unter der Sperre, bei einem Core, der gerade nicht
+    antwortet -- jetzt hoechstens alle LESEN_PAUSE_NACH_FEHLER Sekunden.
     """
 
-    def __init__(self, leser, uhr: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, leser, uhr: Callable[[], float] = time.monotonic,
+                 pause_nach_fehler: float = LESEN_PAUSE_NACH_FEHLER) -> None:
         self.leser = leser
         self._uhr = uhr
+        self._pause = pause_nach_fehler
         self._sperre = threading.Lock()
         self._stand = None
         self._frisch = False
         self._versucht: Optional[float] = None    # None: noch nie gelesen
-        self._leer = (kontobuch.Buch([]), frozenset())
+        # Wann das letzte Lesen scheiterte -- None: das letzte gelang.
+        self._gescheitert: Optional[float] = None
 
     def _lesen(self) -> None:
         self._versucht = self._uhr()
         try:
             self._stand = self.leser.lesen()
             self._frisch = True
+            self._gescheitert = None
         except (rpc.NichtErreichbar, rpc.RpcFehler, KeyError, ValueError,
                 lesewallet.LeseFehler):
+            self._gescheitert = self._versucht
             log.warning("Electrum: Kontobuch nicht aufgefrischt",
                         exc_info=True)
 
+    def _wartet_nach_fehler(self) -> bool:
+        return (self._gescheitert is not None
+                and self._uhr() - self._gescheitert < self._pause)
+
     def aktuell(self):
         with self._sperre:
-            if not self._frisch:
+            if not self._frisch and not self._wartet_nach_fehler():
                 self._lesen()
-            return self._stand or self._leer
+            if self._stand is None:
+                raise electrum.ElectrumFehler(
+                    electrum.KNOTEN_NICHT_BEREIT,
+                    "Bitcoin Core antwortet nicht -- das Kontobuch ist noch "
+                    "nicht gelesen, bitte spaeter noch einmal")
+            return self._stand
 
     def auffrischen(self) -> None:
         with self._sperre:
@@ -297,6 +325,9 @@ class Bestand:
                     and self._uhr() - self._versucht < mindestalter):
                 return
             self._frisch = False
+            if not mindestalter:
+                # Eine Kontenaenderung wartet auch nach einem Fehler nicht.
+                self._gescheitert = None
 
 
 # ── Der Server ─────────────────────────────────────────────────────────────

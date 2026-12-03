@@ -423,3 +423,75 @@ def test_ist_core_weg_bleibt_der_alte_stand_stehen():
     b.auffrischen()
     b.veraltet()
     assert b.aktuell()[1] == {"1"}
+
+
+# ── Ohne Stand gibt es kein leeres Kontobuch (02.12.2026) ──────────────────
+#
+# DER BEFUND VOM 02.12.2026: scheiterte schon das ERSTE Lesen, gab
+# Bestand.aktuell() ein leeres Buch zurueck. Jeder Skripthash war damit
+# "nicht unserer" -- Saldo 0, keine Geschichte, ohne Fehlermeldung. Genau das,
+# wovor der Docstring warnt ("Eine leere Wallet saehe aus, als waere das Geld
+# weg"). Und weil der Stand nie frisch wurde, las JEDE Frage neu -- unter
+# der Sperre, bei einem Core, der gerade nicht antwortet.
+
+class ZaehlLeser:
+    def __init__(self, kaputt=True):
+        self.versuche = 0
+        self.kaputt = kaputt
+
+    def lesen(self):
+        self.versuche += 1
+        if self.kaputt:
+            raise electrumserver.rpc.NichtErreichbar("weg")
+        return kontobuch.Buch([]), frozenset({"aa" * 32})
+
+
+class Uhr:
+    def __init__(self):
+        self.jetzt = 1000.0
+
+    def __call__(self):
+        return self.jetzt
+
+
+def test_ohne_jeden_stand_gibt_es_keine_leere_wallet():
+    """ROT vorher: ein leeres Buch -- die App zeigte Saldo 0."""
+    b = electrumserver.Bestand(ZaehlLeser(), uhr=Uhr())
+    with pytest.raises(electrum.ElectrumFehler) as fehler:
+        b.aktuell()
+    assert fehler.value.code == electrum.KNOTEN_NICHT_BEREIT
+
+
+def test_die_app_bekommt_einen_fehler_statt_saldo_null():
+    """Dasselbe, wie es bei der App ankommt."""
+    b = electrumserver.Bestand(ZaehlLeser(), uhr=Uhr())
+    dienst = electrum.Dienst(Core(), b.aktuell)
+    with pytest.raises(electrum.ElectrumFehler):
+        dienst.bearbeite(electrum.Sitzung(),
+                         "blockchain.scripthash.get_balance", ["aa" * 32])
+
+
+def test_ein_gescheitertes_lesen_wird_nicht_bei_jeder_frage_wiederholt():
+    """ROT vorher: fuenf Fragen, fuenf Leseversuche."""
+    uhr = Uhr()
+    leser = ZaehlLeser()
+    b = electrumserver.Bestand(leser, uhr=uhr)
+    for _ in range(5):
+        with pytest.raises(electrum.ElectrumFehler):
+            b.aktuell()
+    assert leser.versuche == 1
+    uhr.jetzt += electrumserver.LESEN_PAUSE_NACH_FEHLER + 1
+    leser.kaputt = False
+    assert b.aktuell()[1] == {"aa" * 32}
+    assert leser.versuche == 2
+
+
+def test_eine_kontenaenderung_wartet_auch_nach_einem_fehler_nicht():
+    uhr = Uhr()
+    leser = ZaehlLeser()
+    b = electrumserver.Bestand(leser, uhr=uhr)
+    with pytest.raises(electrum.ElectrumFehler):
+        b.aktuell()
+    leser.kaputt = False
+    b.veraltet()
+    assert b.aktuell()[1] == {"aa" * 32}

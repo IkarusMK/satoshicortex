@@ -4,6 +4,75 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+Fixes from a full read-through of 1.6.0 on 2026-12-02. Handling stays as it
+was: no new prompts, no new settings.
+
+### Fixed: one large request could take the application down
+
+The application read the whole body of a request before checking anything,
+even before the sign-in. A single 100 MB request from any device in the home
+network drove it from 84 to 588 MB, above the container's limit. Bodies are
+now limited before they are read: 64 kB for ordinary requests, 5 MB for
+uploading a channel backup, and only with a valid session.
+
+### Fixed: a payment without a result was reported as failed
+
+When LND's payment stream ended without a final result — LND restarting, a
+broken connection — the interface said "payment failed", although the payment
+could still be on its way. Paying an invoice and rebalancing now say "no
+result yet, do not repeat it" in that case. Rebalancing again would have paid
+a second, fresh invoice.
+
+### Fixed: deleting the wallet while LND was only slow
+
+Deleting the wallet waits for LND to stop before it removes the files. A
+timeout counted as "stopped". Now only a refused connection, seen twice,
+counts.
+
+### Fixed: fee automation never invents values
+
+- If neither the fee report nor the channel's own policy could be read, the
+  automation set its rate anyway and filled base fee and time lock with 0 and
+  144. It now leaves such a channel alone and says why.
+- A fee you set by hand could be overwritten by the automation running at the
+  same moment. Both now take turns.
+
+### Fixed: Electrum
+
+- If Bitcoin Core did not answer when the service first read the accounts,
+  wallets were shown an empty account with a balance of zero. They now get an
+  error instead.
+- A search for an account's history that was interrupted counted as
+  complete, and registering the account again did nothing. It is searched
+  again now, and an interrupted search is shown as such after a restart.
+
+### Fixed: a double click could pay twice
+
+Only sending and opening a channel refused a second, simultaneous request.
+Paying an invoice, rebalancing, closing a channel and raising the fee of a
+transaction do now too.
+
+### Changed: outgoing requests no longer name the software
+
+Prices, news and the update check sent `User-Agent: satcortex`, over Tor too,
+which marked the requests as coming from a SatoshiCortex node. They now send
+the Tor Browser's user agent. Every built-in source that accepted the old one
+accepts it too (measured on 2026-12-03); without any user agent, 15 news
+sources refused. Requests through Tor's HTTP tunnel also get a separate
+circuit per destination, so exchanges, news sites and GitHub no longer see
+the same exit at the same moment.
+
+### Fixed: image builds
+
+- Images built outside a release (the weekly Tor rebuild, a manual start)
+  were called `dev`, because the build could not see the release tags.
+- A manual start without a version would have moved `latest` to untested code
+  from `main`. Our own images are now always built from the release they are
+  named after, and a manual start never moves `latest`.
+- Two builds for the same branch or tag no longer run at the same time.
+
 ## [1.6.0] — 2026-11-16
 
 A security release after a full review of the application on 2026-11-15

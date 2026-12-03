@@ -375,6 +375,35 @@ def zustand(knoten: Knoten) -> Dict[str, Any]:
     return {"da": True, "stand": ZUSTAENDE.get(roh, "unbekannt"), "roh": roh}
 
 
+def ist_gestoppt(knoten: Knoten) -> bool:
+    """Ist LND WIRKLICH weg -- nicht nur still?
+
+    DER BEFUND VOM 02.12.2026: zustand() sagt "aus" bei jeder Ausnahme, auch
+    bei einem Zeitlimit. Fuer die Anzeige ist das richtig, fuer das Loeschen
+    der Wallet nicht: dort wurde auf "aus" gewartet und danach das
+    Verzeichnis entfernt. Unmittelbar davor wird die Wallet zur
+    Passwortpruefung entsperrt -- und genau dann laedt LND den Kanalgraphen
+    und laesst seine REST-Antworten warten (siehe Beschaeftigt). Ein
+    langsames LND galt so als verschwundenes.
+
+    Weg ist LND nur, wenn niemand die Verbindung annimmt -- abgelehnt,
+    Name unbekannt, Rechner unerreichbar -- oder wenn es nie lief (kein
+    Zertifikat). Wer nach dem Zeitlimit oder mit einem HTTP-Fehler
+    antwortet, laeuft.
+    """
+    if not knoten.zertifikat.exists():
+        return True
+    try:
+        knoten.ruf("/v1/state", macaroon="")
+    except Beschaeftigt:
+        return False
+    except NichtErreichbar:
+        return True
+    except LndFehler:
+        return False
+    return False
+
+
 # ── Wallet anlegen ────────────────────────────────────────────────────────
 #
 # Der heikelste Ablauf im ganzen Projekt, und zwar aus zwei Gruenden.
@@ -2417,8 +2446,83 @@ def rechnung_lesen(knoten: Knoten, rechnung: str) -> Dict[str, Any]:
     }
 
 
+def _zahlstrom(knoten: Knoten, daten: Dict[str, Any],
+               kennung: str) -> Dict[str, Any]:
+    """SendPaymentV2 lesen, bis LND sagt, wie es ausging -- die letzte Meldung.
+
+    Fuer das Zahlen einer Rechnung und fuers Umschichten derselbe Weg, weil
+    derselbe Fehler in beiden steckte.
+
+    DER BEFUND VOM 02.12.2026: endete der Strom OHNE "SUCCEEDED" oder
+    "FAILED", hiess das hier "gescheitert" -- beim sauberen Ende (FIN) und bei
+    einer Fehlerzeile. Ein Abriss mitten im Strom hiess "LND antwortet nicht".
+    Beides gab den Knopf in der Oberflaeche wieder frei. Die Zahlung kann
+    aber laufen: LND nimmt angefangene Zahlungen nach einem Neustart wieder
+    auf, und die Docstring von Knoten.strom sagt selbst, dass ein sterbendes
+    LND mit FIN oder RST endet. Beim Umschichten entsteht jedes Mal eine
+    neue Rechnung, ein zweiter Druck haette also WIRKLICH ein zweites Mal
+    umgeschichtet.
+
+    Die Linie ist die erste Meldung von LND. grpc-gateway schreibt den
+    Statuscode 200 erst mit ihr (runtime/handler.go, ForwardResponseStream);
+    eine Ablehnung VOR der Zahlung -- abgelaufen, schon bezahlt -- kommt
+    deshalb als HTTP-Fehler und wird hier LndFehler. Danach gilt:
+
+      SUCCEEDED / FAILED      endgueltig, so wird es gemeldet
+      alles andere            ZahlungUnterwegs: "nicht wiederholen,
+                              der Ausgang ist offen" -- mit der Kennung,
+                              damit man nachsehen kann
+
+    Ein Zeitlimit war schon immer "unterwegs" (Befund vom 24.09.2026), auch
+    vor der ersten Meldung: die Anfrage kann angekommen sein. Eine abgelehnte
+    Verbindung vor der ersten Meldung dagegen heisst, LND hat die Zahlung
+    nie gesehen.
+    """
+    letzte: Dict[str, Any] = {}
+    angenommen = False
+    try:
+        for meldung in knoten.strom(
+                "/v2/router/send", daten, macaroon=EIGENES_MACAROON,
+                zeitlimit=ZAHLUNG_ZEITLIMIT_SEKUNDEN + ZAHLUNG_LUFT_SEKUNDEN):
+            if meldung.get("error"):
+                if not angenommen:
+                    raise LndFehler(str(meldung["error"]))
+                raise ZahlungUnterwegs(
+                    "Fehlerzeile mitten in der Zahlung: "
+                    + str(meldung["error"])[:200],
+                    kennung or letzte.get("payment_hash", ""))
+            angenommen = True
+            ergebnis = meldung.get("result") or {}
+            if ergebnis:
+                letzte = ergebnis
+            if ergebnis.get("status") in ("SUCCEEDED", "FAILED"):
+                break
+    except ZahlungUnterwegs:
+        raise
+    except Beschaeftigt as fehler:
+        raise ZahlungUnterwegs(
+            str(fehler), kennung or letzte.get("payment_hash", "")) from fehler
+    except NichtErreichbar as fehler:
+        if not angenommen:
+            raise
+        raise ZahlungUnterwegs(
+            f"Verbindung mitten in der Zahlung abgerissen: {fehler}",
+            kennung or letzte.get("payment_hash", "")) from fehler
+
+    stand = letzte.get("status")
+    if stand == "SUCCEEDED":
+        return letzte
+    if stand == "FAILED":
+        # Der Grund ist die eigentliche Auskunft. "Zahlung fehlgeschlagen"
+        # allein sagt niemandem, ob er es gleich noch einmal versuchen soll.
+        raise LndFehler(letzte.get("failure_reason") or stand)
+    raise ZahlungUnterwegs(
+        "Strom ohne Endergebnis beendet (" + (stand or "keine Meldung") + ")",
+        kennung or letzte.get("payment_hash", ""))
+
+
 def zahle(knoten: Knoten, rechnung: str, gebuehrengrenze_sat: int,
-          betrag_sat: int = 0) -> Dict[str, Any]:
+          betrag_sat: int = 0, kennung: str = "") -> Dict[str, Any]:
     """Eine Lightning-Rechnung bezahlen.
 
     Ueber den STROM, nicht ueber einen einzelnen Aufruf: LND meldet waehrend
@@ -2429,6 +2533,10 @@ def zahle(knoten: Knoten, rechnung: str, gebuehrengrenze_sat: int,
     nimmt LND, was die Route kostet, und das kann bei einer schlechten Route
     ein Vielfaches des Betrags sein. Sie gehoert vom Aufrufer gesetzt, der
     sie dem Menschen auch gezeigt hat.
+
+    "kennung" ist der payment_hash aus der gelesenen Rechnung. Er geht mit,
+    wenn der Ausgang offen bleibt (ZahlungUnterwegs, siehe _zahlstrom) --
+    auch dann, wenn LND vorher kein Wort gesagt hat.
     """
     daten: Dict[str, Any] = {
         "payment_request": (rechnung or "").strip(),
@@ -2443,23 +2551,7 @@ def zahle(knoten: Knoten, rechnung: str, gebuehrengrenze_sat: int,
     if betrag_sat:
         daten["amt"] = str(int(betrag_sat))
 
-    letzte: Dict[str, Any] = {}
-    for meldung in knoten.strom(
-            "/v2/router/send", daten, macaroon=EIGENES_MACAROON,
-            zeitlimit=ZAHLUNG_ZEITLIMIT_SEKUNDEN + ZAHLUNG_LUFT_SEKUNDEN):
-        if meldung.get("error"):
-            raise LndFehler(str(meldung["error"]))
-        ergebnis = meldung.get("result") or {}
-        if ergebnis:
-            letzte = ergebnis
-        if ergebnis.get("status") in ("SUCCEEDED", "FAILED"):
-            break
-
-    stand = letzte.get("status") or "UNBEKANNT"
-    if stand != "SUCCEEDED":
-        # Der Grund ist die eigentliche Auskunft. "Zahlung fehlgeschlagen"
-        # allein sagt niemandem, ob er es gleich noch einmal versuchen soll.
-        raise LndFehler(letzte.get("failure_reason") or stand)
+    letzte = _zahlstrom(knoten, daten, kennung)
     return {
         "kennung": letzte.get("payment_hash", ""),
         "betrag": _zahl(letzte.get("value_sat")),
@@ -2778,28 +2870,11 @@ def umschichten(knoten: Knoten, von_nummer: str, nach_kennung: str,
         "outgoing_chan_ids": [str(von_nummer).strip()],
         "last_hop_pubkey": base64.b64encode(bytes.fromhex(nach)).decode(),
     }
-    letzte: Dict[str, Any] = {}
-    try:
-        for meldung in knoten.strom(
-                "/v2/router/send", daten, macaroon=EIGENES_MACAROON,
-                zeitlimit=ZAHLUNG_ZEITLIMIT_SEKUNDEN + ZAHLUNG_LUFT_SEKUNDEN):
-            if meldung.get("error"):
-                raise LndFehler(str(meldung["error"]))
-            ergebnis = meldung.get("result") or {}
-            if ergebnis:
-                letzte = ergebnis
-            if ergebnis.get("status") in ("SUCCEEDED", "FAILED"):
-                break
-    except ZahlungUnterwegs:
-        raise
-    except Beschaeftigt as fehler:
-        # Losgeschickt, aber kein Ergebnis in der Frist. Mit der Kennung
-        # laesst sie sich weiterverfolgen, statt dass jemand raten muss.
-        raise ZahlungUnterwegs(str(fehler), ausgestellt["kennung"]) from fehler
-
-    if letzte.get("status") != "SUCCEEDED":
-        raise LndFehler(letzte.get("failure_reason")
-                        or letzte.get("status") or "UNBEKANNT")
+    # Losgeschickt, aber kein Ergebnis: mit der Kennung der eigenen Rechnung
+    # laesst sie sich weiterverfolgen, statt dass jemand raten muss
+    # (Befund vom 24.09.2026; seit dem 02.12.2026 auch beim Abriss und beim
+    # Ende ohne Ergebnis, siehe _zahlstrom).
+    letzte = _zahlstrom(knoten, daten, ausgestellt["kennung"])
     return {
         "betrag": _zahl(letzte.get("value_sat")),
         "gebuehr": _zahl(letzte.get("fee_sat")),

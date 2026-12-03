@@ -21,6 +21,21 @@ from __future__ import annotations
 
 from typing import Optional
 
+# Die Kennung (User-Agent), mit der JEDE Abfrage nach aussen geht -- an EINER
+# Stelle, aus demselben Grund wie die Liste unten.
+#
+# DIE DURCHSICHT VOM 02.12.2026: bis dahin stand dort "satcortex". Das nennt
+# die Software, und wer sie betreibt, hat einen Bitcoin-Knoten; im Protokoll
+# jedes Anbieters war das eine eigene, kleine Gruppe, auch ueber Tor.
+#
+# Gemessen am 03.12.2026, je ein GET an jede eingebaute Quelle: OHNE eigene
+# Kennung (Pythons "Python-urllib") wiesen 15 Nachrichtenquellen mit 403 ab,
+# "Mozilla/5.0" allein eine. Die Kennung des Tor Browsers -- Firefox ESR
+# unter Windows -- nahm jede an, die "satcortex" annahm. Ueber Tor ist sie
+# zugleich die haeufigste, die ein Anbieter ueberhaupt sieht.
+BROWSERKENNUNG = ("Mozilla/5.0 (Windows NT 10.0; rv:128.0) "
+                  "Gecko/20100101 Firefox/128.0")
+
 # Ueber Tor ist eine Abfuhr der Regelfall und kein Defekt. Genau das muss in
 # den Saetzen stehen -- sonst sucht jemand einen Fehler, den es nicht gibt.
 _UEBER_TOR = ("Ueber Tor ist das der Regelfall, nicht die Ausnahme -- "

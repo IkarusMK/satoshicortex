@@ -26,7 +26,8 @@ import contextlib
 
 from . import (auth, beitrag, betriebslog, coinbase, dyndns, electrum,
                electrumbetrieb, erreichbar, ertrag, fernzugang, lesewallet,
-               gebiete, gebuehren as netzgebuehren, geo, kanalsteuerung, karte,
+               gebiete, gebuehren as netzgebuehren, geo, groessenbremse,
+               kanalsteuerung, karte,
                kennzahlen, kurs, lnd, logs, mempoolstrom, merker,
                nachrichten, nodeconfig,
                oidc, onion, pools, profiles, rpc, services, settings,
@@ -135,6 +136,14 @@ SITZUNGS_KEKS = "satcortex_sitzung"
 # Domain-Attribut -- und er setzt so ein Cookie ausschliesslich von einer
 # https-Seite aus. Siehe _setze_sitzung.
 SITZUNGS_KEKS_HOST = "__Host-" + SITZUNGS_KEKS
+
+# Die beiden Wege, die eine Kanalsicherung als base64 hochladen -- nur sie
+# duerfen ueber die gewoehnliche Groessengrenze (siehe groessenbremse.py).
+WEGE_MIT_KANALSICHERUNG = frozenset({
+    "/api/lightning/wiederherstellen",
+    "/api/lightning/sicherung/pruefen",
+})
+
 # Groesse der frei belegbaren Antworten je Schritt. Ohne Deckel kann jeder ohne
 # Anmeldung die Platte volllaufen lassen -- gemessen: 195 kB aus einem Aufruf.
 MAX_ANTWORT_ZEICHEN = 4096
@@ -798,6 +807,14 @@ GEGENPROBE_VERSUCHE = 5
 ENTSPERRWEGE = ("aus", "merken", "datei")
 
 WALLET_NEUSTART_FRIST = 90.0
+# Wie oft waehrenddessen nachgesehen wird, ob LND weg ist.
+WALLET_NEUSTART_TAKT = 1.0
+# Wie oft hintereinander LND weg sein muss, bevor das gilt. Zwischen dem
+# Ende des Dienstes und dem Neustart des Containers (restart: unless-stopped,
+# der dann an der fehlenden Freigabe wartet) wechselt die Antwort von
+# "Name unbekannt" zu "abgelehnt" -- beides heisst weg. Eine einzelne
+# Ablehnung mitten im Betrieb soll dagegen kein rmtree ausloesen.
+WALLET_WEG_BESTAETIGUNGEN = 2
 
 
 def _wege(wahl: Optional[Dict]) -> Dict:
@@ -3113,6 +3130,11 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
     # gleichzeitige, gleiche POSTs auf senden oder kanal/oeffnen liefen beide
     # durch und buchten zweimal -- ein Doppelklick, ein Wiederholen des
     # Browsers nach einem Zeitlimit. Der zweite bekommt jetzt ein 409.
+    #
+    # Seit der Durchsicht vom 02.12.2026 an JEDEM Weg hinter der PIN, der
+    # etwas ausgibt: auch zahlen, umschichten, schliessen und nachbessern.
+    # Immer NACH der PIN -- wer sie nicht hat, soll nicht erfahren, ob
+    # gerade etwas laeuft.
     laufende_vorgaenge: set = set()
     vorgangssperre = threading.Lock()
 
@@ -4351,6 +4373,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         """
         freigabe_pruefen(wunsch.pin, wunsch.konto_passwort,
                         satcortex_sitzung)
+        with einmalig("senden_nachbessern"):
+            return _senden_nachbessern(wunsch)
+
+    def _senden_nachbessern(wunsch: Nachbesserung) -> Dict:
         txid = (wunsch.txid or "").strip().lower()
         if len(txid) != 64 or any(z not in "0123456789abcdef" for z in txid):
             raise HTTPException(400, {"meldung": "keine_txid"})
@@ -5053,6 +5079,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         """
         freigabe_pruefen(wunsch.pin, wunsch.konto_passwort,
                         satcortex_sitzung)
+        with einmalig("rechnung_zahlen"):
+            return _rechnung_zahlen(wunsch)
+
+    def _rechnung_zahlen(wunsch: Rechnungswunsch) -> Dict:
         knoten = sendbereit()
         # Erst lesen, dann zahlen -- damit die Grenze zu DIESER Rechnung
         # passt und nicht zu einer, die der Aufrufer behauptet hat.
@@ -5077,7 +5107,16 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
 
         try:
             d = lnd.zahle(knoten, gelesen["rechnung"], grenze,
-                          betrag_sat=betrag if gelesen["offener_betrag"] else 0)
+                          betrag_sat=betrag if gelesen["offener_betrag"] else 0,
+                          kennung=gelesen["kennung"])
+        except lnd.ZahlungUnterwegs as fehler:
+            # Ein Zeitlimit, ein Abriss, ein Strom ohne Endergebnis -- KEIN
+            # Fehlschlag. Die Zahlung kann laufen (Befund vom 02.12.2026,
+            # siehe lnd._zahlstrom). Die Kennung geht mit, wie beim
+            # Umschichten.
+            log.warning("Zahlung ohne Ergebnis: %s", fehler)
+            raise HTTPException(504, {"meldung": "zahlung_unklar",
+                                      "kennung": fehler.kennung})
         except lnd.Beschaeftigt as fehler:
             # Ein Zeitlimit ist KEIN Fehlschlag. Die Zahlung kann laufen.
             log.warning("Zahlung ohne Antwort im Zeitlimit: %s", fehler)
@@ -5110,6 +5149,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         """
         freigabe_pruefen(wunsch.pin, wunsch.konto_passwort,
                         satcortex_sitzung)
+        with einmalig("kanal_schliessen"):
+            return _kanal_schliessen(wunsch)
+
+    def _kanal_schliessen(wunsch: Kanalschluss) -> Dict:
         knoten = sendbereit()
         # Beim Erzwingen bestimmt LND die Gebuehr selbst -- dann brauchen wir
         # auch keine Schaetzung und scheitern nicht an ihrem Fehlen.
@@ -5151,6 +5194,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         """
         freigabe_pruefen(wunsch.pin, wunsch.konto_passwort,
                         satcortex_sitzung)
+        with einmalig("umschichten"):
+            return _umschichten(wunsch)
+
+    def _umschichten(wunsch: Umschichtung) -> Dict:
         knoten = sendbereit()
         # Dieselbe Sentinel-Falle wie beim Zahlen, derselbe Grund: eine
         # ausdrueckliche Null heisst "nur kostenlos", nicht "nicht gesetzt".
@@ -5244,25 +5291,29 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             raise HTTPException(409, {"meldung": "lightning_nicht_bereit"})
         if not macaroon_sicherstellen(knoten):
             raise HTTPException(503, {"meldung": "kein_macaroon"})
-        try:
-            lnd.setze_gebuehren(knoten, wahl.basis_msat, wahl.satz_ppm,
-                                wahl.zeitsperre, wahl.kanalpunkt)
-        except lnd.LndFehler as fehler:
-            log.info("Gebuehren abgelehnt: %s", fehler)
-            raise HTTPException(400, {"meldung": "gebuehren_abgelehnt",
-                                      "einzelheit": str(fehler)})
-        except lnd.NichtErreichbar:
-            raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
-        # Wer einen Kanal von Hand setzt, will ihn so -- die Automatik je
-        # Kanal ueberschriebe ihn sonst beim naechsten Lauf (30.09.2026).
-        if wahl.kanalpunkt:
-            gewaehlt = dict(zustand.laden().gebuehrenwahl or {})
-            eintraege = dict(gewaehlt.get("kanaele") or {})
-            eintraege[wahl.kanalpunkt] = {
-                **(eintraege.get(wahl.kanalpunkt) or {}), "gebuehr": "fest"}
-            gewaehlt["kanaele"] = eintraege
-            zustand.merke_gebuehrenwahl(gewaehlt)
-            linien_stand.clear()
+        # Setzen und "fest" merken in EINEM Zug hinter dem Schloss -- sonst
+        # setzt ein Hintergrundlauf dazwischen wieder den Satz der Automatik
+        # (Befund vom 02.12.2026, siehe gebuehren_schloss).
+        with gebuehren_schloss:
+            try:
+                lnd.setze_gebuehren(knoten, wahl.basis_msat, wahl.satz_ppm,
+                                    wahl.zeitsperre, wahl.kanalpunkt)
+            except lnd.LndFehler as fehler:
+                log.info("Gebuehren abgelehnt: %s", fehler)
+                raise HTTPException(400, {"meldung": "gebuehren_abgelehnt",
+                                          "einzelheit": str(fehler)})
+            except lnd.NichtErreichbar:
+                raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
+            # Wer einen Kanal von Hand setzt, will ihn so -- die Automatik je
+            # Kanal ueberschriebe ihn sonst beim naechsten Lauf (30.09.2026).
+            if wahl.kanalpunkt:
+                gewaehlt = dict(zustand.laden().gebuehrenwahl or {})
+                eintraege = dict(gewaehlt.get("kanaele") or {})
+                eintraege[wahl.kanalpunkt] = {
+                    **(eintraege.get(wahl.kanalpunkt) or {}), "gebuehr": "fest"}
+                gewaehlt["kanaele"] = eintraege
+                zustand.merke_gebuehrenwahl(gewaehlt)
+                linien_stand.clear()
         return {"ok": True, "fuer_alle": not wahl.kanalpunkt}
 
     # ------------------------------------------------- Gebuehren und das Netz
@@ -5372,6 +5423,47 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
     linien_stand: Dict[str, tuple] = {}
     LINIE_FRISCH_SEKUNDEN = 300.0
 
+    # Ein Schloss um alles, was die Gebuehrenwahl liest, bei LND setzt und
+    # zurueckschreibt -- Automatik im Hintergrund, Steuerung je Kanal, der
+    # Gebuehrenkasten und der Schalter.
+    #
+    # DER BEFUND VOM 02.12.2026: _gebuehren_nachziehen las die Wahl am
+    # Anfang, redete dann (je nach Zahl der Kanaele sekundenlang) mit LND und
+    # schrieb am Ende seine Kopie zurueck. Wer in der Zwischenzeit einen Kanal
+    # auf "fest" stellte, verlor die Wahl -- und bei LND stand danach der Satz
+    # der Automatik, weil deren Aufruf nach dem eigenen kam. Zustand.Ablage
+    # hat kein Schloss; das Lesen-Aendern-Schreiben gehoert also hierher.
+    #
+    # Wiedereintretend, weil die Steuerung je Kanal die Automatik fuer genau
+    # diesen Kanal selbst aufruft.
+    gebuehren_schloss = threading.RLock()
+
+    def _geltende_werte(geltend: Dict, linie: Dict) -> Dict[str, Optional[int]]:
+        """Satz, Grundgebuehr und Zeitsperre, wie sie JETZT gelten.
+
+        UpdateChannelPolicy setzt alle drei bei jedem Aufruf mit. Was hier
+        None ist, hat LND nicht genannt -- und wird NICHT ersetzt.
+
+        DER BEFUND VOM 02.12.2026: bis dahin standen hier Ersatzwerte. Der
+        Satz der Automatik fuer einen Kanal auf "fest", Grundgebuehr 0,
+        Zeitsperre 144 -- und in der Steuerung je Kanal 0 ppm. Das ist
+        genau die Sentinel-Falle aus AGENTS.md: "nicht bekannt" wurde zu
+        einem gueltigen Wert.
+
+        Die Zeitsperre 0 aus kanal_linie heisst "Feld fehlte" (_zahl macht
+        aus None eine 0); eine echte ist nie 0 -- LND verlangt mindestens 18.
+        """
+        satz = geltend.get("satz_ppm")
+        if satz is None:
+            satz = linie.get("satz_ppm")
+        basis = geltend.get("basis_msat")
+        if basis is None:
+            basis = linie.get("basis_msat")
+        zeitsperre = linie.get("zeitsperre") or None
+        return {"satz_ppm": None if satz is None else int(satz),
+                "basis_msat": None if basis is None else int(basis),
+                "zeitsperre": None if zeitsperre is None else int(zeitsperre)}
+
     def _linie(knoten: lnd.Knoten, kanal: Dict) -> Optional[Dict]:
         nummer = kanal.get("nummer") or ""
         if not nummer:
@@ -5394,6 +5486,12 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
 
     def _gebuehren_nachziehen(sofort: bool = False,
                               nur_punkt: str = "") -> Dict[str, Any]:
+        """Die Automatik anwenden -- hinter dem Schloss (siehe dort)."""
+        with gebuehren_schloss:
+            return _gebuehren_nachziehen_gesperrt(sofort, nur_punkt)
+
+    def _gebuehren_nachziehen_gesperrt(sofort: bool,
+                                       nur_punkt: str) -> Dict[str, Any]:
         """Die Automatik anwenden -- JE KANAL, nach Fuellstand (30.09.2026).
 
         Die Mitte ist der gemessene Netz-Median im Vier-Wochen-Band, wie
@@ -5444,6 +5542,7 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         mittel = auswertung.fuellstand_mittel(jetzt - abstand * 86_400)
         getan: List[Dict[str, Any]] = []
         misst_noch = False
+        unlesbar = False
         for kanal in kanaele:
             punkt = kanal.get("punkt") or ""
             if not punkt or (nur_punkt and punkt != nur_punkt):
@@ -5476,16 +5575,23 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                 continue
             # UpdateChannelPolicy setzt Satz, Basis und Zeitsperre immer mit
             # -- was nicht geaendert werden soll, geht mit dem geltenden Wert.
-            satz = neu_ppm if neu_ppm is not None else geltend.get("satz_ppm")
-            if satz is None:
-                satz = linie.get("satz_ppm")
-            if satz is None:
-                satz = plan["satz_ppm"] if plan["satz_ppm"] is not None else anker
-            basis = geltend.get("basis_msat")
-            if basis is None:
-                basis = linie.get("basis_msat", int(wahl.get("basis_msat") or 0))
-            lnd.setze_gebuehren(knoten, int(basis), int(satz),
-                                int(linie.get("zeitsperre") or 144), punkt,
+            # Nennt LND einen davon nicht, wird dieser Kanal diesmal NICHT
+            # angefasst (Befund vom 02.12.2026, siehe _geltende_werte). Er
+            # bleibt faellig und kommt beim naechsten Lauf wieder dran.
+            werte = _geltende_werte(geltend, linie)
+            satz = neu_ppm if neu_ppm is not None else werte["satz_ppm"]
+            if satz is None or werte["basis_msat"] is None \
+                    or werte["zeitsperre"] is None:
+                unlesbar = True
+                eintraege[punkt] = eintrag
+                log.warning("Gebuehrenautomatik: %s nicht angefasst -- LND "
+                            "nennt die geltenden Werte nicht (Satz %s, "
+                            "Grundgebuehr %s, Zeitsperre %s).",
+                            kanal.get("gegenstelle") or punkt, satz,
+                            werte["basis_msat"], werte["zeitsperre"])
+                continue
+            lnd.setze_gebuehren(knoten, werte["basis_msat"], int(satz),
+                                werte["zeitsperre"], punkt,
                                 hoechstbetrag_msat=(neu_hb or 0) * 1000)
             linien_stand.pop(kanal.get("nummer") or "", None)
             eintrag["zuletzt_s"] = jetzt
@@ -5504,7 +5610,8 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                          "zuletzt_grund": rat.get("grund")})
         zustand.merke_gebuehrenwahl(wahl)
         grund = (rat.get("grund") if getan
-                 else "misst_fuellstand" if misst_noch else "unveraendert")
+                 else "misst_fuellstand" if misst_noch
+                 else "linie_unlesbar" if unlesbar else "unveraendert")
         return {"getan": bool(getan), "satz_ppm": anker, "grund": grund,
                 "kanaele": getan}
 
@@ -5681,6 +5788,13 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             if grenze and wunsch.hoechstbetrag_sat > grenze:
                 raise HTTPException(400, {"meldung": "kz_hb_zu_hoch",
                                           "grenze": grenze})
+        with gebuehren_schloss:
+            return _kanal_steuern_gesperrt(knoten, kanal, wunsch)
+
+    def _kanal_steuern_gesperrt(knoten: lnd.Knoten, kanal: Dict,
+                                wunsch: Kanalsteuerung) -> Dict:
+        """Der Teil von kanal_steuern, der die Wahl liest, bei LND setzt und
+        zurueckschreibt -- hinter gebuehren_schloss."""
         wahl = dict(zustand.laden().gebuehrenwahl or {})
         eintraege = dict(wahl.get("kanaele") or {})
         eintrag = {k: v for k, v in (eintraege.get(wunsch.punkt) or {}).items()
@@ -5692,17 +5806,32 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         try:
             if wunsch.gebuehr == "fest" or wunsch.hoechstbetrag == "fest":
                 linie = _linie(knoten, kanal) or {}
-                geltend = lnd.gebuehrenbericht(knoten).get(wunsch.punkt) or {}
-                if wunsch.gebuehr == "fest":
-                    satz = int(wunsch.satz_ppm)
-                    basis = (wunsch.basis_msat if wunsch.basis_msat is not None
-                             else geltend.get("basis_msat") or 0)
-                else:
-                    satz = int(geltend.get("satz_ppm") or linie.get("satz_ppm") or 0)
-                    basis = geltend.get("basis_msat") or 0
+                # Ein unlesbarer Gebuehrenbericht haelt nicht auf: die Linie
+                # nennt dieselben Werte. Fehlen sie dort auch, steht unten
+                # die Absage.
+                try:
+                    geltend = lnd.gebuehrenbericht(knoten).get(wunsch.punkt) or {}
+                except (lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+                    log.info("Gebuehrenbericht nicht lesbar: %s", fehler)
+                    geltend = {}
+                werte = _geltende_werte(geltend, linie)
+                # Was der Mensch gerade selbst angibt, braucht LND nicht zu
+                # nennen. Alles andere geht mit dem geltenden Wert -- oder gar
+                # nicht (Befund vom 02.12.2026: hier standen 0 ppm,
+                # Grundgebuehr 0 und Zeitsperre 144 als Ersatz).
+                satz = (int(wunsch.satz_ppm) if wunsch.gebuehr == "fest"
+                        else werte["satz_ppm"])
+                basis = (int(wunsch.basis_msat)
+                         if wunsch.gebuehr == "fest"
+                         and wunsch.basis_msat is not None
+                         else werte["basis_msat"])
+                if satz is None or basis is None or werte["zeitsperre"] is None:
+                    log.warning("Kanal %s nicht gesetzt -- LND nennt die "
+                                "geltenden Werte nicht.",
+                                kanal.get("gegenstelle") or wunsch.punkt)
+                    raise HTTPException(502, {"meldung": "kz_werte_unlesbar"})
                 lnd.setze_gebuehren(
-                    knoten, int(basis), satz, int(linie.get("zeitsperre") or 144),
-                    wunsch.punkt,
+                    knoten, basis, satz, werte["zeitsperre"], wunsch.punkt,
                     hoechstbetrag_msat=(int(wunsch.hoechstbetrag_sat) * 1000
                                         if wunsch.hoechstbetrag == "fest" else 0))
                 linien_stand.pop(kanal.get("nummer") or "", None)
@@ -5767,11 +5896,12 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         nach dem bis zum naechsten Tag nichts passiert, sieht dagegen aus wie
         einer, der nicht funktioniert.
         """
-        wahl = dict(zustand.laden().gebuehrenwahl or {})
-        wahl["automatik"] = bool(wunsch.automatik)
-        if wunsch.abstand_tage in kanalsteuerung.ABSTAENDE_TAGE:
-            wahl["abstand_tage"] = int(wunsch.abstand_tage)
-        zustand.merke_gebuehrenwahl(wahl)
+        with gebuehren_schloss:
+            wahl = dict(zustand.laden().gebuehrenwahl or {})
+            wahl["automatik"] = bool(wunsch.automatik)
+            if wunsch.abstand_tage in kanalsteuerung.ABSTAENDE_TAGE:
+                wahl["abstand_tage"] = int(wunsch.abstand_tage)
+            zustand.merke_gebuehrenwahl(wahl)
         log.info("Gebuehrenautomatik %s (je Kanal hoechstens alle %s Tage).",
                  "eingeschaltet" if wunsch.automatik else "ausgeschaltet",
                  _abstand_tage(wahl))
@@ -5813,12 +5943,20 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                         "startet er neu und die Wallet ist zu.")
             ablage.sperre("lnd")
             ende = angefangen + WALLET_NEUSTART_FRIST
+            # NICHT lnd.zustand(...) == "aus": das sagt es auch bei einem
+            # Zeitlimit, und ein langsames LND ist kein gestopptes. DER
+            # BEFUND VOM 02.12.2026 -- siehe lnd.ist_gestoppt.
+            bestaetigt = 0
             while time.monotonic() < ende:
-                if lnd.zustand(lndverbindung())["stand"] == "aus":
+                if lnd.ist_gestoppt(lndverbindung()):
+                    bestaetigt += 1
+                else:
+                    bestaetigt = 0
+                if bestaetigt >= WALLET_WEG_BESTAETIGUNGEN:
                     log.warning("LND ist nach %.0f s weg.",
                                 time.monotonic() - angefangen)
                     break
-                time.sleep(1.0)
+                time.sleep(WALLET_NEUSTART_TAKT)
             else:
                 log.error("LND war nach %.0f s IMMER NOCH da -- nicht "
                           "angefasst. Laeuft im lnd-Container das Startskript "
@@ -7886,6 +8024,25 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
     # gleichzeitig die Blockkette prueft, ist das letzte Prozent Ersparnis
     # teurer als es wert ist.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
+
+    # Die Groessenbremse -- als LETZTE hinzugefuegt und damit ganz aussen,
+    # vor allem anderen. Warum es sie gibt, steht in groessenbremse.py: der
+    # Befund vom 02.12.2026, ein POST von 100 MB ohne Sitzung trieb den
+    # Prozess auf 588 MB, bei 400 MB Grenze des Containers.
+    #
+    # Die grosse Grenze fuer die Kanalsicherung gilt NUR mit gueltiger
+    # Sitzung. Sonst koennte jeder ohne Anmeldung fuenf Megabyte je Anfrage
+    # schicken -- auf genau den beiden Wegen, auf denen sie erlaubt sind.
+    # Gelesen werden nur die Cookies aus dem Kopf, nicht der Rumpf.
+    def grenze_fuer(scope) -> int:
+        if scope.get("path") in WEGE_MIT_KANALSICHERUNG:
+            kekse = Request(scope).cookies
+            if _sitzung_gilt(kekse.get(SITZUNGS_KEKS),
+                             kekse.get(SITZUNGS_KEKS_HOST)):
+                return groessenbremse.GRENZE_SICHERUNG
+        return groessenbremse.GRENZE_GEWOEHNLICH
+
+    app.add_middleware(groessenbremse.Groessenbremse, grenze_fuer=grenze_fuer)
 
     app.include_router(api)
 

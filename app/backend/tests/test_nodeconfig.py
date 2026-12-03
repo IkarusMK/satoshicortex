@@ -1230,6 +1230,27 @@ def test_tor_hat_keinen_steuerport_mehr():
     assert "9051" not in _dienstblock("tor")
 
 
+def test_jedes_ziel_des_http_tunnels_bekommt_einen_eigenen_weg():
+    """DIE DURCHSICHT VOM 02.12.2026: der HTTP-Tunnel stand ohne
+    Isolierungsschalter da. Alles, was die Anwendung ueber ihn holt -- Kurse
+    von drei Boersen, gut dreissig Nachrichtenquellen, GitHub, die Registry
+    --, ging durch DENSELBEN Kreis und kam aus DEMSELBEN Ausgangsknoten. Wer
+    mehrere dieser Anbieter sieht (viele liegen hinter demselben CDN), sah
+    eine Gruppe von Abfragen aus einer Adresse im selben Augenblick -- das
+    Profil genau eines Knotens.
+
+    IsolateDestAddr gibt jedem Ziel einen eigenen Kreis. Ob Tor den Schalter
+    an diesem Port annimmt, misst der Stapeltest der CI (echtes Tor startet
+    mit genau dieser Datei, tools/onion_stapeltest.sh).
+
+    ROT vorher: "HTTPTunnelPort 0.0.0.0:9080" ohne Schalter."""
+    wirksam = nodeconfig.wirksam(nodeconfig.baue_tor(()))
+    [zeile] = [z for z in wirksam if z.startswith("HTTPTunnelPort")]
+    teile = zeile.split()
+    assert teile[1] == "0.0.0.0:9080"
+    assert "IsolateDestAddr" in teile[2:]
+
+
 def test_die_torrc_hat_keinen_zeitstempel():
     """Der Waechter vergleicht sie im Ganzen. Ein Stempel machte jede Fassung
     "neu", und Tor startete bei jedem Durchgang ohne Anlass neu."""
@@ -1310,15 +1331,49 @@ def _ablaufschritt(name):
     raise AssertionError(f"Schritt {name!r} fehlt im Ablauf")
 
 
-def _latest_nach(tmp_path, *, ref_typ="tag", ref_name="v1.2.0",
-                 ereignis="push", wunsch="", tags=("v1.2.0",)):
+def _git(arbeit, *befehl):
     import os
+    import subprocess
+
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@beispiel.invalid",
+         "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false",
+         "-c", "init.defaultBranch=main", *befehl],
+        cwd=arbeit, check=True, capture_output=True,
+        env={"PATH": os.environ["PATH"], "HOME": str(arbeit.parent),
+             "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def _repo(arbeit, tags):
+    """Ein Repo wie der Checkout der CI: je Tag ein Commit, dessen Datei
+    "stand" den Tag nennt -- und darueber ein unveroeffentlichter Stand
+    "main". So zeigt die Datei nach dem Schritt, AUS WELCHEM Stand gebaut
+    wuerde."""
     import shutil
+
+    shutil.copy(_wurzel() / "example.env", arbeit / "example.env")
+    _git(arbeit, "init", "-q")
+    for tag in tags:
+        (arbeit / "stand").write_text(tag)
+        _git(arbeit, "add", "-A")
+        _git(arbeit, "commit", "-q", "-m", tag)
+        _git(arbeit, "tag", tag)
+    (arbeit / "stand").write_text("main")
+    _git(arbeit, "add", "-A")
+    _git(arbeit, "commit", "-q", "-m", "unveroeffentlicht")
+
+
+def _latest_nach(tmp_path, *, ref_typ="tag", ref_name="v1.2.0",
+                 ereignis="push", wunsch="", tags=("v1.2.0",),
+                 git_tags=None, name="satcortex", fund=""):
+    """tags: was gh als Tags im Repo meldet. git_tags: was im Checkout
+    liegt -- ohne Angabe dieselben."""
+    import os
     import subprocess
 
     arbeit = tmp_path / "arbeit"
     arbeit.mkdir()
-    shutil.copy(_wurzel() / "example.env", arbeit / "example.env")
+    _repo(arbeit, tags if git_tags is None else git_tags)
     fach = tmp_path / "bin"
     fach.mkdir()
     gh = fach / "gh"
@@ -1329,8 +1384,9 @@ def _latest_nach(tmp_path, *, ref_typ="tag", ref_name="v1.2.0",
     ausgabe.write_text("")
     umgebung = {
         "PATH": f"{fach}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
         "GITHUB_OUTPUT": str(ausgabe), "GITHUB_REF_NAME": ref_name,
-        "NAME": "satcortex", "WUNSCH_VERSION": wunsch, "FUND_VERSION": "",
+        "NAME": name, "WUNSCH_VERSION": wunsch, "FUND_VERSION": fund,
         "OWNER_ROH": "IkarusMK", "EREIGNIS": ereignis, "REF_TYP": ref_typ,
         "REPO": "IkarusMK/satoshicortex", "GH_TOKEN": "nicht-echt",
     }
@@ -1340,6 +1396,7 @@ def _latest_nach(tmp_path, *, ref_typ="tag", ref_name="v1.2.0",
         cwd=arbeit, env=umgebung, capture_output=True, text=True, timeout=30)
     werte = dict(z.split("=", 1) for z in ausgabe.read_text().splitlines()
                  if "=" in z)
+    werte["quelle"] = (arbeit / "stand").read_text()
     return lauf, werte
 
 
@@ -1382,17 +1439,23 @@ def test_eine_vorabfassung_zaehlt_nicht_als_neueste(tmp_path):
 
 def test_der_handstart_mit_nummer_laesst_latest_stehen(tmp_path):
     lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
-                           ereignis="workflow_dispatch", wunsch="1.0.4")
+                           ereignis="workflow_dispatch", wunsch="1.0.4",
+                           tags=("v1.0.4", "v1.2.0"))
     assert lauf.returncode == 0, lauf.stderr
     assert w["tag"] == "1.0.4" and w["also_latest"] == ""
+    # Und gebaut wird, was 1.0.4 WAR -- nicht der heutige Stand von main.
+    assert w["quelle"] == "v1.0.4"
 
 
 def test_eine_neue_fremdfassung_auf_main_setzt_latest(tmp_path):
     """Push auf main heisst: example.env hat eine neue Fremdfassung. Die ist
-    per Bauart die neueste -- daran aendert der Befund nichts."""
-    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main")
+    per Bauart die neueste -- daran aendert der Befund nichts. (Gebaut
+    werden dann nur Fremdabbilder; bis 02.12.2026 stand hier "satcortex",
+    das auf diesem Weg nie gebaut wird.)"""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           name="satcortex-lnd")
     assert lauf.returncode == 0, lauf.stderr
-    assert w["also_latest"] == LATEST
+    assert w["also_latest"] == "ghcr.io/ikarusmk/satcortex-lnd:latest"
 
 
 def test_ohne_tag_liste_scheitert_der_bau_laut(tmp_path):
@@ -1400,8 +1463,129 @@ def test_ohne_tag_liste_scheitert_der_bau_laut(tmp_path):
     Schritt ab. Ein stilles "latest bleibt" waere derselbe Fehler in
     freundlicher Verkleidung: niemand merkte, dass die neueste Fassung nie
     ankommt."""
-    lauf, _w = _latest_nach(tmp_path, ref_name="v1.2.0", tags=())
+    lauf, _w = _latest_nach(tmp_path, ref_name="v1.2.0", tags=(),
+                            git_tags=("v1.2.0",))
     assert lauf.returncode != 0
+
+
+# DIE DURCHSICHT VOM 02.12.2026: der Bauauftrag las die Projektnummer mit
+# "git describe" aus einem Checkout OHNE Tags (actions/checkout holt sonst
+# nur den einen Commit) -- und bekam "dev". In der Registry liegt seither ein
+# satcortex-tor:dev, und der Wochenbau setzte latest darauf. Ein Handstart
+# des App-Baus ohne Nummer haette latest auf den ungetesteten Stand von main
+# gesetzt -- und jede Installation, die latest folgt, haette ihn gezogen.
+# Jeder Test hier war ROT gegen den alten Ablauf; was er sah, steht dabei.
+
+def test_der_bauauftrag_holt_die_tags():
+    """ROT vorher: kein fetch-depth -- ein Commit, keine Tags."""
+    schritte = _ablauf("images.yml")["jobs"]["images"]["steps"]
+    checkout = next(s for s in schritte
+                    if str(s.get("uses", "")).startswith("actions/checkout@"))
+    assert checkout["with"].get("fetch-depth") == 0
+
+
+def test_ohne_tag_heisst_kein_abbild_dev(tmp_path):
+    """ROT vorher: tag=dev, Schritt gruen."""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis="schedule", name="satcortex-tor",
+                           tags=(), git_tags=())
+    assert lauf.returncode != 0
+    assert w.get("tag") != "dev"
+
+
+def test_der_wochenbau_von_tor_baut_die_letzte_fassung(tmp_path):
+    """Nummer UND Inhalt der letzten Fassung -- nicht main.
+
+    ROT vorher: gebaut wurde aus main (quelle "main")."""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis="schedule", name="satcortex-tor",
+                           tags=("v1.5.0", "v1.6.0"))
+    assert lauf.returncode == 0, lauf.stderr
+    assert w["tag"] == "1.6.0" and w["quelle"] == "v1.6.0"
+    assert w["also_latest"] == "ghcr.io/ikarusmk/satcortex-tor:latest"
+
+
+def test_der_wochenbau_bewegt_latest_nur_auf_die_neueste(tmp_path):
+    """Liegt im Repo schon eine hoehere Fassung als die, die main erreicht
+    (ein Tag auf einem anderen Zweig), bleibt latest stehen.
+
+    ROT vorher: latest bewegt."""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis="schedule", name="satcortex-tor",
+                           tags=("v1.5.0", "v1.6.0", "v1.7.0"),
+                           git_tags=("v1.5.0", "v1.6.0"))
+    assert lauf.returncode == 0, lauf.stderr
+    assert w["tag"] == "1.6.0" and w["also_latest"] == ""
+
+
+@pytest.mark.parametrize("name", ["satcortex", "satcortex-tor",
+                                  "satcortex-lnd", "satcortex-bitcoind"])
+def test_ein_handstart_ohne_nummer_bewegt_latest_nicht(tmp_path, name):
+    """ROT vorher: also_latest=...:latest."""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis="workflow_dispatch", name=name,
+                           tags=("v1.5.0", "v1.6.0"))
+    assert lauf.returncode == 0, lauf.stderr
+    assert w["also_latest"] == ""
+
+
+def test_ein_handstart_der_app_baut_die_letzte_fassung_nicht_main(tmp_path):
+    """ROT vorher: tag=dev, gebaut aus main."""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis="workflow_dispatch",
+                           tags=("v1.5.0", "v1.6.0"))
+    assert lauf.returncode == 0, lauf.stderr
+    assert w["tag"] == "1.6.0" and w["quelle"] == "v1.6.0"
+
+
+def test_ein_eigenes_abbild_ohne_passenden_tag_wird_nicht_gebaut(tmp_path):
+    """Wer von Hand "1.9.9" eintippt, bekommt kein satcortex:1.9.9 aus main.
+
+    ROT vorher: tag=1.9.9, gebaut aus main."""
+    lauf, _w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                            ereignis="workflow_dispatch", wunsch="1.9.9",
+                            tags=("v1.6.0",))
+    assert lauf.returncode != 0
+    assert "v1.9.9" in lauf.stdout + lauf.stderr
+
+
+def test_eine_fremdfassung_braucht_keinen_projekttag(tmp_path):
+    """LND und Core tragen IHRE Nummer und bauen aus dem Dockerfile von
+    main -- dafuer braucht es weder einen Projekttag noch ein git describe."""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis="schedule", name="satcortex-lnd",
+                           fund="v0.22.0-beta", tags=(), git_tags=())
+    assert lauf.returncode == 0, lauf.stderr
+    assert w["tag"] == "v0.22.0-beta" and w["quelle"] == "main"
+
+
+def test_der_bau_nennt_den_commit_aus_dem_er_stammt(tmp_path):
+    """Sonst stuende im Abbild der Commit von main, obwohl die Quelle der
+    Tag ist."""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis="schedule", name="satcortex-tor",
+                           tags=("v1.6.0",))
+    assert lauf.returncode == 0, lauf.stderr
+    assert len(w.get("revision", "")) == 40
+    schritte = _ablauf("images.yml")["jobs"]["images"]["steps"]
+    bau = next(s for s in schritte if s.get("name") == "Build and push")
+    assert ("org.opencontainers.image.revision="
+            "${{ steps.ver.outputs.revision }}") in bau["with"]["labels"]
+
+
+def test_zwei_bauablaeufe_derselben_stelle_laufen_nacheinander():
+    """Zwei Laeufe fuer dieselbe Stelle (der Zeitplan und ein Handstart auf
+    main, zweimal derselbe Tag) schoben bisher gleichzeitig dieselben
+    Namen -- wer zuletzt fertig war, bestimmte latest.
+
+    NICHT ein Riegel fuer alles: GitHub haelt je Gruppe nur EINEN wartenden
+    Lauf und bricht den vorigen ab. Ein Riegel fuer alles koennte so den Bau
+    einer Veroeffentlichung abbrechen.
+
+    ROT vorher: kein concurrency."""
+    sperre = _ablauf("images.yml").get("concurrency") or {}
+    assert "github.ref" in str(sperre.get("group", ""))
+    assert sperre.get("cancel-in-progress") is False
 
 
 # ── Herkunftsnachweis und festgenagelte Aktionen ──────────────────────────

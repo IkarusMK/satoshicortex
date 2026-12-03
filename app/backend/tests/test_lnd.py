@@ -1848,6 +1848,115 @@ def test_bleibt_die_antwort_aus_nennt_das_umschichten_seine_kennung():
     assert isinstance(fehler.value, lnd.Beschaeftigt)
 
 
+# ── Ein Strom ohne Endergebnis (02.12.2026) ───────────────────────────────
+#
+# Siehe test_api.py beim selben Datum: was nach dem Start der Zahlung ohne
+# SUCCEEDED oder FAILED endet, ist UNKLAR, nicht gescheitert.
+
+class Abrissattrappe(Zahlattrappe):
+    """Zahl-Strom, der nach den Meldungen auf eine bestimmte Art endet."""
+
+    def __init__(self, meldungen, ende):
+        super().__init__(meldungen)
+        self.ende = ende
+
+    def strom(self, pfad, daten, macaroon="readonly", zeitlimit=None):
+        self.gesendet = daten
+        yield from self.meldungen
+        if self.ende == "abbruch":
+            raise lnd.NichtErreichbar("Connection reset by peer")
+        if self.ende == "frist":
+            raise lnd.Beschaeftigt("keine Meldung innerhalb von 80 s")
+
+
+@pytest.mark.parametrize("meldungen,ende", [
+    ([{"result": {"status": "IN_FLIGHT", "payment_hash": "aa"}}], "fin"),
+    ([{"result": {"status": "IN_FLIGHT", "payment_hash": "aa"}}], "abbruch"),
+    ([{"result": {"status": "IN_FLIGHT", "payment_hash": "aa"}},
+      {"error": {"code": 14, "message": "server shutting down"}}], "fin"),
+    ([], "fin"),
+    ([], "frist"),
+], ids=["fin-im-flug", "abbruch-im-flug", "fehlerzeile-im-flug",
+        "ohne-jede-meldung", "frist-vor-der-ersten-meldung"])
+def test_eine_zahlung_ohne_endergebnis_ist_unterwegs(meldungen, ende):
+    """ROT vorher: LndFehler("IN_FLIGHT"/"UNBEKANNT"), NichtErreichbar oder
+    ein Beschaeftigt ohne Kennung."""
+    a = Abrissattrappe(meldungen, ende)
+    with pytest.raises(lnd.ZahlungUnterwegs) as fehler:
+        lnd.zahle(a, "lnbc1...", 15, kennung="aa")
+    assert fehler.value.kennung == "aa"
+
+
+def test_die_kennung_kommt_notfalls_aus_dem_strom():
+    a = Abrissattrappe([{"result": {"status": "IN_FLIGHT",
+                                    "payment_hash": "bb"}}], "fin")
+    with pytest.raises(lnd.ZahlungUnterwegs) as fehler:
+        lnd.zahle(a, "lnbc1...", 15)
+    assert fehler.value.kennung == "bb"
+
+
+def test_ist_lnd_vor_der_ersten_meldung_nicht_da_ging_nichts_los():
+    """Die Gegenseite: ohne eine einzige Meldung UND mit abgelehnter
+    Verbindung hat LND die Zahlung nie gesehen -- das bleibt "nicht
+    erreichbar", und der Knopf darf wieder frei sein."""
+    a = Abrissattrappe([], "abbruch")
+    with pytest.raises(lnd.NichtErreichbar) as fehler:
+        lnd.zahle(a, "lnbc1...", 15, kennung="aa")
+    assert not isinstance(fehler.value, lnd.Beschaeftigt)
+
+
+@pytest.mark.parametrize("ende", ["fin", "abbruch"])
+def test_ein_umschichten_ohne_endergebnis_ist_unterwegs(ende):
+    """ROT vorher: LndFehler("IN_FLIGHT") bzw. NichtErreichbar."""
+    a = Schichtattrappe([{"result": {"status": "IN_FLIGHT"}}])
+    if ende == "abbruch":
+        a.meldungen = a.meldungen + ["abbruch"]
+        echt = a.strom
+
+        def strom(pfad, daten, macaroon="readonly", zeitlimit=None):
+            for m in echt(pfad, daten, macaroon, zeitlimit):
+                if m == "abbruch":
+                    raise lnd.NichtErreichbar("Connection reset by peer")
+                yield m
+        a.strom = strom
+    with pytest.raises(lnd.ZahlungUnterwegs) as fehler:
+        lnd.umschichten(a, "12345", KENNUNG, 50_000, 100)
+    assert fehler.value.kennung == "cd" * 32
+
+
+# ── Wann LND wirklich weg ist (02.12.2026) ────────────────────────────────
+
+class Zustandsattrappe:
+    def __init__(self, ausgang, zertifikat=True):
+        self.ausgang = ausgang
+        self.zertifikat = type("Z", (), {
+            "exists": staticmethod(lambda: zertifikat)})()
+
+    def ruf(self, pfad, macaroon="readonly", daten=None, zeitlimit=None):
+        assert pfad == "/v1/state"
+        if isinstance(self.ausgang, Exception):
+            raise self.ausgang
+        return {"state": self.ausgang}
+
+
+@pytest.mark.parametrize("ausgang,gestoppt", [
+    (lnd.NichtErreichbar("Connection refused"), True),
+    (lnd.Beschaeftigt("keine Antwort in 10 s"), False),
+    (lnd.LndFehler("500: irgendwas"), False),
+    ("RPC_ACTIVE", False),
+    ("LOCKED", False),
+], ids=["abgelehnt", "zeitlimit", "lnd-fehler", "laeuft", "gesperrt"])
+def test_gestoppt_ist_nur_wer_die_verbindung_ablehnt(ausgang, gestoppt):
+    """ROT vorher: die Funktion gab es nicht -- und zustand() sagte bei
+    allen drei Ausnahmen gleichermassen "aus"."""
+    assert lnd.ist_gestoppt(Zustandsattrappe(ausgang)) is gestoppt
+
+
+def test_ohne_zertifikat_lief_lnd_nie():
+    assert lnd.ist_gestoppt(Zustandsattrappe("RPC_ACTIVE",
+                                             zertifikat=False)) is True
+
+
 class Verfolgattrappe:
     """TrackPaymentV2 -- ein Strom, dessen erste Meldung den Stand von jetzt
     traegt (router.swagger.json, v0.21.3-beta)."""
@@ -2460,6 +2569,9 @@ AUFRUFE = [
     ("wachturm_entfernen", lambda k: lnd.wachturm_entfernen(k, KENNUNG_TEST)),
     ("rechnung_lesen", lambda k: lnd.rechnung_lesen(k, "lnbc1500n1pbeispiel")),
     ("zahle", lambda k: lnd.zahle(k, "lnbc1500n1pbeispiel", 10)),
+    ("ist_gestoppt", lambda k: lnd.ist_gestoppt(k)),
+    ("_zahlstrom", lambda k: lnd._zahlstrom(
+        k, {"payment_request": "lnbc1500n1pbeispiel"}, "aa")),
     ("rechnung_ausstellen", lambda k: lnd.rechnung_ausstellen(k, 1000)),
     ("rechnung_erstellen", lambda k: lnd.rechnung_erstellen(k, 1000, "Test")),
     ("rechnungen", lambda k: lnd.rechnungen(k)),

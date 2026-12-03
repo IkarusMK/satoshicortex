@@ -56,8 +56,10 @@ def test_ein_frueheres_datum_findet_die_aeltere_geschichte(core):
         "listdescriptors", wallet=name)["descriptors"]}
     assert stempel == {spaeter - 3600}
 
-    # Dasselbe Datum noch einmal: nichts Neues.
-    lesewallet.anmelden(core, schluessel, "wpkh", seit=spaeter - 3600)
+    # Dasselbe Datum noch einmal, nach einer bestaetigt fertigen Suche:
+    # nichts Neues.
+    lesewallet.anmelden(core, schluessel, "wpkh", seit=spaeter - 3600,
+                        bestaetigt_ab=spaeter - 3600)
     warten(core)
     assert _guthaben(core, name) == rpc.sat_aus_btc(0.2)
 
