@@ -4,7 +4,7 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.6.1] — 2026-12-03
 
 Fixes from a full read-through of 1.6.0 on 2026-12-02. Handling stays as it
 was: no new prompts, no new settings.
