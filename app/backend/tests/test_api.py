@@ -371,7 +371,10 @@ def test_rpc_zugangsdaten_ueberleben_das_nachtragen(client):
     aussperren."""
     _richte_ein(client)
     vorher = (client.tmp / "config" / "bitcoind.conf").read_text()
-    zeile = [z for z in vorher.splitlines() if z.startswith("rpcauth=")][0]
+    # Die Zeile der ANWENDUNG -- seit dem 03.12.2026 steht davor die von
+    # Sparrow (tests/test_wallet_zugang.py).
+    zeile = [z for z in vorher.splitlines()
+             if z.startswith("rpcauth=satcortex:")][0]
 
     client.post("/api/knoten/adresse", json={"externe_adresse": "203.0.113.10"})
     nachher = (client.tmp / "config" / "bitcoind.conf").read_text()
@@ -3423,9 +3426,10 @@ def test_ein_tippfehler_startet_bitcoind_nicht_kaputt(client):
 
 
 def test_die_zugangsdaten_sind_die_des_knotens(client):
-    """Sie muessen zu dem passen, womit die Anwendung selbst spricht --
-    sonst schickt man den Menschen mit einem Passwort los, das nirgends
-    gilt."""
+    """Sie muessen in bitcoind.conf stehen -- sonst schickt man den
+    Menschen mit einem Passwort los, das nirgends gilt. Seit dem 03.12.2026
+    sind es die EIGENEN der Wallet-Software, nicht die der Anwendung
+    (tests/test_wallet_zugang.py)."""
     _richte_ein(client)
     d = client.get("/api/knoten/rpc-zugang").json()
     assert d["eingerichtet"] is True
@@ -5782,6 +5786,29 @@ def test_die_schaetzung_sagt_was_es_kostet(client, lnd_da, monkeypatch):
     assert d["alles"] is False
 
 
+@pytest.mark.parametrize("tempo, ziel", [("Normal", 3), (" schnell ", 1),
+                                         ("GUENSTIG", 6)])
+def test_die_schaetzung_nimmt_das_tempo_in_jeder_schreibweise(
+        client, lnd_da, monkeypatch, tempo, ziel):
+    """DURCHSICHT VOM 02.12.2026: sendesatz() nahm "Normal" an -- es schreibt
+    klein und schneidet ab --, die Schaetzung schlug danach mit dem ROHEN Wert
+    in TEMPO_ZIELE nach. KeyError, ein 500 statt einer Schaetzung."""
+    _sendebereit(client, lnd_da, monkeypatch)
+    from satcortex import lnd as lnd_modul
+    echt, ziele = lnd_modul.kosten_schaetzen, []
+
+    def merken(knoten, adresse, betrag, ziel_bloecke=3):
+        ziele.append(ziel_bloecke)
+        return echt(knoten, adresse, betrag, ziel_bloecke)
+
+    monkeypatch.setattr(lnd_modul, "kosten_schaetzen", merken)
+    a = client.post("/api/lightning/senden/schaetzen",
+                    json={"adresse": ADRESSE, "betrag": 100_000,
+                          "tempo": tempo})
+    assert a.status_code == 200, a.text
+    assert ziele == [ziel]
+
+
 def test_die_schaetzung_bewegt_nichts(client, lnd_da, monkeypatch):
     _sendebereit(client, lnd_da, monkeypatch)
     client.post("/api/lightning/senden/schaetzen",
@@ -6699,6 +6726,20 @@ def test_die_pin_steht_vor_dem_schliessen(client, lnd_voll, monkeypatch):
                     json={"punkt": "ab" * 32 + ":0"})
     assert a.status_code == 403
     assert a.json()["detail"]["meldung"] == "pin_noetig"
+
+
+def test_ein_schliessen_ohne_endmeldung_heisst_unklar_nicht_abgelehnt(
+        client, lnd_voll, monkeypatch):
+    """DURCHSICHT VOM 02.12.2026: endete LNDs Strom ohne Schliesstransaktion
+    -- LND startet neu, die Verbindung endet --, stand da "Das Schliessen
+    wurde abgelehnt". Es kann aber laufen. Jetzt: nicht wiederholen,
+    in der Kanalliste nachsehen."""
+    _kanalbereit(client, monkeypatch)
+    lnd_voll.zahl_meldungen = ["ende"]
+    a = client.post("/api/lightning/kanal/schliessen",
+                    json={"punkt": "ab" * 32 + ":0", "pin": PIN})
+    assert a.status_code == 504, a.text
+    assert a.json()["detail"]["meldung"] == "schliessen_unklar"
 
 
 def test_der_wachturmhinweis_laesst_sich_abweisen(client):

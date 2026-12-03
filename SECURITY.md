@@ -154,6 +154,13 @@ Wallet software* — then a second line with your specific network appears, and
 `RPC_BIND=0.0.0.0` must additionally be set in your `.env`. Two conditions, not
 one.
 
+What comes in that way gets its own user, not the application's. `rpcwhitelist`
+limits it to the 22 calls Sparrow sends (`WALLET_BEFEHLE` in `nodeconfig.py`);
+`rpcwhitelistdefault=0` keeps the application and LND's cookie unrestricted.
+Until the review of 2026-12-02 the page showed the application's own
+credentials, which allow every call — `stop`, `invalidateblock`, `setban`,
+`addnode`. The update to the following release therefore replaces them once.
+
 `rpcallowip=0.0.0.0/0` is never produced; there is a dedicated test against it.
 
 ### The one gap that remains

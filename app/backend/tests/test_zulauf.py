@@ -91,12 +91,73 @@ def test_eine_reorg_ist_kein_verlust(z):
     assert d["luecken_24h"] == 0 and d["reorgs_24h"] == 1
 
 
+def test_eine_reorg_gibt_die_transaktionen_des_alten_blocks_frei(tmp_path):
+    """DURCHSICHT VOM 02.12.2026: eine Reorg wurde gezaehlt, aber nicht
+    zurueckgenommen. Die Transaktionen des getrennten Blocks behielten
+    seine Hoehe -- auch die, die der neue Block an derselben Stelle nicht
+    enthielt. Sie standen weiter unter Block 900.000, obwohl sie wieder im
+    Mempool lagen, und wurden spaeter nie mehr als bestaetigt eingetragen:
+    tx_bestaetigt() nimmt nur, was noch KEINE Hoehe hat."""
+    ablage = store.Ablage(str(tmp_path / "r.db"))
+    alt, neu = "cc" * 32, "dd" * 32
+    bloecke = {
+        alt: {"height": 900000, "nTx": 3, "tx": ["c0" * 32, HASH_A, HASH_B]},
+        neu: {"height": 900000, "nTx": 2, "tx": ["c1" * 32, HASH_A]},
+    }
+    knoten = Knoten({"getblock": lambda h, *_: bloecke[h]})
+    lauf = zulauf.Zulauf(ablage, lambda: knoten, "tcp://x:1")
+    _melden(lauf, nachricht(HASH_A, "A", folge=1, nummer=1))
+    _melden(lauf, nachricht(HASH_B, "A", folge=2, nummer=2))
+    _melden(lauf, nachricht(alt, "C", nummer=3))
+    assert ablage.eine_tx(HASH_B)["hoehe"] == 900000
+
+    _melden(lauf, nachricht(alt, "D", nummer=4))
+    _melden(lauf, nachricht(neu, "C", nummer=5))
+
+    assert [t["txid"] for t in ablage.tx_eines_blocks(900000)] == [HASH_A]
+    assert ablage.eine_tx(HASH_B)["hoehe"] is None
+    assert ablage.eine_tx(HASH_B)["verweildauer_ms"] is None
+    assert ablage.letzte_bloecke(1)[0]["hash"] == neu
+    assert ablage.eckdaten()["reorgs_24h"] == 1
+    ablage.schliesse()
+
+
+def test_eine_reorg_eines_unbekannten_blocks_wird_nur_gezaehlt(z):
+    _melden(z, nachricht(HASH_A, "A", folge=1, nummer=1))
+    _melden(z, nachricht("ee" * 32, "D", nummer=2))
+    assert z.ablage.eine_tx(HASH_A) is not None
+    assert z.ablage.eckdaten()["reorgs_24h"] == 1
+
+
 def test_luecke_im_zmq_strom_wird_festgehalten(z):
     """Verwirft ZMQ Nachrichten, fehlen uns Zeitstempel -- und jeder
     Durchschnitt daneben ist ab da geraten. Das gehoert vermerkt."""
     _melden(z, nachricht(HASH_A, "A", folge=1, nummer=41))
     _melden(z, nachricht(HASH_B, "A", folge=2, nummer=43))   # 42 fehlt
     assert z.ablage.eckdaten()["luecken_24h"] == 1
+
+
+def test_ein_neustart_von_bitcoind_ist_keine_luecke(z):
+    """DURCHSICHT VOM 02.12.2026: bitcoind zaehlt seine ZMQ-Meldungen je
+    PROZESS, ab 0 (src/zmq/zmqpublishnotifier.h, v31.1: "uint32_t nSequence
+    {0U}"). Die Steckdose verbindet sich nach einem Neustart von selbst neu,
+    der Zulauf merkt davon nichts -- und die erste Meldung danach traegt die
+    0. Bis dahin hiess das "Luecke: erwartet 5001, bekommen 0", obwohl keine
+    Meldung fehlte."""
+    _melden(z, nachricht(HASH_A, "A", folge=1, nummer=5000))
+    _melden(z, nachricht(HASH_B, "A", folge=1, nummer=0))
+    assert z.ablage.eckdaten()["luecken_24h"] == 0
+
+
+def test_fehlt_nach_dem_neustart_der_anfang_ist_das_eine_luecke(z):
+    """Kam die Steckdose erst nach den ersten Meldungen wieder an, fehlen die
+    -- das bleibt eine Luecke, gezaehlt ab 0."""
+    _melden(z, nachricht(HASH_A, "A", folge=1, nummer=5000))
+    _melden(z, nachricht(HASH_B, "A", folge=1, nummer=3))     # 0, 1, 2 fehlen
+    assert z.ablage.eckdaten()["luecken_24h"] == 1
+    zeile = z.ablage.v.execute(
+        "SELECT erwartet, bekommen FROM luecken WHERE art = 'zmq'").fetchone()
+    assert (zeile["erwartet"], zeile["bekommen"]) == (0, 3)
 
 
 def test_zaehlerueberlauf_ist_keine_luecke(z):

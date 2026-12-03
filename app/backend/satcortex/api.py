@@ -1518,21 +1518,22 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
 
     @api.post("/einrichtung/weiter", dependencies=geschuetzt)
     def einrichtung_weiter(eingabe: Antwort) -> Dict:
-        e = zustand.laden()
-        if e.fertig:
-            raise HTTPException(409, {"meldung": "einrichtung_abgeschlossen"})
         import json as _json
         if len(_json.dumps(eingabe.antworten)) > MAX_ANTWORT_ZEICHEN:
             raise HTTPException(413, {"meldung": "antwort_zu_gross"})
-        e.weiter(eingabe.antworten)
-        zustand.speichern(e)
+        # Lesen, aendern, schreiben unter EINEM Schloss -- sonst schreibt der
+        # Schritt eine Abschrift zurueck, die eine Wahl aus einem anderen
+        # Faden nicht kennt (Durchsicht vom 02.12.2026).
+        with zustand.aendern() as e:
+            if e.fertig:
+                raise HTTPException(409, {"meldung": "einrichtung_abgeschlossen"})
+            e.weiter(eingabe.antworten)
         return e.to_dict()
 
     @api.post("/einrichtung/zurueck", dependencies=geschuetzt)
     def einrichtung_zurueck() -> Dict:
-        e = zustand.laden()
-        e.zurueck()
-        zustand.speichern(e)
+        with zustand.aendern() as e:
+            e.zurueck()
         return e.to_dict()
 
     @api.get("/speicher", dependencies=geschuetzt)
@@ -1610,6 +1611,7 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             rpc_netz=konf.compose_netz,
             rpc_heimnetz=wege["rpc_heimnetz"],
             zugang=nodeconfig.hole_oder_erzeuge_zugang(ablage),
+            wallet_zugang=nodeconfig.hole_oder_erzeuge_wallet_zugang(ablage),
         )
         conf = nodeconfig.baue_bitcoind(knoten)
         # Hier ist noch kein bitcoind befragbar -- es startet ja gleich erst.
@@ -1636,11 +1638,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         # Seed niemand aufgeschrieben hat, waere keine Bequemlichkeit,
         # sondern eine Falle.
 
-        e = zustand.laden()
-        while not e.fertig:
-            e.weiter()
-        e.als_eingerichtet_markieren()
-        zustand.speichern(e)
+        with zustand.aendern() as e:
+            while not e.fertig:
+                e.weiter()
+            e.als_eingerichtet_markieren()
 
         return {
             "ok": True,
@@ -1957,7 +1958,8 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         onions = tor_schreiben(wege, ONION_FRIST_ANFRAGE_SEKUNDEN)
 
         neu = nodeconfig.setze_rpc_freigabe(
-            vorhanden, wege.get("rpc_heimnetz", ""), konf.compose_netz)
+            vorhanden, wege.get("rpc_heimnetz", ""), konf.compose_netz,
+            nodeconfig.hole_oder_erzeuge_wallet_zugang(ablage).rpcauth)
         neu = nodeconfig.setze_tor(
             neu, wege["tor"], _bitcoind_onion(wege, vorhanden, onions))
         # In die Konfiguration geht die aufgeloeste IP, nicht der Name: Core
@@ -2080,17 +2082,18 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
           andere Weg.
         - Die Seite steht ohnehin hinter der Anmeldung, und wer die hat,
           kaeme auch sonst an die Datei.
-        - Und der Zugang bewegt kein Geld: Sparrow legt laut eigener
-          Beschreibung KEINE Wallet im Knoten an ("Sparrow does not use
-          Bitcoin Core's internal wallet"), also gibt es dort auch keine
-          Schluessel, die jemand ausgeben koennte.
+        - Und der Zugang bewegt kein Geld: im Knoten liegen keine privaten
+          Schluessel, auch nicht in der Beobachtungs-Wallet, die Sparrow
+          dort anlegt.
 
-        Was er erlaubt, steht in der Oberflaeche daneben: die Kette befragen
-        und Transaktionen einreichen.
+        Es ist der EIGENE Zugang der Wallet-Software, nicht der der
+        Anwendung (Durchsicht vom 02.12.2026): er kann nur die Befehle, die
+        Sparrow schickt -- nodeconfig.WALLET_BEFEHLE. Bis dahin stand hier
+        der Zugang der Anwendung, und mit dem geht jeder Befehl.
         """
         if not zustand.laden().eingerichtet:
             return {"eingerichtet": False}
-        z = nodeconfig.hole_oder_erzeuge_zugang(ablage)
+        z = nodeconfig.hole_oder_erzeuge_wallet_zugang(ablage)
         return {
             "eingerichtet": True,
             "benutzer": z.benutzer,
@@ -4190,6 +4193,20 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
 
     TEMPO_ZIELE = {"schnell": 1, "normal": 3, "guenstig": 6}
 
+    def tempo_name(tempo: str) -> str:
+        """Das Tempo in der Schreibweise von TEMPO_ZIELE -- oder ein 400.
+
+        DURCHSICHT VOM 02.12.2026: sendesatz() schrieb klein und schnitt ab,
+        die Schaetzung schlug danach mit dem ROHEN Wert nach -- "Normal" war
+        dort ein KeyError und damit ein 500. Die Schreibweise entsteht jetzt
+        an genau einer Stelle.
+        """
+        name = (tempo or "").strip().lower()
+        if name not in TEMPO_ZIELE:
+            raise HTTPException(400, {"meldung": "tempo_unbekannt",
+                                      "tempi": list(TEMPO_ZIELE)})
+        return name
+
     def sendesatz(tempo: str) -> int:
         """Satoshi je vByte fuer das gewaehlte Tempo -- aus dem EIGENEN Knoten.
 
@@ -4200,10 +4217,7 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         Ohne Schaetzung gibt es KEINEN Satz. Eine Eins hinzuschreiben waere
         bequem und teuer: die Zahlung bliebe womoeglich tagelang liegen.
         """
-        name = (tempo or "").strip().lower()
-        if name not in TEMPO_ZIELE:
-            raise HTTPException(400, {"meldung": "tempo_unbekannt",
-                                      "tempi": list(TEMPO_ZIELE)})
+        name = tempo_name(tempo)
         saetze = (kennzahlen_stand["wert"] or {}).get("gebuehren") or {}
         satz = saetze.get(name)
         if not satz:
@@ -4264,7 +4278,7 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             return {"satz_sat_vb": satz, "alles": True}
         try:
             d = lnd.kosten_schaetzen(knoten, adresse, betrag,
-                                     TEMPO_ZIELE[wunsch.tempo])
+                                     TEMPO_ZIELE[tempo_name(wunsch.tempo)])
         except lnd.NichtErreichbar:
             raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
         except lnd.LndFehler as fehler:
@@ -6983,18 +6997,40 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         return onion.abwarten(konf.fast, dienste, frist) if dienste else {}
 
     def soll_rpc(vorhanden: str) -> str:
-        """rpcallowip auf das Compose-Netz dieser Anlage bringen.
+        """rpcallowip auf das Compose-Netz dieser Anlage bringen -- und den
+        Walletzugang in die Datei.
 
         Bis 0.62.0 stand dort 172.16.0.0/12. Aus dem festen Netz kaeme die
         Anwendung damit nicht mehr an ihren eigenen Knoten -- und LND auch
         nicht. Deshalb laeuft das hier OHNE RPC: gerade die Verbindung, die es
         wiederherstellt, gibt es vorher nicht.
+
+        Bis 1.6.1 gab es keinen Walletzugang; Sparrow bekam die Zugangsdaten
+        der Anwendung (Durchsicht vom 02.12.2026). Beim Umstieg bekommt die
+        Anwendung deshalb EINMAL neue: die alten kennt womoeglich ein
+        Sparrow im Heimnetz, und solange sie gelten, kann es jeden Befehl
+        weiter schicken -- die Whitelist waere eine Tuer neben einer offenen.
+        Sparrow traegt danach einmal die neuen Angaben aus der Oberflaeche
+        ein. bitcoind startet dafuer ohnehin neu; bis der Waechter im Dienst
+        die geaenderte Datei bemerkt (er sieht alle zwei Sekunden nach,
+        images/common/entrypoint.sh), lehnt es die neuen Zugangsdaten ab --
+        mit 401, das ueberall nur als Fehler weitergereicht wird.
         """
-        if nodeconfig.lies_rpc_compose_netz(vorhanden) == konf.compose_netz:
+        wallet = nodeconfig.hole_oder_erzeuge_wallet_zugang(ablage)
+        in_datei = nodeconfig.lies_wallet_rpcauth(vorhanden)
+        if (nodeconfig.lies_rpc_compose_netz(vorhanden) == konf.compose_netz
+                and in_datei == wallet.rpcauth):
             return vorhanden
+        if not in_datei:
+            neu = nodeconfig.erneuere_zugang(ablage)
+            vorhanden = nodeconfig.setze_app_rpcauth(vorhanden, neu.rpcauth)
+            log.warning("Sparrow bekommt einen eigenen, beschraenkten "
+                        "RPC-Zugang; die Anwendung erneuert dafuer ihre "
+                        "Zugangsdaten. Wer Sparrow mit dem Knoten benutzt, "
+                        "traegt die neuen Angaben einmal ein.")
         heimnetz = _wege(zustand.laden().knotenwahl)["rpc_heimnetz"]
         return nodeconfig.setze_rpc_freigabe(
-            vorhanden, heimnetz, konf.compose_netz)
+            vorhanden, heimnetz, konf.compose_netz, wallet.rpcauth)
 
     def bitcoind_netz_nachziehen() -> bool:
         """Compose-Netz und Tor-Abschnitt von bitcoind -- nur aus Dateien."""

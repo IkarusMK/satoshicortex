@@ -172,12 +172,20 @@ jobs:
           # Lauf ausgefuehrt wird, auch fuer Installationshaken
           # fremder Pakete. Befund vom 22.09.2026.
           persist-credentials: false
+      # Both linters run pinned, by version AND digest. Until the review of
+      # 2026-12-02 they ran as "latest": a third-party image that can change
+      # under the same name decided between green and red. Renovate keeps the
+      # pins current (customManagers in renovate.json); tools/pruefen.sh
+      # carries the same two lines.
       - name: Check the Dockerfiles
+        env:
+          # renovate: datasource=docker depName=hadolint/hadolint
+          HADOLINT: hadolint/hadolint:v2.15.1-alpine@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552
         run: |
           for f in app/Dockerfile images/*/Dockerfile; do
             echo "-- $f"
             docker run --rm -i -v "$PWD/.hadolint.yaml:/.hadolint.yaml" \
-              hadolint/hadolint:latest-alpine hadolint --config /.hadolint.yaml - < "$f"
+              "$HADOLINT" hadolint --config /.hadolint.yaml - < "$f"
           done
       - name: Check the entry-point scripts
         run: |
@@ -213,8 +221,11 @@ jobs:
       # Finds exactly the class of error that held up the rollout:
       # contradictory settings, missing health checks, sloppy mounts.
       - name: Lint the Compose file
+        env:
+          # renovate: datasource=docker depName=zavoloklom/dclint
+          DCLINT: zavoloklom/dclint:3.1.0@sha256:dd6e0faa9fa8856a643a1e55476077d555b8e9c946cc481f8fbee203662c3e77
         run: |
-          docker run --rm -v "$PWD:/app" zavoloklom/dclint /app -f compact
+          docker run --rm -v "$PWD:/app" "$DCLINT" /app -f compact
           echo "Compose file is valid."
 
   build:

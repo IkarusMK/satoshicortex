@@ -2088,9 +2088,50 @@ def test_ein_unlesbarer_kanalpunkt_wird_abgefangen():
 
 
 def test_ohne_schliesstransaktion_gibt_es_keine_erfolgsmeldung():
-    """Ein Strom, der endet, ohne dass etwas steht, ist kein Erfolg."""
-    with pytest.raises(lnd.LndFehler):
+    """Ein Strom, der endet, ohne dass etwas steht, ist kein Erfolg -- aber
+    auch keine Absage.
+
+    DURCHSICHT VOM 02.12.2026: er wurde LndFehler, also "das Schliessen wurde
+    abgelehnt". Endet der Strom, weil LND neu startet oder die Verbindung
+    reisst, kann das Schliessen aber laengst laufen. Wer der Absage glaubt,
+    versucht es noch einmal -- schlimmstenfalls erzwungen, und dann liegt das
+    Geld fuer die Zeitsperre fest. Jetzt heisst es: unklar, nicht
+    wiederholen."""
+    with pytest.raises(lnd.Beschaeftigt):
         lnd.kanal_schliessen(Schliessattrappe(meldungen=[]), PUNKT, 5)
+
+
+class _Abbruchattrappe:
+    """Ein Schliess-Strom, der erst meldet und dann abreisst -- oder sofort."""
+
+    def __init__(self, meldungen):
+        self.meldungen = meldungen
+
+    def strom(self, pfad, *a, **k):
+        for m in self.meldungen:
+            if m == "abbruch":
+                raise lnd.NichtErreichbar("Connection reset by peer")
+            yield m
+
+
+def test_reisst_der_strom_mitten_im_schliessen_ab_ist_es_unklar():
+    a = _Abbruchattrappe([{"result": {}}, "abbruch"])
+    with pytest.raises(lnd.Beschaeftigt):
+        lnd.kanal_schliessen(a, PUNKT, 5)
+
+
+def test_kommt_lnd_gar_nicht_erst_an_bleibt_es_nicht_erreichbar():
+    """Vor der ersten Meldung hat LND den Wunsch nie gesehen -- dann darf man
+    es wieder versuchen, und die Oberflaeche sagt "LND antwortet nicht"."""
+    with pytest.raises(lnd.NichtErreichbar) as fehler:
+        lnd.kanal_schliessen(_Abbruchattrappe(["abbruch"]), PUNKT, 5)
+    assert not isinstance(fehler.value, lnd.Beschaeftigt)
+
+
+def test_eine_fehlerzeile_bleibt_eine_absage():
+    a = Schliessattrappe(meldungen=[{"error": {"message": "channel not found"}}])
+    with pytest.raises(lnd.LndFehler, match="channel not found"):
+        lnd.kanal_schliessen(a, PUNKT, 5)
 
 
 # ── Der eigene Turm (12.09.2026) ───────────────────────────────────────────

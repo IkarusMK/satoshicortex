@@ -273,11 +273,16 @@ The port alone is useless as long as `rpcallowip` does not let it through — an
 the other way round. Both together is deliberate: an open RPC interface is not
 something that should come about with a single click.
 
-What does NOT happen: no wallet is created inside the node and no key is handed
-to it. Sparrow states this itself — *"Sparrow does not use Bitcoin Core's
-internal wallet"*. The release allows querying the chain and submitting
-transactions. Nobody can move money with it, because there are no keys in the
-node.
+What the details on that page are: a separate access for wallet software,
+not the application's own. It can send exactly the RPC calls Sparrow sends —
+query the chain, submit transactions, and keep the watch-only wallet Sparrow
+creates inside the node, which holds no private keys. It cannot stop or
+reconfigure the node. Nobody can move money with it, because there are no
+private keys in the node.
+
+Up to 1.6.1 Sparrow was given the application's own credentials, which allow
+every call. The first start after the update replaces them; Sparrow then
+needs the new details from that page once.
 
 ## What the wizard writes
 
@@ -288,12 +293,13 @@ node.
 | `lnd.conf` | alias, colour, announced addresses, fees |
 | `<name>.ready` | the release — only with it does a service start |
 
-The application generates the RPC password itself and puts only the hash into
-the configuration. You never have to enter it anywhere for normal operation.
+The application generates its RPC password itself and puts only the hash into
+the configuration. It is never shown, and you never have to enter it anywhere.
 
-You get to see it in exactly one place: under **Settings → Wallet
-software**, when you allow your own machine to use the node. Without that
-release it is shown nowhere.
+Wallet software gets a second user of its own, limited to the calls Sparrow
+sends (see above). Its password is shown in exactly one place: under
+**External wallets → Wallet software**, when you allow your own machine to
+use the node. Without that release it is shown nowhere.
 
 ## The container network
 

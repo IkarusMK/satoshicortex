@@ -216,8 +216,13 @@ def lege_struktur_an(bulk: str, fast: str) -> List[str]:
     return neu
 
 
-def schreibe_privat(ziel: Path, inhalt: str) -> None:
-    """Eine Datei atomar schreiben -- und NIE breiter als 0600 sichtbar.
+def schreibe_privat(ziel: Path, inhalt: str, rechte: int = 0o600) -> None:
+    """Eine Datei atomar schreiben -- und NIE breiter als `rechte` sichtbar.
+
+    Vorgabe 0600. Die Konfiguration der Dienste nimmt 0640 (services.py);
+    seit der Durchsicht vom 02.12.2026 laeuft auch sie hier durch -- bis dahin
+    hatte sie noch den alten Weg aus write_text, chmod und replace, den der
+    Befund unten beschreibt.
 
     DER BEFUND VOM 15.11.2026: bis dahin hiess es hier und an drei Stellen
     daneben "erst die Rechte, dann sichtbar machen" -- und gemeint war:
@@ -233,12 +238,19 @@ def schreibe_privat(ziel: Path, inhalt: str) -> None:
     einen Verweis), und ein Fehlschlag raeumt hinter sich auf. Das Rechte-
     Argument von os.open kann durch die umask nur Bits verlieren, nie
     gewinnen -- breiter als 0600 wird die Datei also nie.
+
+    Nach dem Anlegen bringt fchmod die Datei auf genau `rechte`, solange sie
+    noch LEER ist. Die umask kann beim Anlegen Bits nehmen, die ein Leser
+    braucht -- unter 077 haette die Gruppe ihr Lesen fuer die 0640 der Dienste
+    verloren, das chmod von frueher gab es ihr zurueck. Breiter als `rechte`
+    macht auch fchmod nichts.
     """
     ziel = Path(ziel)
     temp = ziel.with_name(f".{ziel.name}.{secrets.token_hex(6)}.neu")
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, rechte)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as datei:
+            os.fchmod(datei.fileno(), rechte)
             datei.write(inhalt)
         os.replace(temp, ziel)
     except BaseException:

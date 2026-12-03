@@ -119,18 +119,21 @@ class Konfigurationsablage:
             raise ValueError("Die Konfiguration enthaelt Zeilentrenner, "
                              "die nicht LF sind.")
         ziel = self._conf(name)
-        temp = ziel.with_suffix(".conf.tmp")
-        temp.write_text(inhalt, encoding="utf-8")
-        # Rechte VOR dem Umbenennen setzen, sonst gibt es ein Zeitfenster, in
-        # dem die Datei fuer alle lesbar ist. 0640: Eigentuemer schreibt, die
-        # Gruppe liest -- die Dienste laufen unter derselben Kennung und
-        # brauchen Lesezugriff. Der Rest des Geraets nicht.
+        # 0640: Eigentuemer schreibt, die Gruppe liest -- die Dienste laufen
+        # unter derselben Kennung und brauchen Lesezugriff. Der Rest des
+        # Geraets nicht.
         #
         # In bitcoind.conf steht die rpcauth-Zeile. Deren Passwort hat 256 Bit
         # Zufall und ist nicht durchprobierbar -- das macht die Zeile aber nicht
         # zu etwas, das jeder Benutzer des Geraets lesen koennen muss.
-        os.chmod(temp, 0o640)
-        os.replace(temp, ziel)          # atomar innerhalb desselben Dateisystems
+        #
+        # DURCHSICHT VOM 02.12.2026: hier stand "Rechte VOR dem Umbenennen
+        # setzen, sonst gibt es ein Zeitfenster" -- und darunter write_text,
+        # chmod, replace. Die Zwischendatei entstand also mit 0666 & ~umask
+        # und trug ihren Inhalt, bevor chmod lief: genau das Zeitfenster.
+        # Jetzt derselbe Weg wie bei den Geheimnissen: angelegt mit den
+        # Rechten, bevor ein Byte hineinkommt, atomar umbenannt.
+        storage.schreibe_privat(ziel, inhalt, rechte=0o640)
         return self.pruefsumme(name)
 
     def pruefsumme(self, name: str) -> Optional[str]:

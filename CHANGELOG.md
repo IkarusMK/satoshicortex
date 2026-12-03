@@ -4,6 +4,91 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+The remaining findings of the read-through of 1.6.0 on 2026-12-02. Handling
+stays as it was: no new prompts, no new settings. One thing to do if you use
+Sparrow with this node: enter its details once more, see below.
+
+### Changed: Sparrow gets its own, limited access
+
+The page for wallet software showed the application's own RPC credentials,
+and they allow every call: stopping the node, discarding blocks, banning or
+adding peers. The text next to them said the release only allowed querying
+the chain and submitting transactions.
+
+Wallet software now has a user of its own. Bitcoin Core lets it send exactly
+the 22 calls Sparrow sends: query the chain, submit transactions, and keep
+the watch-only wallet Sparrow creates inside the node, which holds no private
+keys. The application and LND keep their full access.
+
+The first start after the update gives the application new credentials,
+because the old ones may still be stored in a Sparrow on your network. Bitcoin
+Core restarts once for this. **If you use Sparrow with this node, copy the
+user and password from *External wallets → Wallet software* into Sparrow once
+more.**
+
+### Fixed: a close without a final answer was reported as refused
+
+When LND's close stream ended without naming the closing transaction, or the
+connection broke after LND had accepted the close, the interface said the
+close had failed. It may well be running. It now says "no final answer, do
+not repeat it, check the channel list". An error from LND and a connection
+that never reached LND are still reported as such.
+
+### Fixed: digits that are not 0–9
+
+Closing a channel, rebalancing, the PIN, the port of a tower address and a
+network prefix accepted any character Python calls a digit, such as "²" or
+Arabic-Indic digits. Some of these ended in an internal error, others were
+read as a different number; a PIN could be set that no ordinary keyboard can
+type. Only 0–9 is accepted now.
+
+### Fixed: setup choices could overwrite each other
+
+Two setup steps at the same moment could each save a copy of the setup
+state that did not know the other's choice, and one choice was lost. Reading,
+changing and saving the state now happen as one step.
+
+### Fixed: sending
+
+The fee estimate before sending took the speed only in exactly the spelling
+of the interface; "Normal" was an internal error. Every spelling the
+send itself accepts works now.
+
+### Fixed: the yield of a young channel
+
+The yield per month divided a channel's earnings by the whole period shown,
+also for a channel that had existed for only part of it. A ten-day-old channel
+showed a ninth of its real rate in the 90-day view. It is divided by the
+channel's age now, if that is shorter.
+
+### Fixed: the services' configuration file
+
+It was written in full and only then narrowed to 0640; for that moment it
+was as readable as the process's umask allowed. It now goes through the same
+private write as every other secret file: created with its final permissions
+before anything is written.
+
+### Fixed: mempool statistics
+
+- A restart of Bitcoin Core counted as a gap in its message stream. Core
+  numbers its messages per process, starting at 0, so the first message after
+  a restart is not a gap. A gap after the restart is still counted.
+- A reorg was only counted. The transactions of the disconnected block kept
+  its height and were never recorded as confirmed again. The block is now
+  taken back, and the next block that contains them records them anew.
+
+### Changed: CI
+
+- hadolint and dclint ran as `latest`, so a third-party image that can
+  change under the same name decided between green and red. Both are now
+  pinned by version and digest, in `check.yml` and in `tools/pruefen.sh`, and
+  Renovate keeps both places current.
+- The release gate in `images.yml` did not fetch Bitcoin Core, so the tests
+  against a real node were skipped there. It now runs the same step as
+  `check.yml`; a test keeps the two identical.
+
 ## [1.6.1] — 2026-12-03
 
 Fixes from a full read-through of 1.6.0 on 2026-12-02. Handling stays as it

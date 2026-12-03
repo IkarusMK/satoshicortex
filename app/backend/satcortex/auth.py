@@ -439,7 +439,11 @@ class FreigabeGesperrt(Exception):
 def pruefe_pin(pin: str) -> str:
     """Wirft ValueError, wenn daraus kein Schloss wird."""
     p = (pin or "").strip()
-    if not p.isdigit():
+    # Nur 0-9. isdigit() allein nahm auch "²" -- dann warf int() weiter unten,
+    # und als Meldung kam ein Satz aus Pythons Innereien -- und arabisch-
+    # indische Ziffern: eine solche PIN tippt auf einer gewoehnlichen
+    # Tastatur niemand mehr ein. Durchsicht vom 02.12.2026.
+    if not (p.isascii() and p.isdigit()):
         raise ValueError("pin_nur_ziffern")
     if not PIN_MIN_STELLEN <= len(p) <= PIN_MAX_STELLEN:
         raise ValueError("pin_laenge")

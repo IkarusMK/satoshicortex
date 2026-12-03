@@ -60,7 +60,10 @@ def pruefe_praefix(wert: str) -> str:
     if len(teile) != 3:
         raise ValueError(f"Kein Netz-Praefix aus drei Stellen: {wert!r}")
     for teil in teile:
-        if not teil.isdigit() or str(int(teil)) != teil or int(teil) > 255:
+        # isascii(): isdigit() nimmt auch "²", und dann warf int() mit einer
+        # Meldung, die keine Stelle nennt (Durchsicht vom 02.12.2026).
+        if (not (teil.isascii() and teil.isdigit())
+                or str(int(teil)) != teil or int(teil) > 255):
             raise ValueError(f"Ungueltige Stelle {teil!r} in {wert!r}")
     netz = ipaddress.ip_network(".".join(teile) + ".0/24")
     if not any(netz.subnet_of(p) for p in _PRIVAT):

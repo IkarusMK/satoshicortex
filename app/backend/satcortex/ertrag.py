@@ -147,7 +147,13 @@ def rechnen(weiterleitungen: Iterable[Dict[str, Any]],
         dreissig = _zusammen(k["tage30"])
         gesamt = _zusammen(k["gesamt"])
         kapazitaet = int(kanal.get("kapazitaet") or 0)
-        dauer = tage or alter_tage(nummer, hoehe)
+        # Geteilt wird durch die Zeit, in der der Kanal verdienen KONNTE: den
+        # Zeitraum, hoechstens aber sein Alter. DURCHSICHT VOM 02.12.2026: es
+        # war immer der Zeitraum -- ein zehn Tage alter Kanal stand im
+        # 90-Tage-Fenster mit einem Neuntel seiner Rate da. Ohne lesbares
+        # Alter bleibt es beim Zeitraum.
+        alter = alter_tage(nummer, hoehe)
+        dauer = min(tage, alter) if tage and alter else (tage or alter)
         rate = (round(zeitraum["eingenommen_sat"] / (kapazitaet / 1e6) * 30 / dauer)
                 if offen and kapazitaet and dauer else None)
         zeilen.append({

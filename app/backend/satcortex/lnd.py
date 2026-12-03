@@ -2854,7 +2854,10 @@ def umschichten(knoten: Knoten, von_nummer: str, nach_kennung: str,
     if len(nach) != KENNUNG_ZEICHEN or any(
             z not in "0123456789abcdef" for z in nach):
         raise LndFehler("Die Zielgegenstelle ist keine gueltige Kennung.")
-    if not (von_nummer or "").strip().isdigit():
+    # Nur 0-9: isdigit() allein liess "²" und "١٢٣" durch (Durchsicht vom
+    # 02.12.2026) -- und dafuer wurde schon eine Rechnung ausgestellt.
+    nummer = (von_nummer or "").strip()
+    if not (nummer.isascii() and nummer.isdigit()):
         raise LndFehler("Der Ausgangskanal fehlt.")
     if betrag_sat <= 0:
         raise LndFehler("Ohne Betrag gibt es nichts umzuschichten.")
@@ -3268,7 +3271,10 @@ def kanal_schliessen(knoten: Knoten, kanalpunkt: str, satz_sat_vb: int = 0,
     fuer Bloecke anzuhalten; sie steht ohnehin gleich in der Kanalliste.
     """
     txid, _trenner, ausgang = (kanalpunkt or "").strip().partition(":")
-    if not (txid and ausgang.isdigit()):
+    # isascii() dazu: isdigit() nimmt auch "²" (int() wirft dann -- ein 500
+    # hinter der PIN) und "١" (int() macht daraus 1, und der Wunsch ging an
+    # einen Kanal, den niemand so geschrieben hat). Durchsicht 02.12.2026.
+    if not (txid and ausgang.isascii() and ausgang.isdigit()):
         raise LndFehler("Der Kanalpunkt fehlt oder ist unlesbar.")
 
     frage = {"force": "true" if erzwingen else "false"}
@@ -3279,18 +3285,39 @@ def kanal_schliessen(knoten: Knoten, kanalpunkt: str, satz_sat_vb: int = 0,
     pfad = (f"/v1/channels/{urllib.parse.quote(txid, safe='')}/"
             f"{int(ausgang)}?" + urllib.parse.urlencode(frage))
 
-    for meldung in knoten.strom(pfad, macaroon=EIGENES_MACAROON,
-                                methode="DELETE", zeitlimit=60.0):
-        if meldung.get("error"):
-            raise LndFehler(str(meldung["error"]))
-        ergebnis = meldung.get("result") or {}
-        offen = ergebnis.get("close_pending") or {}
-        if offen:
-            return {
-                "txid": _txid_lesbar(offen.get("txid") or ""),
-                "erzwungen": bool(erzwingen),
-            }
-    raise LndFehler("LND hat keine Schliesstransaktion gemeldet.")
+    # DURCHSICHT VOM 02.12.2026: ein Strom, der ohne Schliesstransaktion
+    # endete, war LndFehler -- "das Schliessen wurde abgelehnt". Endet er,
+    # weil LND neu startet oder die Verbindung reisst, kann das Schliessen
+    # aber laengst laufen; wer der Absage glaubt, versucht es noch einmal,
+    # schlimmstenfalls erzwungen. Dieselbe Unterscheidung wie beim Zahlen:
+    #
+    #   Fehlerzeile                   LND lehnt ab -- LndFehler
+    #   Abbruch vor der ersten Zeile  LND hat nichts gesehen -- NichtErreichbar
+    #   Zeitlimit, Abbruch danach,
+    #   Ende ohne close_pending       unklar -- Beschaeftigt: nicht wiederholen
+    angenommen = False
+    try:
+        for meldung in knoten.strom(pfad, macaroon=EIGENES_MACAROON,
+                                    methode="DELETE", zeitlimit=60.0):
+            if meldung.get("error"):
+                raise LndFehler(str(meldung["error"]))
+            angenommen = True
+            ergebnis = meldung.get("result") or {}
+            offen = ergebnis.get("close_pending") or {}
+            if offen:
+                return {
+                    "txid": _txid_lesbar(offen.get("txid") or ""),
+                    "erzwungen": bool(erzwingen),
+                }
+    except Beschaeftigt:
+        raise
+    except NichtErreichbar as fehler:
+        if not angenommen:
+            raise
+        raise Beschaeftigt(
+            f"Verbindung mitten im Schliessen abgerissen: {fehler}") from fehler
+    raise Beschaeftigt("LND hat keine Schliesstransaktion gemeldet -- das "
+                       "Schliessen kann trotzdem laufen.")
 
 
 # DER BEFUND VOM 15.11.2026: time_lock_delta (die Zeitsperre) war nach unten

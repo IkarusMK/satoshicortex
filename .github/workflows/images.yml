@@ -114,6 +114,16 @@ jobs:
       - name: Dependencies
         working-directory: app/backend
         run: pip install -r requirements-dev.txt
+      # The same step as in check.yml, word for word (a test compares them).
+      # Without it the tests against a real node were SKIPPED here -- the
+      # release gate passed without ever having seen them (review of
+      # 2026-12-02).
+      - name: Bitcoin Core for the tests against a real node
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pfad=$(tools/core_fuer_tests.sh "$RUNNER_TEMP/core")
+          echo "SATCORTEX_BITCOIND=$pfad" >> "$GITHUB_ENV"
       - name: Tests with coverage
         working-directory: app/backend
         run: pytest --cov=satcortex --cov-report=term-missing --cov-fail-under=80

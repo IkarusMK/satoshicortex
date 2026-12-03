@@ -90,19 +90,26 @@ else
 fi
 
 # ---------------------------------------------------------------- Docker
+# Dieselben zwei Abbilder wie in check.yml, mit Fassung UND Pruefsumme --
+# Renovate zieht beide Stellen nach (renovate.json). Durchsicht 02.12.2026.
+# renovate: datasource=docker depName=hadolint/hadolint
+HADOLINT=hadolint/hadolint:v2.15.1-alpine@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552
+# renovate: datasource=docker depName=zavoloklom/dclint
+DCLINT=zavoloklom/dclint:3.1.0@sha256:dd6e0faa9fa8856a643a1e55476077d555b8e9c946cc481f8fbee203662c3e77
+
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   hadolint_alle() {
     for f in app/Dockerfile images/*/Dockerfile; do
       echo "── $f"
       docker run --rm -i -v "$PWD/.hadolint.yaml:/.hadolint.yaml" \
-        hadolint/hadolint:latest-alpine hadolint --config /.hadolint.yaml - < "$f" || return 1
+        "$HADOLINT" hadolint --config /.hadolint.yaml - < "$f" || return 1
     done
   }
   schritt "Dockerfiles" hadolint_alle
   compose_pruefen() {
     [ -f .env ] || cp example.env .env
     docker compose config --quiet
-    docker run --rm -v "$PWD:/app" zavoloklom/dclint /app -f compact
+    docker run --rm -v "$PWD:/app" "$DCLINT" /app -f compact
   }
   schritt "Compose" compose_pruefen
 else

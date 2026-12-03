@@ -96,6 +96,29 @@ def test_ertrag_je_million_und_monat():
     assert {k["nummer"]: k["pro_mio_monat_sat"] for k in _rechnen(0)["kanaele"]}[A] is None
 
 
+def _nummer(block):
+    """Eine short_channel_id: die oberen 24 Bit sind der Block (BOLT 7)."""
+    return str(block << 40 | 1 << 16 | 0)
+
+
+def test_ein_junger_kanal_wird_an_seinem_alter_gemessen():
+    """DURCHSICHT VOM 02.12.2026: die Rate teilte durch den Zeitraum, auch
+    wenn der Kanal juenger war. Zehn Tage alt, 100 sat auf 1 Mio verdient,
+    im 90-Tage-Fenster: angezeigt wurden 33 statt 300 sat je Mio und Monat --
+    ein guter neuer Kanal sah aus wie ein schlechter alter."""
+    hoehe = 900_000
+    jung, alt = _nummer(hoehe - 10 * 144), _nummer(hoehe - 200 * 144)
+    offen = [{"nummer": jung, "gegenstelle": "Jung", "kapazitaet": 1_000_000},
+             {"nummer": alt, "gegenstelle": "Alt", "kapazitaet": 1_000_000}]
+    weiter = [_w(3, alt, jung, 50_000, 100_000),
+              _w(3, jung, alt, 50_000, 100_000)]
+    d = ertrag.rechnen(weiter, {}, {}, [], offen, [], tage=90,
+                       jetzt_s=JETZT, hoehe=hoehe)
+    je = {k["nummer"]: k["pro_mio_monat_sat"] for k in d["kanaele"]}
+    assert je[jung] == 300          # 100 sat * 30 / 10 Tage
+    assert je[alt] == 33            # 100 sat * 30 / 90 Tage -- wie bisher
+
+
 def test_die_monate_stehen_in_der_richtigen_reihenfolge():
     d = _rechnen(30)
     monate = d["monate"]

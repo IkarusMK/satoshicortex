@@ -1,4 +1,6 @@
 import hashlib
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -82,6 +84,56 @@ def test_schreiben_hinterlaesst_keine_temporaeren_reste(ablage):
     ablage.schreibe("lnd", "x" * 10000)
     dateien = sorted(p.name for p in Path(ablage.pfad).iterdir())
     assert dateien == ["lnd.conf"]      # kein .tmp uebrig geblieben
+
+
+@pytest.fixture
+def umask():
+    """Die umask fuer einen Test setzen -- und danach zuruecknehmen."""
+    alte = []
+
+    def setzen(wert):
+        alte.append(os.umask(wert))
+
+    yield setzen
+    for wert in reversed(alte):
+        os.umask(wert)
+
+
+def test_die_konfiguration_ist_nie_breiter_lesbar_als_0640(ablage, umask,
+                                                           monkeypatch):
+    """DURCHSICHT VOM 02.12.2026: in bitcoind.conf steht die rpcauth-Zeile.
+    Die Zwischendatei entstand mit write_text -- also mit 0666 & ~umask -- und
+    trug ihren Inhalt, BEVOR chmod sie auf 0640 brachte. Derselbe Fehler, den
+    der 15.11.2026 bei den Geheimnissen behoben hatte; hier war er stehen
+    geblieben. Gemessen wird, welche Rechte die Datei hat, waehrend der Inhalt
+    schon drinsteht: bei jedem chmod und beim Umbenennen."""
+    gesehen = []
+    echt_chmod, echt_replace = os.chmod, os.replace
+
+    def chmod(pfad, modus, *a, **k):
+        gesehen.append(stat.S_IMODE(os.stat(pfad).st_mode))
+        return echt_chmod(pfad, modus, *a, **k)
+
+    def replace(quelle, ziel, *a, **k):
+        gesehen.append(stat.S_IMODE(os.stat(quelle).st_mode))
+        return echt_replace(quelle, ziel, *a, **k)
+
+    monkeypatch.setattr(os, "chmod", chmod)
+    monkeypatch.setattr(os, "replace", replace)
+    umask(0)                         # der schlimmste Fall: nichts wird weggenommen
+    ablage.schreibe("bitcoind", "rpcauth=nutzer:salz$hash\n")
+    assert gesehen, "die Messung hat nichts gesehen"
+    assert all(m & ~0o640 == 0 for m in gesehen), [oct(m) for m in gesehen]
+    assert stat.S_IMODE(os.stat(Path(ablage.pfad) / "bitcoind.conf")
+                        .st_mode) == 0o640
+
+
+def test_auch_unter_strenger_umask_bleibt_die_konfiguration_0640(ablage, umask):
+    """Die Gruppe liest weiter mit -- wie vorher, als chmod sie dazugab."""
+    umask(0o077)
+    ablage.schreibe("lnd", "inhalt")
+    assert stat.S_IMODE(os.stat(Path(ablage.pfad) / "lnd.conf")
+                        .st_mode) == 0o640
 
 
 def test_alle_liefert_jeden_dienst(ablage):

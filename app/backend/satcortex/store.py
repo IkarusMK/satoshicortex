@@ -480,7 +480,8 @@ class Ablage:
             ("C", block, txids)               Block verbunden; block traegt
                                               die Spalten ausser bekannte_tx
                                               und verweildauer_ms
-            ("D", zeit_ms)                    Block getrennt (Reorg)
+            ("D", zeit_ms, blockhash)         Block getrennt (Reorg) -- wird
+                                              gezaehlt UND zurueckgenommen
             ("L", zeit_ms, art, erwartet, bekommen)   Luecke
             ("M", zeit_s, txzahl, bytes, mindestgebuehr, diagramm)
                                               Mempool-Schnappschuss
@@ -606,10 +607,36 @@ class Ablage:
         self._reorg_eintragen(int(time.time() * 1000))
         log.info("Reorg: ein Block wurde von der Kette getrennt.")
 
-    def _reorg_eintragen(self, zeit_ms: int) -> None:
+    def _reorg_eintragen(self, zeit_ms: int,
+                         blockhash: Optional[str] = None) -> None:
         self.v.execute(
             "INSERT INTO luecken (zeit_ms, art, erwartet, bekommen) "
             "VALUES (?, 'reorg', NULL, NULL)", (zeit_ms,))
+        if blockhash:
+            self._block_zuruecknehmen(blockhash)
+
+    def _block_zuruecknehmen(self, blockhash: str) -> None:
+        """Einen getrennten Block aus der Auswertung nehmen.
+
+        DURCHSICHT VOM 02.12.2026: bis dahin wurde eine Reorg nur gezaehlt.
+        Die Transaktionen des getrennten Blocks behielten seine Hoehe -- auch
+        die, die der neue Block an derselben Stelle nicht enthielt. Sie
+        standen weiter unter dem alten Block, obwohl bitcoind sie wieder in
+        den Mempool genommen hatte, und wurden nie mehr als bestaetigt
+        eingetragen: tx_bestaetigt() nimmt nur, was noch keine Hoehe hat.
+
+        Jetzt verlieren sie Hoehe und Verweildauer; ihr erstes Sehen bleibt.
+        Der naechste Block, der sie enthaelt, traegt sie neu ein. Ein Block,
+        den wir nie eingetragen haben, laesst alles, wie es ist.
+        """
+        zeile = self.v.execute("SELECT hoehe FROM bloecke WHERE hash = ?",
+                               (blockhash,)).fetchone()
+        if zeile is None:
+            return
+        self.v.execute(
+            "UPDATE tx_gesehen SET hoehe = NULL, verweildauer_ms = NULL "
+            "WHERE hoehe = ?", (zeile["hoehe"],))
+        self.v.execute("DELETE FROM bloecke WHERE hash = ?", (blockhash,))
 
     def pool_anteile(self, letzte: int = 0) -> Dict:
         """Wer die aufgezeichneten Bloecke gefunden hat.

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from . import storage
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 
 
 class Schritt(str, Enum):
@@ -163,14 +165,49 @@ class Einrichtung:
         }
 
 
+# Ein Schloss je DATEI, nicht je Ablage-Objekt: wer zwei Ablagen auf dieselbe
+# Datei oeffnet, soll trotzdem nacheinander schreiben. RLock, weil ein
+# merke_* innerhalb von aendern() keinen Faden gegen sich selbst sperren darf.
+_SCHLOESSER: Dict[str, threading.RLock] = {}
+_SCHLOESSER_SPERRE = threading.Lock()
+
+
+def _schloss_fuer(datei: Path) -> threading.RLock:
+    schluessel = str(Path(datei).resolve())
+    with _SCHLOESSER_SPERRE:
+        return _SCHLOESSER.setdefault(schluessel, threading.RLock())
+
+
 class Ablage:
     """Liest und schreibt den Fortschritt -- atomar, damit ein Absturz
-    mitten im Schreiben keinen halben Zustand hinterlaesst."""
+    mitten im Schreiben keinen halben Zustand hinterlaesst.
+
+    DURCHSICHT VOM 02.12.2026: atomar war das Schreiben, nicht der Weg dahin.
+    Jedes merke_* las die ganze Datei, aenderte EIN Feld und schrieb die
+    ganze Datei zurueck. Liefen zwei davon zugleich -- die Electrum-Suche,
+    die Gebuehrenautomatik und die Oberflaeche schreiben aus verschiedenen
+    Faeden --, schrieb der spaetere seine alte Abschrift zurueck, und die
+    Wahl des frueheren war weg. Seitdem geht jedes Aendern durch aendern():
+    lesen, aendern, schreiben unter einem Schloss.
+    """
 
     def __init__(self, verzeichnis: str) -> None:
         self.pfad = Path(verzeichnis)
         storage.lege_ablage_an(str(self.pfad))
         self.datei = self.pfad / "einrichtung.json"
+        self._schloss = _schloss_fuer(self.datei)
+
+    @contextmanager
+    def aendern(self) -> Iterator[Einrichtung]:
+        """Lesen, aendern, schreiben -- als EIN Schritt.
+
+        Wirft der Block, wird nichts geschrieben: ein abgewiesener Wunsch
+        hinterlaesst die Datei, wie sie war.
+        """
+        with self._schloss:
+            e = self.laden()
+            yield e
+            self.speichern(e)
 
     def laden(self) -> Einrichtung:
         if not self.datei.exists():
@@ -208,9 +245,8 @@ class Ablage:
         Werte standen nur in der geschriebenen conf, und die wieder
         einzulesen waere Raterei.
         """
-        e = self.laden()
-        e.knotenwahl = dict(wahl)
-        self.speichern(e)
+        with self.aendern() as e:
+            e.knotenwahl = dict(wahl)
 
     def merke_knotenausweis(self, kennung: str) -> None:
         """Die Kennung festhalten -- einmal, und dann nur auf Ansage.
@@ -220,12 +256,11 @@ class Ablage:
         Recht eine andere -- und soll das sehen, nicht ueberschrieben
         bekommen.
         """
-        e = self.laden()
-        e.knotenausweis = {
-            "kennung": kennung,
-            "seit": datetime.now(timezone.utc).isoformat(),
-        }
-        self.speichern(e)
+        with self.aendern() as e:
+            e.knotenausweis = {
+                "kennung": kennung,
+                "seit": datetime.now(timezone.utc).isoformat(),
+            }
 
     def merke_walletwahl(self, wahl: Dict) -> None:
         """Den Entsperrweg festhalten.
@@ -234,9 +269,8 @@ class Ablage:
         hinterlassen nichts auf der Platte, und die Oberflaeche wuesste nach
         einem Neustart nicht mehr, was der Nutzer gewaehlt hat.
         """
-        e = self.laden()
-        e.walletwahl = dict(wahl)
-        self.speichern(e)
+        with self.aendern() as e:
+            e.walletwahl = dict(wahl)
 
     def merke_gebuehrenwahl(self, wahl: Dict) -> None:
         """Die Wahl zur Gebuehrenautomatik festhalten.
@@ -246,9 +280,8 @@ class Ablage:
         sondern in die Auswertungsdatenbank: das sind Zeitreihen, und die
         haben in einer Einstellungsdatei nichts verloren.
         """
-        e = self.laden()
-        e.gebuehrenwahl = dict(wahl)
-        self.speichern(e)
+        with self.aendern() as e:
+            e.gebuehrenwahl = dict(wahl)
 
     # Was von einem Geraet festgehalten wird -- und nichts sonst. Eine
     # Liste statt "alles ausser dem Macaroon": kommt spaeter ein Feld dazu,
@@ -257,13 +290,12 @@ class Ablage:
 
     def merke_fernzugang(self, wahl: Dict) -> None:
         """Die verbundenen Geraete festhalten -- ohne ihre Schluessel."""
-        e = self.laden()
-        e.fernzugang = {
-            "tor": bool(wahl.get("tor")),
-            "geraete": [{k: g[k] for k in self.GERAETEFELDER if k in g}
-                        for g in wahl.get("geraete") or []],
-        }
-        self.speichern(e)
+        with self.aendern() as e:
+            e.fernzugang = {
+                "tor": bool(wahl.get("tor")),
+                "geraete": [{k: g[k] for k in self.GERAETEFELDER if k in g}
+                            for g in wahl.get("geraete") or []],
+            }
 
     # Was von einem angemeldeten Konto festgehalten wird -- und nichts sonst.
     # gesucht_ab: ab wann eine Suche nachweislich fertig wurde; suche_offen:
@@ -273,33 +305,37 @@ class Ablage:
 
     def merke_electrumwahl(self, wahl: Dict) -> None:
         """Den Electrum-Schalter und die Konten festhalten -- ohne Schluessel."""
-        e = self.laden()
-        e.electrumwahl = {
-            "an": bool(wahl.get("an")),
-            "konten": [{k: konto[k] for k in self.KONTOFELDER if k in konto}
-                       for konto in wahl.get("konten") or []],
-        }
-        # Die Adresse der NAS im Heimnetz, falls jemand sie eingetragen hat
-        # -- nur dann, damit eine Wahl ohne sie gleich bleibt.
-        if wahl.get("heimnetz_host"):
-            e.electrumwahl["heimnetz_host"] = str(wahl["heimnetz_host"])
-        self.speichern(e)
+        with self.aendern() as e:
+            e.electrumwahl = {
+                "an": bool(wahl.get("an")),
+                "konten": [{k: konto[k] for k in self.KONTOFELDER if k in konto}
+                           for konto in wahl.get("konten") or []],
+            }
+            # Die Adresse der NAS im Heimnetz, falls jemand sie eingetragen hat
+            # -- nur dann, damit eine Wahl ohne sie gleich bleibt.
+            if wahl.get("heimnetz_host"):
+                e.electrumwahl["heimnetz_host"] = str(wahl["heimnetz_host"])
 
     def merke_nachrichtenwahl(self, wahl: Dict) -> None:
-        e = self.laden()
-        e.nachrichtenwahl = dict(wahl)
-        self.speichern(e)
+        with self.aendern() as e:
+            e.nachrichtenwahl = dict(wahl)
 
     def merke_sicherungsziel(self, ziel: Dict) -> None:
-        e = self.laden()
-        e.sicherungsziel = dict(ziel)
-        self.speichern(e)
+        with self.aendern() as e:
+            e.sicherungsziel = dict(ziel)
 
     def speichern(self, e: Einrichtung) -> None:
         # DER BEFUND VOM 15.11.2026: diese Datei trug keine eigenen Rechte
         # (0644 unter der ueblichen umask). Sie haelt Wahlen und Ausweisdaten
         # des Knotens, nichts fuer fremde Augen -- also wie die Geheimnisse:
         # 0600 von der Anlage an.
+        #
+        # Unter dem Schloss, auch fuer wen speichern() direkt ruft: so kommt
+        # kein ganzes Schreiben mitten in ein aendern() eines anderen Fadens.
+        with self._schloss:
+            self._schreiben(e)
+
+    def _schreiben(self, e: Einrichtung) -> None:
         storage.schreibe_privat(
             self.datei,
             json.dumps(

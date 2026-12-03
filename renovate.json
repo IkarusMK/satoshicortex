@@ -15,6 +15,17 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\s+\\w+=(?<currentValue>\\S+)"
       ]
+    },
+    {
+      "//": "The two linters in check.yml and tools/pruefen.sh run pinned by version and digest (review of 2026-12-02: they ran as latest). Without this manager nobody would move the pins, and they would age silently.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/^tools/pruefen\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\w+(?:: |=)\\S+?:(?<currentValue>[^\\s@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
     }
   ],
   "minimumReleaseAge": "7 days",

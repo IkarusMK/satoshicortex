@@ -252,13 +252,30 @@ class Zulauf(threading.Thread):
         # Teil 3: hat ZMQ Nachrichten verworfen?
         nummer = struct.unpack("<I", zaehler)[0] if len(zaehler) == 4 else None
         if nummer is not None:
-            if (self._letzte_nachricht is not None
-                    and nummer != (self._letzte_nachricht + 1) % 2**32):
-                erwartet = self._letzte_nachricht + 1
-                log.warning("Luecke im zmq-Strom: erwartet %s, bekommen %s",
-                            erwartet, nummer)
-                self._vormerken(("L", int(time.time() * 1000), "zmq",
-                                 erwartet, nummer))
+            vorher = self._letzte_nachricht
+            if vorher is not None and nummer != (vorher + 1) % 2**32:
+                erwartet = vorher + 1
+                # Rueckwaerts heisst: bitcoind ist neu gestartet. Es zaehlt je
+                # PROZESS ab 0 (src/zmq/zmqpublishnotifier.h, v31.1: "uint32_t
+                # nSequence {0U}"), die Steckdose verbindet sich von selbst
+                # neu, und die erste Meldung danach traegt die 0. DURCHSICHT
+                # VOM 02.12.2026: das war "Luecke: erwartet 5001, bekommen 0"
+                # -- ohne dass eine Meldung fehlte. Fehlt nur der Anfang des
+                # neuen Laufs, bleibt es eine Luecke, gezaehlt ab 0.
+                #
+                # Ein Ueberlauf MIT Verlust (vorher knapp unter 2**32, danach
+                # schon ueber 0) sieht genauso aus und wird ab 0 gezaehlt --
+                # bei ein paar hunderttausend Meldungen am Tag ist der
+                # Ueberlauf ohnehin eine Sache von Jahrzehnten.
+                if nummer < vorher:
+                    log.info("bitcoind ist neu gestartet -- seine "
+                             "ZMQ-Zaehlung beginnt von vorn.")
+                    erwartet = 0
+                if nummer != erwartet:
+                    log.warning("Luecke im zmq-Strom: erwartet %s, bekommen %s",
+                                erwartet, nummer)
+                    self._vormerken(("L", int(time.time() * 1000), "zmq",
+                                     erwartet, nummer))
             self._letzte_nachricht = nummer
 
         if len(rumpf) < 33:
@@ -318,8 +335,15 @@ class Zulauf(threading.Thread):
             # Eine Reorg. Der Block, den wir eingetragen haben, gilt nicht
             # mehr -- das gehoert festgehalten, nicht stillschweigend
             # ueberschrieben.
-            log.info("Reorg: ein Block wurde von der Kette getrennt.")
-            self._vormerken(("D", jetzt_ms))
+            #
+            # Mit seinem Hash: DURCHSICHT VOM 02.12.2026, die Reorg wurde nur
+            # gezaehlt. Die Transaktionen des getrennten Blocks behielten seine
+            # Hoehe, auch die, die der neue Block nicht enthielt -- und wurden
+            # danach nie mehr als bestaetigt eingetragen. Die Ablage nimmt den
+            # Block jetzt zurueck (store.Ablage.ereignisse).
+            log.info("Reorg: Block %s wurde von der Kette getrennt.",
+                     kennung[:16])
+            self._vormerken(("D", jetzt_ms, kennung))
         if self.bei_ereignis is not None and art in "ARCD":
             try:
                 self.bei_ereignis(art in "CD")

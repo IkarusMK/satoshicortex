@@ -199,3 +199,78 @@ def test_die_heimnetz_adresse_fuer_electrum_bleibt_stehen(tmp_path):
     assert ablage.laden().electrumwahl["heimnetz_host"] == "192.0.2.20"
     ablage.merke_electrumwahl({"an": True, "konten": []})
     assert "heimnetz_host" not in ablage.laden().electrumwahl
+
+
+# ── Zwei Wahlen zugleich (Durchsicht 02.12.2026) ───────────────────────────
+#
+# Jedes merke_* las die ganze Datei, aenderte EIN Feld und schrieb die ganze
+# Datei zurueck -- ohne Schloss. Laufen zwei davon zugleich (die Electrum-
+# Suche schreibt ihr Konto aus einem Hintergrundfaden, die Gebuehrenautomatik
+# aus einem anderen, die Oberflaeche aus einem dritten), schreibt der
+# spaetere die Abschrift zurueck, die er VOR dem frueheren gelesen hat: die
+# Wahl des frueheren ist weg, ohne dass es irgendwer merkt.
+
+import threading
+
+
+def _angehalten_beim_lesen(monkeypatch, faden):
+    """Laesst den genannten Faden nach seinem ersten Lesen warten."""
+    echt = Ablage.laden
+    gelesen, weiter = threading.Event(), threading.Event()
+    offen = [True]
+
+    def laden(self):
+        e = echt(self)
+        if threading.current_thread().name == faden and offen[0]:
+            offen[0] = False
+            gelesen.set()
+            weiter.wait(5)
+        return e
+
+    monkeypatch.setattr(Ablage, "laden", laden)
+    return gelesen, weiter, echt
+
+
+def test_zwei_wahlen_zugleich_ueberschreiben_einander_nicht(tmp_path,
+                                                            monkeypatch):
+    ablage = Ablage(str(tmp_path))
+    gelesen, weiter, echt = _angehalten_beim_lesen(monkeypatch, "gebuehren")
+    a = threading.Thread(target=ablage.merke_gebuehrenwahl,
+                         args=({"an": True},), name="gebuehren")
+    a.start()
+    assert gelesen.wait(5)
+    b = threading.Thread(target=ablage.merke_electrumwahl,
+                         args=({"an": True, "konten": []},), name="electrum")
+    b.start()
+    b.join(0.5)          # ohne Schloss ist der zweite hier laengst fertig
+    weiter.set()
+    a.join(5)
+    b.join(5)
+    e = echt(ablage)
+    assert e.gebuehrenwahl == {"an": True}
+    assert e.electrumwahl.get("an") is True
+
+
+def test_ein_schritt_des_assistenten_verliert_keine_wahl(tmp_path,
+                                                         monkeypatch):
+    """Dasselbe fuer die Stellen ausserhalb: lesen, aendern, schreiben."""
+    ablage = Ablage(str(tmp_path))
+    gelesen, weiter, echt = _angehalten_beim_lesen(monkeypatch, "assistent")
+
+    def schritt():
+        with ablage.aendern() as e:
+            e.weiter({"name": "x"})
+
+    a = threading.Thread(target=schritt, name="assistent")
+    a.start()
+    assert gelesen.wait(5)
+    b = threading.Thread(target=ablage.merke_nachrichtenwahl,
+                         args=({"an": False},), name="nachrichten")
+    b.start()
+    b.join(0.5)
+    weiter.set()
+    a.join(5)
+    b.join(5)
+    e = echt(ablage)
+    assert e.nachrichtenwahl == {"an": False}
+    assert e.schritt != Schritt.WILLKOMMEN

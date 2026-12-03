@@ -451,14 +451,46 @@ def setze_netze(conf: str, erlaubt, grund: str = "") -> str:
 #
 # Der uebliche Weg dafuer ist Sparrow: die Wallet haelt die Schluessel selbst
 # (bzw. das Hardware-Geraet tut es), der eigene Knoten liefert nur die
-# Kettendaten. Sparrows eigene Beschreibung, am 05.09.2026 nachgeschlagen:
-# "Sparrow does not use Bitcoin Core's internal wallet" -- es wird also KEINE
-# Wallet im Knoten angelegt und keine Schluessel dorthin gegeben. Fuer
-# entfernte Verbindungen nennt sie rpcbind, rpcallowip und Benutzer/Passwort.
+# Kettendaten. Fuer entfernte Verbindungen nennt Sparrow rpcbind, rpcallowip
+# und Benutzer/Passwort.
 #
 # Was das oeffnet, gehoert trotzdem gesagt: wer im Heimnetz an diesen Port
-# kommt UND die Zugangsdaten hat, kann den Knoten befragen und Transaktionen
-# einreichen. Deshalb ist es abschaltbar und standardmaessig aus.
+# kommt UND die Zugangsdaten hat, kann den Knoten benutzen. Deshalb ist es
+# abschaltbar und standardmaessig aus.
+#
+# DURCHSICHT VOM 02.12.2026: "benutzen" hiess bis dahin ALLES. Sparrow bekam
+# die Zugangsdaten der Anwendung selbst, und mit denen geht jeder RPC-Befehl
+# -- stop, invalidateblock, setban, addnode. Die Oberflaeche sagte daneben,
+# die Freigabe erlaube nur, die Kette zu befragen und Transaktionen
+# einzureichen. Und "im Knoten wird keine Wallet angelegt" stimmte auch nicht
+# ganz: Sparrow legt eine Beobachtungs-Wallet "cormorant" an, allerdings ohne
+# private Schluessel (createwallet mit disable_private_keys=true, in Sparrows
+# BitcoindClient.java nachgelesen am 03.12.2026).
+#
+# Seitdem hat Wallet-Software einen EIGENEN Benutzer, und rpcwhitelist laesst
+# ihn genau die Befehle schicken, die Sparrow schickt: die @JsonRpcMethod-
+# Namen aus BitcoindClientService.java (sparrowwallet/sparrow, master,
+# 03.12.2026) -- 25 Anmerkungen, 22 Namen. Auch Sparrows Sammelanfragen
+# (Batch, gettransaction, ab Core 28) laufen damit: Core prueft dort jeden
+# einzelnen Aufruf gegen dieselbe Liste.
+WALLET_BENUTZER = "sparrow"
+WALLET_GEHEIMNIS = "bitcoind-rpc-wallet"
+WALLET_BEFEHLE = (
+    "createwallet", "estimatesmartfee", "getblockchaininfo", "getblockhash",
+    "getblockheader", "getblockstats", "getmempoolentry", "getmempoolinfo",
+    "getnetworkinfo", "getrawmempool", "getrawtransaction", "gettransaction",
+    "getwalletinfo", "importdescriptors", "listdescriptors", "listsinceblock",
+    "listwalletdir", "listwallets", "loadwallet", "sendrawtransaction",
+    "unloadwallet", "uptime",
+)
+# Was zum Walletzugang gehoert und mit dem Block geht und kommt. Nie
+# rpcwhitelist ohne rpcwhitelistdefault=0: ohne diese Zeile bekaeme mit der
+# ersten Whitelist JEDER andere Benutzer eine leere. Gemessen am 03.12.2026
+# an Core v31.1 (Regtest): die Anwendung UND das Cookie, mit dem LND sich
+# anmeldet, bekamen auf jeden Befehl 403, Sparrow 200.
+_WALLET_SCHLUESSEL = (f"rpcauth={WALLET_BENUTZER}:", "rpcwhitelist=",
+                      "rpcwhitelistdefault=")
+
 _RPC_FREIGABE_ANFANG = "# ─ Wer die RPC-Schnittstelle benutzen darf"
 
 # Das Netz der Compose. Ohne diese Freigabe spraeche die Anwendung nicht mehr
@@ -475,8 +507,9 @@ FRUEHERE_COMPOSE_NETZE = ("172.16.0.0/12",)
 
 
 def rpc_freigabe_block(heimnetz: str = "",
-                       compose_netz: str = RPC_COMPOSE_NETZ) -> str:
-    """Alle rpcallowip-Zeilen an EINER Stelle.
+                       compose_netz: str = RPC_COMPOSE_NETZ,
+                       wallet_rpcauth: str = "") -> str:
+    """Alle rpcallowip-Zeilen an EINER Stelle -- und der Walletzugang.
 
     Beide Zeilen gehoeren in denselben Block, und zwar aus einem handfesten
     Grund: der Block wird beim Umschalten im Ganzen entfernt und neu gesetzt,
@@ -484,6 +517,12 @@ def rpc_freigabe_block(heimnetz: str = "",
     Compose-Zeile ausserhalb, waere sie nach dem ersten Umschalten weg -- und
     die Anwendung von ihrem eigenen Knoten ausgesperrt. Beim Bauen gemerkt,
     bevor es jemanden getroffen hat.
+
+    Aus demselben Grund steht der Walletzugang hier: rpcwhitelist und
+    rpcwhitelistdefault=0 kommen und gehen nur ZUSAMMEN. Er steht auch bei
+    abgeschalteter Freigabe da -- ohne Weg ins Heimnetz erreicht ihn niemand,
+    und die Zugangsdaten in der Oberflaeche gelten, sobald man sie
+    einschaltet.
     """
     zeilen = [
         _RPC_FREIGABE_ANFANG,
@@ -493,26 +532,58 @@ def rpc_freigabe_block(heimnetz: str = "",
     if heimnetz:
         zeilen += [
             "# Dazu das Heimnetz: eine Wallet-Software darf diesen Knoten als",
-            "# Hintergrund benutzen (Sparrow und Verwandte). Sie legt dabei",
-            "# KEINE Wallet im Knoten an -- die Schluessel bleiben bei ihr",
-            "# bzw. auf dem Hardware-Geraet. Wer hier hereinkommt UND die",
-            "# Zugangsdaten hat, kann den Knoten befragen und Transaktionen",
-            "# einreichen; Geld bewegen kann er damit nicht.",
+            "# Hintergrund benutzen (Sparrow und Verwandte). Die Schluessel",
+            "# bleiben bei ihr bzw. auf dem Hardware-Geraet. Wer hier",
+            "# hereinkommt, braucht dazu noch Zugangsdaten -- was die der",
+            "# Wallet-Software duerfen, steht gleich darunter.",
             f"rpcallowip={heimnetz}",
+        ]
+    if wallet_rpcauth:
+        zeilen += [
+            "# Wallet-Software hat einen EIGENEN Zugang, und der kann nur die",
+            "# Befehle, die Sparrow schickt: die Kette befragen, Transaktionen",
+            "# einreichen und eine Beobachtungs-Wallet ohne private Schluessel",
+            "# fuehren. Anhalten, umstellen oder Bloecke verwerfen kann er",
+            "# nicht.",
+            f"rpcauth={wallet_rpcauth}",
+            f"rpcwhitelist={WALLET_BENUTZER}:{','.join(WALLET_BEFEHLE)}",
+            "# Ohne diese Zeile bekaemen alle anderen Zugaenge -- die",
+            "# Anwendung, LND ueber das Cookie -- mit der Zeile darueber eine",
+            "# LEERE Liste.",
+            "rpcwhitelistdefault=0",
         ]
     return "\n".join(zeilen)
 
 
+def lies_wallet_rpcauth(conf: str) -> str:
+    """Die rpcauth-Zeile der Wallet-Software (ohne "rpcauth=") -- "" wenn
+    die Datei keine hat, wie alle von vor dem 03.12.2026."""
+    for zeile in conf.split("\n"):
+        nackt = zeile.strip()
+        if nackt.startswith(_WALLET_SCHLUESSEL[0]):
+            return nackt.split("=", 1)[1]
+    return ""
+
+
 def setze_rpc_freigabe(conf: str, heimnetz: str,
-                       compose_netz: str = RPC_COMPOSE_NETZ) -> str:
+                       compose_netz: str = RPC_COMPOSE_NETZ,
+                       wallet_rpcauth: Optional[str] = None) -> str:
     """Die RPC-Freigabe in einer BESTEHENDEN Konfiguration setzen.
 
     Setzt auch das Compose-Netz neu -- bei einer Datei von vor 0.63.0 steht
     dort noch 172.16.0.0/12, und aus dem festen Netz kaeme die Anwendung
     damit nicht mehr an ihren eigenen Knoten heran.
+
+    wallet_rpcauth None heisst: den Walletzugang behalten, der in der Datei
+    steht. Wer die Freigabe umschaltet, soll Sparrow nicht nebenbei
+    aussperren.
     """
-    zeilen = _ohne_block(conf, _RPC_FREIGABE_ANFANG, ("rpcallowip=",))
-    block = rpc_freigabe_block(heimnetz, compose_netz).splitlines()
+    if wallet_rpcauth is None:
+        wallet_rpcauth = lies_wallet_rpcauth(conf)
+    zeilen = _ohne_block(conf, _RPC_FREIGABE_ANFANG,
+                         ("rpcallowip=", *_WALLET_SCHLUESSEL))
+    block = rpc_freigabe_block(heimnetz, compose_netz,
+                               wallet_rpcauth).splitlines()
     for i, zeile in enumerate(zeilen):
         if zeile.strip().startswith("rpcbind="):
             zeilen[i + 1:i + 1] = ["", *block]
@@ -520,6 +591,33 @@ def setze_rpc_freigabe(conf: str, heimnetz: str,
     else:
         zeilen += ["", *block]
     return "\n".join(zeilen).rstrip() + "\n"
+
+
+def setze_app_rpcauth(conf: str, wert: str) -> str:
+    """Die rpcauth-Zeile der Anwendung gegen eine neue tauschen.
+
+    Gemeint ist jede Zeile ihres Benutzers -- die erste wird ersetzt, weitere
+    fallen weg. Alles andere bleibt Zeichen fuer Zeichen stehen, auch der
+    Walletzugang. Steht keine da, kommt sie hinter die RPC-Zeilen.
+    """
+    benutzer = wert.split(":", 1)[0]
+    if not benutzer or benutzer == WALLET_BENUTZER:
+        raise ValueError("keine rpcauth-Zeile der Anwendung")
+    eigene = f"rpcauth={benutzer}:"
+    zeilen: list = []
+    gesetzt = False
+    for zeile in conf.split("\n"):
+        if zeile.strip().startswith(eigene):
+            if not gesetzt:
+                zeilen.append(f"rpcauth={wert}")
+                gesetzt = True
+            continue
+        zeilen.append(zeile)
+    if not gesetzt:
+        letzte = max((i for i, z in enumerate(zeilen)
+                      if z.strip().startswith("rpc")), default=len(zeilen) - 1)
+        zeilen.insert(letzte + 1, f"rpcauth={wert}")
+    return "\n".join(zeilen)
 
 
 def lies_rpc_freigabe(conf: str, compose_netz: str = RPC_COMPOSE_NETZ) -> str:
@@ -789,10 +887,14 @@ class Knoteneinstellungen:
     # Leer heisst: nur das Compose-Netz. Sonst ein CIDR wie 192.168.1.0/24.
     rpc_heimnetz: str = ""
     zugang: rpcauth.RpcZugang = field(default=None)
+    # Der eigene, beschraenkte Zugang fuer Wallet-Software (Sparrow).
+    wallet_zugang: rpcauth.RpcZugang = field(default=None)
 
     def __post_init__(self) -> None:
         if self.zugang is None:
             self.zugang = rpcauth.erzeuge()
+        if self.wallet_zugang is None:
+            self.wallet_zugang = rpcauth.erzeuge(WALLET_BENUTZER)
 
 
 def lade_vorlage(name: str) -> str:
@@ -811,7 +913,18 @@ def baue_tor(dienste, praefix: str = netz.PRAEFIX_VORGABE) -> str:
     })
 
 
-def hole_oder_erzeuge_zugang(ablage) -> rpcauth.RpcZugang:
+APP_GEHEIMNIS = "bitcoind-rpc"
+
+
+def _ablegen(ablage, name: str, zugang: rpcauth.RpcZugang) -> None:
+    ablage.schreibe_geheim(name, {
+        "benutzer": zugang.benutzer, "passwort": zugang.passwort,
+        "rpcauth": zugang.rpcauth,
+    })
+
+
+def hole_oder_erzeuge_zugang(ablage, name: str = APP_GEHEIMNIS,
+                             benutzer: str = "satcortex") -> rpcauth.RpcZugang:
     """Die RPC-Zugangsdaten EINMAL erzeugen und dann behalten.
 
     Vorher entstanden bei jedem Schreiben der Konfiguration neue Zugangsdaten:
@@ -820,17 +933,36 @@ def hole_oder_erzeuge_zugang(ablage) -> rpcauth.RpcZugang:
     weder Fortschritt noch Blockhoehe anzeigen -- und jede Neukonfiguration
     haette einen laufenden Knoten von seinen Zugangsdaten getrennt.
     """
-    gespeichert = ablage.lies_geheim("bitcoind-rpc")
+    gespeichert = ablage.lies_geheim(name)
     if gespeichert:
         return rpcauth.RpcZugang(
             benutzer=gespeichert["benutzer"],
             passwort=gespeichert["passwort"],
             rpcauth=gespeichert["rpcauth"],
         )
-    neu = rpcauth.erzeuge()
-    ablage.schreibe_geheim("bitcoind-rpc", {
-        "benutzer": neu.benutzer, "passwort": neu.passwort, "rpcauth": neu.rpcauth,
-    })
+    neu = rpcauth.erzeuge(benutzer)
+    _ablegen(ablage, name, neu)
+    return neu
+
+
+def hole_oder_erzeuge_wallet_zugang(ablage) -> rpcauth.RpcZugang:
+    """Der Zugang fuer Wallet-Software -- derselbe Weg, eigenes Geheimnis."""
+    return hole_oder_erzeuge_zugang(ablage, WALLET_GEHEIMNIS, WALLET_BENUTZER)
+
+
+def erneuere_zugang(ablage) -> rpcauth.RpcZugang:
+    """Neue Zugangsdaten fuer die Anwendung, derselbe Benutzer.
+
+    Nur das Geheimnis -- die passende Zeile in bitcoind.conf schreibt der
+    Aufrufer DANACH (setze_app_rpcauth). In dieser Reihenfolge, weil es zwei
+    Dateien ohne gemeinsamen Schreibvorgang sind: bricht das Schreiben der
+    Konfiguration ab, fehlt dort weiter der Walletzugang, und der naechste
+    Durchgang erneuert noch einmal und schreibt beides. Umgekehrt stuende
+    eine neue Zeile in der Datei, deren Passwort niemand mehr kennt.
+    """
+    alt = hole_oder_erzeuge_zugang(ablage)
+    neu = rpcauth.erzeuge(alt.benutzer)
+    _ablegen(ablage, APP_GEHEIMNIS, neu)
     return neu
 
 
@@ -839,7 +971,8 @@ def baue_bitcoind(einstellungen: Knoteneinstellungen) -> str:
         "ERZEUGT_AM": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "RPCAUTH": einstellungen.zugang.rpcauth,
         "RPC_FREIGABE": rpc_freigabe_block(einstellungen.rpc_heimnetz,
-                                           einstellungen.rpc_netz),
+                                           einstellungen.rpc_netz,
+                                           einstellungen.wallet_zugang.rpcauth),
         "MAXCONNECTIONS": str(einstellungen.verbindungen),
         "MAXUPLOADTARGET": str(
             profiles.upload_gb_pro_monat_zu_mib_pro_tag(einstellungen.upload_gb_pro_monat)

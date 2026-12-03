@@ -187,6 +187,15 @@ def _netz(adresse: str) -> str:
     return "ipv6" if ":" in adresse else "ipv4"
 
 
+def _ziffern(text: str) -> bool:
+    """Nur 0-9 -- isdigit() allein nimmt auch "²", und int("²") wirft.
+
+    Durchsicht vom 02.12.2026: eine Turmadresse mit so einem Port liess die
+    ganze Pruefung abstuerzen, statt den Standardport anzunehmen.
+    """
+    return text.isascii() and text.isdigit()
+
+
 def zerlege(wirt: str, vorgabe_port: int) -> Tuple[str, int]:
     """"host:port" in seine zwei Teile -- auch bei IPv6.
 
@@ -204,10 +213,11 @@ def zerlege(wirt: str, vorgabe_port: int) -> Tuple[str, int]:
         if ende > 0:
             rest = text[ende + 1:]
             port = rest[1:] if rest.startswith(":") else ""
-            return text[1:ende], int(port) if port.isdigit() else vorgabe_port
+            return text[1:ende], (int(port) if _ziffern(port)
+                                  else vorgabe_port)
         return text.strip("[]"), vorgabe_port
     kopf, trenner, schwanz = text.rpartition(":")
-    if trenner and schwanz.isdigit() and ":" not in kopf:
+    if trenner and _ziffern(schwanz) and ":" not in kopf:
         return kopf, int(schwanz)
     return text, vorgabe_port                      # nackte IPv6 oder kein Port
 
