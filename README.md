@@ -354,17 +354,18 @@ bring within reach and leads straight to the form for opening the channel.
 
 <p align="center">
   <img src="assets/screenshots/28-my-network.png" width="90%"
-       alt="My network: your node in the middle, six peers on an inner ring with a balance ring each, twelve suggestions on the outer ring, one of them selected with its arcs to two peers highlighted, and a card with its figures and a button to open a channel">
+       alt="My network: your node in the middle, six peers on an inner ring with a balance ring each, twelve suggestions on the outer ring, one of them selected with its arcs to two peers highlighted, and a card with its figures, among them its smallest channel, and a button to open a channel">
 </p>
 
 **Suggestions for new channels.** Below the picture the full list, in the
 order you chose — new routes, sinks, sources or size — with what each node
-would bring and what it charges. Suggestions only: nothing is opened that you
-did not pick yourself.
+would bring, what it charges and the smallest channel it has today: the best
+hint at how large a channel it accepts. Suggestions only: nothing is opened
+that you did not pick yourself.
 
 <p align="center">
   <img src="assets/screenshots/29-channel-suggestions.png" width="90%"
-       alt="Suggestions for new channels: a ranked list, each node with its role, how many nodes it brings newly within reach, its size, its fees and a button to open a channel">
+       alt="Suggestions for new channels: a ranked list, each node with its role, how many nodes it brings newly within reach, its size, its smallest channel, its fees and a button to open a channel">
 </p>
 
 **Earnings per channel.** The fee counts for the channel the payment left
