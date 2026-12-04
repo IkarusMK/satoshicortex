@@ -75,15 +75,40 @@ Two ideas carry the whole project:
 - **Fees per channel, measured against the network** — what the network
   charges today (median and spread, from your own graph), and if you want an
   automation that prices **each channel by its fill level**: cheaper where your
-  side is full, dearer where it runs dry, anchored to the network median of the
-  last four weeks. It decides on the 24- or 72-hour average, never on a
-  snapshot, and touches a channel at most once a day (or every three days).
-  It never moves money — rebalancing stays a button you press, with your PIN
+  side is full, dearer where it runs dry. The anchor is **what other nodes
+  charge to reach that channel's peer** — a peer many payments head for is
+  worth more than the middle of the network — and until enough of that has
+  been measured, the network median, held inside its four-week band. It
+  decides on the 24- or 72-hour average, never on a snapshot, and touches a
+  channel at most once a day (or every three days). It never moves money —
+  rebalancing stays a button you press, with your PIN
+- **A discount on the way back** — when a channel runs nearly empty on your
+  side, the automation makes payments *into* it cheaper with a negative
+  inbound fee (LND 0.18 and later). Routes through it get picked more often,
+  and every one of them refills it. A discount you set yourself is left alone
 - **A maximum per payment for each channel** (max HTLC), fixed by hand or
   following the fill level, checked against what LND allows for that channel
 - **Earnings per channel** — fees earned against what the channel cost to open,
   rebalance and close, per 7, 30 or 90 days or since the start, with a monthly
   chart and the closed channels' final balance
+- **Missed forwards** — per channel, what failed on *your* side in the last 7,
+  30 or 60 days: too little on your side, above your maximum per payment, or
+  the channel not usable at the time — with the amount and the fee that was
+  on offer. Probes count too, so it shows where the demand is, not what you
+  surely lost
+- **Suggestions for new channels, from your own graph** — for every node in
+  it: how many nodes it would bring newly within your reach, whether it looks
+  like a **sink** (money flows towards it) or a **source** (money comes from
+  it), its size and its fees. Only nodes with at least 10 channels and 90
+  days behind them, sortable four ways, and nobody learns which nodes you
+  looked at
+- **My network** — your node in the middle, your peers around it with the
+  balance drawn into each line, and the twelve best suggestions on an outer
+  ring, with dashed lines to the peers they already have a channel with. You
+  see at a glance whether a new channel opens new routes or runs parallel to
+  one you have. Tap a point for its figures — for a peer the forwards and
+  earnings of the last 30 days and the missed ones, for a suggestion what it
+  would bring within reach and which of your peers it already knows
 - **A watchtower both ways** — your node watches strangers' channels, and you
   can check whether the towers you rely on actually cover yours
 - **Channel backup to your own WebDAV** (Nextcloud or any other), pushed on
