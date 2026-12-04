@@ -2,6 +2,9 @@
 # Erzeugt am 15.09.2026 aus lnrpc/*.yaml und lnrpc/*/*.yaml des Tags
 # (lightning, walletunlocker, stateservice, walletrpc, routerrpc, invoicesrpc,
 # chainrpc, watchtowerrpc, wtclientrpc). Mit LND neu erzeugen.
+# Am 04.12.2026 gegen v0.21.8-beta verglichen (GitHub-Vergleich der beiden
+# Tags, 280 Dateien): keine dieser yaml-Dateien geaendert, die Tabelle gilt
+# unveraendert.
 GET	/v1/balance/blockchain	lnrpc.Lightning.WalletBalance
 GET	/v1/balance/channels	lnrpc.Lightning.ChannelBalance
 GET	/v1/transactions	lnrpc.Lightning.GetTransactions

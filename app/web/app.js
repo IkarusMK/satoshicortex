@@ -12317,7 +12317,9 @@ async function gegenstelleAnsehen() {
    "dieser Kanal ist leer und gehoert nachgefuellt". Das uebersetzen wir,
    statt LNDs Grossbuchstaben auszustellen. */
 // Jeder Grund, den LND kennt -- router.proto (FailureDetail) und
-// lightning.proto (Failure.FailureCode), v0.21.3 -- mit seinem Klartext und,
+// lightning.proto (Failure.FailureCode), v0.21.3, dazu der eine, den v0.21.8
+// neu kennt (INVOICE_INTERCEPTOR_ERROR: ein an die Rechnungen angehaengtes
+// fremdes Programm meldete einen Fehler) -- mit seinem Klartext und,
 // wo man etwas tun kann, dem Handgriff. Mehrere Codes teilen sich einen
 // Text, wo sie fuer den Betreiber dasselbe heissen.
 //
@@ -12350,7 +12352,7 @@ function htlcGrund(grund, richtung) {
     probe: ["UNKNOWN_INVOICE", "INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS"],
     keysend: ["INVALID_KEYSEND"],
     kreis: ["CIRCULAR_ROUTE"],
-    extern: ["EXTERNAL_VALIDATION_FAILED"],
+    extern: ["EXTERNAL_VALIDATION_FAILED", "INVOICE_INTERCEPTOR_ERROR"],
     mindest: ["AMOUNT_BELOW_MINIMUM"],
     gebuehr: ["FEE_INSUFFICIENT"],
     kanal_aus: ["CHANNEL_DISABLED"],

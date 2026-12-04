@@ -276,7 +276,7 @@ PROJEKTE = (SATCORTEX, BITCOIN_CORE, LND)
 # zum 03.09.2026 verglich er nur die ersten beiden, und weil die gemeinsam
 # veralteten, blieb er gruen. Die Folge stand im Update-Kasten: "Version
 # 0.21.3-beta ist verfuegbar", waehrend genau die schon lief.
-LND_AUSGELIEFERT = (0, 21, 3)
+LND_AUSGELIEFERT = (0, 21, 8)
 
 
 def beurteile(laufend: Tuple[int, ...], kandidat: Tuple[int, ...],

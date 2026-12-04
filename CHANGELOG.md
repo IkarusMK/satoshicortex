@@ -56,6 +56,23 @@ days, the forwards that failed on your side because of too little balance,
 your maximum per payment, or a channel that was not usable — with the amount
 and the fee that was on offer. Probes are included, and the panel says so.
 
+### Changed: LND v0.21.8-beta by default
+
+New installs start on LND v0.21.8-beta instead of v0.21.3-beta. Since
+v0.21.6, LND no longer opens Multipath TCP listeners; that closes the
+demonstrated remote exploit of the Linux kernel flaw CVE-2026-98432 through
+LND. LND's notes call it a mitigation: the patched kernel is the fix, and
+they advise turning MPTCP off on the host as well. None of the releases in
+between migrates the database.
+
+Compared tag against tag: LND's REST routes and its macaroon permission
+tables are unchanged, so the application needs nothing new. The one new
+failure reason, `INVOICE_INTERCEPTOR_ERROR` — a program attached to invoice
+processing reported an error — now has its plain-language text in *What went
+through your node*.
+
+A running node keeps the LND version in its own `.env`.
+
 ### Fixed: one rejected channel held up the fee automation
 
 When LND rejected the new fees for one channel, the automation stopped there,

@@ -240,13 +240,13 @@ services:
     # The tag carries LND's own release label, including "v" and "-beta".
     # Mangling it would be more convenient and wrong: that is what the version
     # is called, and that is how you find it again at the publisher.
-    image: ghcr.io/ikarusmk/satcortex-lnd:${LND_VERSION:-v0.21.3-beta}
+    image: ghcr.io/ikarusmk/satcortex-lnd:${LND_VERSION:-v0.21.8-beta}
     build:
       context: .
       dockerfile: images/lnd/Dockerfile
       args:
         # See bitcoind: one source, the .env.
-        LND_VERSION: ${LND_VERSION:-v0.21.3-beta}
+        LND_VERSION: ${LND_VERSION:-v0.21.8-beta}
     container_name: satcortex-lnd
     # THE ORDER, and it matters most on SHUTDOWN.
     #

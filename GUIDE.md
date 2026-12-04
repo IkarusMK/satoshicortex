@@ -442,7 +442,7 @@ The third-party versions live in your `.env`, **once** each:
 
 ```
 BITCOIN_VERSION=31.1
-LND_VERSION=v0.21.3-beta
+LND_VERSION=v0.21.8-beta
 TOR_VERSION=latest
 ```
 

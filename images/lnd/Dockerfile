@@ -25,7 +25,7 @@
 FROM debian:trixie-slim AS verifier
 
 # renovate: datasource=github-releases depName=lightningnetwork/lnd
-ARG LND_VERSION=v0.21.3-beta
+ARG LND_VERSION=v0.21.8-beta
 # Docker fuellt TARGETARCH beim Bauen selbst. Nichts festverdrahten: sonst
 # laeuft das Abbild nur auf der Architektur, auf der es zufaellig gebaut wurde.
 ARG TARGETARCH
@@ -133,7 +133,7 @@ RUN curl -fsSL "https://raw.githubusercontent.com/lightningnetwork/lnd/${LND_KEY
 
 FROM debian:trixie-slim
 
-ARG LND_VERSION=v0.21.3-beta
+ARG LND_VERSION=v0.21.8-beta
 LABEL org.opencontainers.image.title="satcortex-lnd" \
       org.opencontainers.image.description="LND ${LND_VERSION}, signaturgeprueft aus dem offiziellen Release" \
       org.opencontainers.image.licenses="MIT" \

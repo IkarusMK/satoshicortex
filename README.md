@@ -8,7 +8,7 @@
   <a href="https://github.com/IkarusMK/satoshicortex/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/IkarusMK/satoshicortex?sort=semver&color=fbbf24"></a>
   <a href="https://github.com/IkarusMK/satoshicortex/actions/workflows/check.yml"><img alt="Checks" src="https://github.com/IkarusMK/satoshicortex/actions/workflows/check.yml/badge.svg"></a>
   <img alt="Bitcoin Core 31.1" src="https://img.shields.io/badge/Bitcoin_Core-31.1-f7931a">
-  <img alt="LND v0.21.3-beta" src="https://img.shields.io/badge/LND-v0.21.3--beta-fbbf24">
+  <img alt="LND v0.21.8-beta" src="https://img.shields.io/badge/LND-v0.21.8--beta-fbbf24">
   <img alt="No Docker socket" src="https://img.shields.io/badge/Docker_socket-none-2ea043">
   <img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-yes-2ea043">
   <a href="https://buymeacoffee.com/ikarusmk"><img alt="Buy me a coffee" src="https://img.shields.io/badge/Buy_me_a_coffee-ikarusmk-fbbf24?logo=buymeacoffee&logoColor=black"></a>
