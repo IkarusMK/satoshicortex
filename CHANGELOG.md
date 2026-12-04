@@ -4,6 +4,70 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+Routing, part two: choosing peers by data. Everything comes from your own
+node; nothing is asked of an outside service. Handling stays as it was — no
+new switch to turn on.
+
+### Added: suggestions for new channels
+
+Once a day, in the same pass that measures the network fee median, the
+application notes for every node how many nodes it would bring newly within
+your reach, whether it looks like a sink or a source (an estimate from what
+others charge to reach it against what it charges itself), and its size.
+*Open & close* lists the candidates — at least 10 channels, a median of one
+million sat per channel, 90 days of age — sortable by new routes, sinks,
+sources or size. *Look at the node* now shows the same values for any pubkey.
+If these values cannot be saved on a given day, the previous day's stay; the
+fee measurement and the automation run regardless.
+
+### Added: the fee automation anchors each channel to its peer
+
+Instead of the network median for every channel, the automation uses what
+other nodes charge to reach that channel's peer, once three of the last seven
+measurement days back it. It stays between half and five times the network
+anchor. Each channel row says which anchor applies.
+
+### Added: My network
+
+A picture of your node's neighbourhood near the top of *Channels*: your node
+in the middle, your peers on the inner ring with the balance of their channels
+drawn into the line, and the twelve best suggestions outside — joined by a
+dashed line to the peers they already have a channel with. Tap a point for
+its figures: balance, forwards and fees of the last 30 days, missed forwards,
+and for a suggestion what it brings newly within reach. The daily graph
+measurement now also notes which of your peers each node is connected to.
+
+### Added: a discount on the way back for nearly empty channels
+
+In step 4 the automation sets a negative inbound fee of half the anchor on
+that channel, so payments coming in over it — which refill it — get cheaper.
+It is removed again in the other steps, and when the channel leaves the
+automation; if LND does not answer then, the next run removes it. The
+automation only touches an inbound fee that is empty or its own: one set
+outside the application stays, and that channel gets no discount. Nodes older
+than LND 0.18 get everything else, without the discount.
+
+### Added: missed forwards per channel
+
+A new panel under *Earnings* counts, per outgoing channel and for 7, 30 or 60
+days, the forwards that failed on your side because of too little balance,
+your maximum per payment, or a channel that was not usable — with the amount
+and the fee that was on offer. Probes are included, and the panel says so.
+
+### Fixed: one rejected channel held up the fee automation
+
+When LND rejected the new fees for one channel, the automation stopped there,
+and every channel after it waited for the next day. It now carries on with the
+others, keeps what it has done, and reports the rejection afterwards.
+
+### Fixed: "announces no address" when it was not measured
+
+The setup page said your node announced no address whenever Bitcoin Core had
+not answered `getnetworkinfo` — for example while it restarted. It now says
+the addresses cannot be queried right now.
+
 ## [1.6.2] — 2026-12-03
 
 The remaining findings of the read-through of 1.6.0 on 2026-12-02. Handling

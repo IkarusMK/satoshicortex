@@ -123,3 +123,60 @@ def test_ohne_messreihe_gibt_es_keinen_durchschnitt():
     assert ks.messreihe_reicht({"messungen": 12}, 1) is True
     assert ks.messreihe_reicht({"messungen": 35}, 3) is False
     assert ks.messreihe_reicht({"messungen": 36}, 3) is True
+
+
+# ── Rabatt fuer den Rueckweg (03.12.2026) ──────────────────────────────────
+#
+# Aus dem Betrieb: der Knoten soll nicht einfach leergesaugt werden. Ein
+# fast leerer Kanal wurde bis hierher nur teurer -- damit nichts mehr
+# HINAUS geht. Seit LND 0.18 laesst sich zusaetzlich die Gegenrichtung
+# billiger machen: ein negativer eingehender Satz (inbound fee) auf genau
+# diesem Kanal lockt Zahlungen HEREIN, und jede fuellt ihn wieder auf --
+# ohne Umschichten und ohne PIN.
+#
+# LND rechnet die Summe nie unter null (htlcswitch/link.go, v0.21.8:
+# abgelehnt wird nur, was weniger als erwartet bringt oder weniger ankommt
+# als hinaus soll), und alte Knoten, die den Rabatt nicht kennen, zahlen
+# einfach den vollen Preis.
+
+def _leer_plan(jetzt_eingang=None, anker=100, anteil=0.05):
+    return ks.planen(KANAL, {"anteil": anteil, "verfuegbar": 100_000},
+                     anker_ppm=anker, eintrag={}, jetzt_ppm=300,
+                     jetzt_hoechstbetrag_sat=None,
+                     jetzt_eingang_ppm=jetzt_eingang)
+
+
+def test_ein_fast_leerer_kanal_bekommt_einen_rabatt_fuer_den_rueckweg():
+    plan = _leer_plan()
+    assert plan["stufe"] == 4
+    assert plan["eingang_ppm"] == -int(100 * ks.EINGANG_RABATT_ANTEIL)
+    assert plan["eingang_handeln"] is True
+
+
+def test_in_den_anderen_stufen_gibt_es_keinen_rabatt():
+    for anteil in (0.9, 0.6, 0.3):
+        plan = _leer_plan(anteil=anteil)
+        assert plan["eingang_ppm"] == 0, anteil
+        assert plan["eingang_handeln"] is False, "nichts gesetzt, nichts zu tun"
+
+
+def test_ein_rabatt_wird_wieder_entfernt_wenn_der_kanal_sich_fuellt():
+    plan = _leer_plan(jetzt_eingang=-50, anteil=0.6)
+    assert plan["eingang_ppm"] == 0 and plan["eingang_handeln"] is True
+
+
+def test_ein_gleicher_rabatt_loest_nichts_aus():
+    plan = _leer_plan(jetzt_eingang=-48)
+    assert plan["eingang_handeln"] is False, "unter 5 ppm Abstand"
+
+
+def test_ohne_anker_kein_rabatt():
+    plan = _leer_plan(anker=None)
+    assert plan["eingang_ppm"] is None and plan["eingang_handeln"] is False
+
+
+def test_der_rabatt_bleibt_in_den_grenzen_die_lnd_annimmt():
+    """inbound_fee.fee_rate_ppm ist int32 (lightning.proto v0.21.8) -- und
+    ohne accept-positive-inbound-fees nie ueber null."""
+    plan = _leer_plan(anker=10_000)
+    assert -ks.HOECHSTSATZ_PPM <= plan["eingang_ppm"] <= 0

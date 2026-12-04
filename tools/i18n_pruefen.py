@@ -166,6 +166,18 @@ ZUSAMMENGESETZT = {
     't(weg, werte)': [
         "ht_weg_weiter", "ht_weg_an_dich", "ht_weg_von_dir", "ht_weg_unbekannt",
         "ht_weg_raus", "ht_weg_zurueck"],
+    # Was der Knoten ankuendigt -- oder dass es gerade nicht abzufragen ist
+    # (adressAnsage, 03.12.2026).
+    "t(ansage.schluessel, { liste: ansage.liste })": [
+        "e_adresse_aktuell", "e_adresse_keine", "e_adresse_unbekannt"],
+    # Kanal-Vorschlaege (03.12.2026): die Erklaerung je Sortierung und die
+    # Rolle eines Knotens -- dieselben Werte wie graphwerte.SORTIERUNGEN und
+    # graphwerte.rolle().
+    't("kd_e_" + KANDIDATEN_SORTIERUNG)': [
+        "kd_e_wege", "kd_e_senke", "kd_e_quelle", "kd_e_kapazitaet"],
+    't("kd_rolle_" + rolle)': [
+        "kd_rolle_senke", "kd_rolle_quelle", "kd_rolle_ausgeglichen",
+        "kd_rolle_unklar"],
     # Die Stufen der Gebuehren-Automatik je Kanal (30.09.2026).
     't("kz_stufe_" + steuer.stufe)': [
         "kz_stufe_1", "kz_stufe_2", "kz_stufe_3", "kz_stufe_4"],

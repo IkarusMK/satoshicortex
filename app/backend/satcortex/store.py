@@ -25,7 +25,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 log = logging.getLogger(__name__)
 
@@ -213,7 +213,63 @@ CREATE TABLE IF NOT EXISTS netzgebuehren (
     -- Nachgereicht am 21.09.2026 -- siehe NACHGEREICHT unten.
     stufen            TEXT
 );
+
+-- Je Knoten des Netzes, was die Tagesmessung des Graphen ueber ihn sagt
+-- (graphwerte.py). Aus dem Betrieb, 03.12.2026: die Gegenstellen nach
+-- Daten waehlen, nicht nach Namen.
+--
+-- NUR der juengste Tag, im Ganzen ersetzt: ein Knoten, der heute nicht mehr
+-- im Graphen steht, darf nicht mit den Zahlen von gestern weiter
+-- vorgeschlagen werden. Rund 17.000 Zeilen.
+CREATE TABLE IF NOT EXISTS graphknoten (
+    kennung          TEXT PRIMARY KEY,
+    tag              TEXT NOT NULL,
+    kanaele          INTEGER NOT NULL,
+    kapazitaet       INTEGER NOT NULL,
+    kap_median       INTEGER,
+    alter_tage       INTEGER,            -- NULL: Blockhoehe war unbekannt
+    raus_ppm         INTEGER,
+    raus_linien      INTEGER NOT NULL,
+    rein_ppm         INTEGER,
+    rein_linien      INTEGER NOT NULL,
+    rolle            TEXT NOT NULL,      -- senke | quelle | ausgeglichen | unklar
+    neu_erreichbar   INTEGER NOT NULL,
+    gemeinsame       INTEGER NOT NULL,
+    ist_gegenstelle  INTEGER NOT NULL
+);
+
+-- Je Knoten: mit welchen EIGENEN Gegenstellen er einen Kanal hat. Fuer die
+-- Linien in "Mein Netz" (04.12.2026). Eine eigene Tabelle und keine Spalte
+-- in graphknoten: bei fast allen der rund 17.000 Knoten waere sie leer, und
+-- "Knoten ansehen" zeigt weiter genau die Werte oben. Ersetzt im selben Zug
+-- wie graphknoten -- eine Linie von gestern zu einem Kanal, den es heute
+-- nicht mehr gibt, waere eine erfundene Verbindung.
+CREATE TABLE IF NOT EXISTS graphnachbarn (
+    kennung      TEXT NOT NULL,
+    gegenstelle  TEXT NOT NULL,
+    PRIMARY KEY (kennung, gegenstelle)
+);
+
+-- Je EIGENER Gegenstelle und Tag: was die anderen nehmen, um zu ihr zu
+-- kommen. Daraus der Anker der Gebuehren-Automatik je Kanal -- ein Median
+-- ueber Tage, deshalb als Verlauf und nicht nur der juengste Wert.
+CREATE TABLE IF NOT EXISTS anker_verlauf (
+    tag       TEXT NOT NULL,
+    kennung   TEXT NOT NULL,
+    rein_ppm  INTEGER NOT NULL,
+    linien    INTEGER NOT NULL,
+    PRIMARY KEY (tag, kennung)
+);
 """
+
+# Die Spalten von graphknoten in der Reihenfolge des INSERT.
+GRAPHKNOTEN_SPALTEN = (
+    "kennung", "tag", "kanaele", "kapazitaet", "kap_median", "alter_tage",
+    "raus_ppm", "raus_linien", "rein_ppm", "rein_linien", "rolle",
+    "neu_erreichbar", "gemeinsame", "ist_gegenstelle")
+
+# So viele Messtage bleiben im Ankerverlauf -- vier Wochen, wie beim Netz.
+ANKER_BEHALTEN_TAGE = 28
 
 # Spalten, die spaeter dazugekommen sind.
 #
@@ -893,6 +949,119 @@ class Ablage:
                 (max(1, int(behalten)),)).rowcount
         return weg
 
+    # ── Werte je Knoten aus dem Graphen (03.12.2026) ──────────────────
+    def graphknoten_ersetzen(self, tag: str, knoten: List[Dict]) -> None:
+        """Die Tagesmessung ablegen -- und die vorige im selben Zug weg.
+
+        Eine Transaktion: dazwischen soll niemand eine halb leere Tabelle
+        lesen und daraus "keine Vorschlaege" machen.
+        """
+        zeilen = [(str(k["kennung"]), str(tag), int(k["kanaele"]),
+                   int(k["kapazitaet"]), k.get("kap_median"),
+                   k.get("alter_tage"), k.get("raus_ppm"),
+                   int(k.get("raus_linien") or 0), k.get("rein_ppm"),
+                   int(k.get("rein_linien") or 0), str(k["rolle"]),
+                   int(k.get("neu_erreichbar") or 0),
+                   int(k.get("gemeinsame") or 0),
+                   1 if k.get("ist_gegenstelle") else 0) for k in knoten]
+        paare = [(str(k["kennung"]), str(g)) for k in knoten
+                 for g in (k.get("verbunden_mit") or ())]
+        with self._schreibend() as v:
+            v.execute("DELETE FROM graphknoten")
+            v.execute("DELETE FROM graphnachbarn")
+            # Spaltennamen aus der Konstante oben, dazu nur Fragezeichen aus
+            # _platzhalter() -- die Werte gehen als Parameter mit.
+            v.executemany(
+                "INSERT INTO graphknoten (" + ",".join(GRAPHKNOTEN_SPALTEN)  # nosec B608
+                + ") VALUES (" + _platzhalter(len(GRAPHKNOTEN_SPALTEN)) + ")",
+                zeilen)
+            v.executemany(
+                "INSERT OR IGNORE INTO graphnachbarn (kennung, gegenstelle)"
+                " VALUES (?, ?)", paare)
+
+    def graphnachbarn(self, kennungen: Iterable[str]) -> Dict[str, List[str]]:
+        """Je gefragtem Knoten die eigenen Gegenstellen, mit denen er einen
+        Kanal hat -- sortiert. Knoten ohne eine fehlen in der Antwort."""
+        gefragt = sorted({str(k) for k in kennungen})
+        je: Dict[str, List[str]] = {}
+        # Stueckweise: SQLite nimmt nicht beliebig viele Parameter.
+        for ab in range(0, len(gefragt), 500):
+            teil = gefragt[ab:ab + 500]
+            for z in self.v.execute(
+                    "SELECT kennung, gegenstelle FROM graphnachbarn WHERE "  # nosec B608
+                    "kennung IN (" + _platzhalter(len(teil)) + ")"
+                    " ORDER BY kennung, gegenstelle", teil).fetchall():
+                je.setdefault(z["kennung"], []).append(z["gegenstelle"])
+        return je
+
+    @staticmethod
+    def _graphknoten_zeile(z: sqlite3.Row) -> Dict:
+        return {**dict(z), "ist_gegenstelle": bool(z["ist_gegenstelle"])}
+
+    def graphknoten(self, kennung: str) -> Optional[Dict]:
+        zeile = self.v.execute("SELECT * FROM graphknoten WHERE kennung=?",
+                               (str(kennung),)).fetchone()
+        return self._graphknoten_zeile(zeile) if zeile else None
+
+    def graphknoten_alle(self) -> List[Dict]:
+        return [self._graphknoten_zeile(z) for z in self.v.execute(
+            "SELECT * FROM graphknoten").fetchall()]
+
+    def graphknoten_tag(self) -> Optional[str]:
+        """Von welchem Tag die Werte stammen -- oder None."""
+        zeile = self.v.execute("SELECT MAX(tag) FROM graphknoten").fetchone()
+        return zeile[0] if zeile and zeile[0] else None
+
+    def anker_merken(self, tag: str, je: Dict[str, Dict]) -> None:
+        with self._schreibend() as v:
+            v.executemany(
+                "INSERT OR REPLACE INTO anker_verlauf (tag, kennung, rein_ppm,"
+                " linien) VALUES (?, ?, ?, ?)",
+                [(str(tag), str(kennung), int(w["rein_ppm"]), int(w["linien"]))
+                 for kennung, w in je.items()])
+
+    def anker_verlauf(self, kennung: str,
+                      tage: int = ANKER_BEHALTEN_TAGE) -> List[Dict]:
+        """Die Messtage einer Gegenstelle, der juengste zuerst."""
+        return [dict(z) for z in self.v.execute(
+            "SELECT tag, rein_ppm, linien FROM anker_verlauf WHERE kennung=?"
+            " ORDER BY tag DESC LIMIT ?",
+            (str(kennung), max(1, int(tage)))).fetchall()]
+
+    def anker_aufraeumen(self, behalten: int = ANKER_BEHALTEN_TAGE) -> int:
+        """Nur die juengsten Messtage behalten -- ueber alle Gegenstellen."""
+        with self._schreibend() as v:
+            return v.execute(
+                "DELETE FROM anker_verlauf WHERE tag NOT IN (SELECT DISTINCT"
+                " tag FROM anker_verlauf ORDER BY tag DESC LIMIT ?)",
+                (max(1, int(behalten)),)).rowcount
+
+    def htlc_verpasst(self, seit_ms: int, gruende: Iterable[str]) -> List[Dict]:
+        """Weiterleitungen, die an UNSERER Seite scheiterten -- je
+        ausgehendem Kanal und Grund (aus dem Betrieb, 03.12.2026).
+
+        Nur Weiterleitungen: beide Kanaele bekannt. "0" ist der Kanal
+        "keiner" aus Zeilen von vor 1.4.1. Betrag und Gebuehr stehen beim
+        link_fail in der Zeile (LinkFailEvent.info, router.proto) -- die
+        Gebuehr ist, was diese Weiterleitung eingebracht haette.
+        """
+        gruende = [str(g) for g in gruende]
+        if not gruende:
+            return []
+        # Wie bei den Nachrichten: in den SQL-Text kommen nur Fragezeichen
+        # aus _platzhalter(), die Gruende gehen als Parameter mit.
+        return [dict(z) for z in self.v.execute(
+            "SELECT raus_kanal, grund, COUNT(*) AS anzahl,"  # nosec B608
+            " COALESCE(SUM(betrag), 0) AS betrag,"
+            " COALESCE(SUM(gebuehr), 0) AS gebuehr,"
+            " MAX(zeit_ms) AS zuletzt_ms FROM htlc"
+            " WHERE art='link_fehl' AND zeit_ms >= ?"
+            " AND grund IN (" + _platzhalter(len(gruende)) + ")"
+            " AND COALESCE(rein_kanal, '') NOT IN ('', '0')"
+            " AND COALESCE(raus_kanal, '') NOT IN ('', '0')"
+            " GROUP BY raus_kanal, grund ORDER BY betrag DESC",
+            (int(seit_ms), *gruende)).fetchall()]
+
     def htlc_aufraeumen(self, tage: int = NACHRICHTEN_TAGE) -> int:
         # max(1, ...) wie beim Nachbarn: ohne die Klammer raeumt eine Null
         # die ganze Tabelle ab. Heute ruft das niemand mit einer Null -- und
@@ -1060,6 +1229,30 @@ class LeereAblage:
 
     def netzgebuehren_aufraeumen(self, behalten: int = 400) -> int:
         return 0
+
+    graphknoten_ersetzen = anker_merken = _nichts
+
+    def graphknoten(self, kennung: str) -> Optional[Dict]:
+        return None
+
+    def graphknoten_alle(self) -> List[Dict]:
+        return []
+
+    def graphnachbarn(self, kennungen: Iterable[str]) -> Dict[str, List[str]]:
+        return {}
+
+    def graphknoten_tag(self) -> Optional[str]:
+        return None
+
+    def anker_verlauf(self, kennung: str,
+                      tage: int = ANKER_BEHALTEN_TAGE) -> List[Dict]:
+        return []
+
+    def anker_aufraeumen(self, behalten: int = ANKER_BEHALTEN_TAGE) -> int:
+        return 0
+
+    def htlc_verpasst(self, seit_ms: int, gruende: Iterable[str]) -> List[Dict]:
+        return []
 
     def nachrichten_aufraeumen(self, tage: int = NACHRICHTEN_TAGE) -> int:
         return 0

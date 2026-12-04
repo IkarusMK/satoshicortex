@@ -668,6 +668,11 @@ long the peer has been silent, how thinly it is connected, and whether it
 announces an address at all. Whoever wants to accept one of them should know
 which.
 
+Below them stands what the daily measurement knows about the node: whether it
+looks like a sink or a source, what others charge to reach it against what it
+charges itself, and how many nodes it would bring newly within your reach —
+see *Suggestions for new channels* below.
+
 **Opening.** Amount, peer, speed. Beforehand the interface works out what the
 on-chain fee costs and what stays free afterwards — including the reserve LND
 holds back for a force close. A channel below roughly one million satoshis
@@ -724,8 +729,9 @@ from the last four weeks, and every new measurement day pushes the oldest one
 out.
 
 **The automatic mode** prices each channel by how full it is on your side. The
-anchor is today's network median, bounded by that band; each channel gets a
-step of it:
+anchor is today's network median, bounded by that band — or, once there is
+enough of it, what others charge to reach that channel's peer (see *The
+anchor per peer* below). Each channel gets a step of it:
 
 | On your side (average) | Step | Rate |
 |---|---|---|
@@ -737,6 +743,31 @@ step of it:
 Plenty on your side may flow out cheaply; where it runs dry it gets dearer, so
 the channel does not empty completely. With *following the fill level* the
 maximum per payment moves along with it.
+
+**The anchor per peer.** The network median is the middle of all routes. A
+peer that many payments head for is worth more than that: whoever forwards to
+it for the network median while everyone else charges three times as much
+gives the difference away — and their channel is the first to run dry. So the
+daily measurement also notes, for each of your peers, the median of what the
+*other* nodes charge to reach it; your own channel to it does not count.
+Once at least three of the last seven measurement days rest on five or more
+such channels, the median of those days becomes that channel's anchor. It
+stays between half and five times the network anchor, so a peer with a few
+odd neighbours cannot push your rate to the absurd. Until then the network
+median applies. Each row says which anchor it uses.
+
+**A discount on the way back.** In step 4 — nearly empty on your side — the
+automation also makes the opposite direction cheaper: a negative inbound fee
+of half the anchor on exactly that channel (LND 0.18 and later; an older node
+gets everything else, without the discount). Payments that come in over it pay
+that much less in total, so routes through it get picked more often — and
+every one of them refills it. LND never charges less than zero for a forward.
+In every other step the discount is taken off again. When a channel leaves the
+automation — set to *fixed*, set by hand, or the switch turned off — the
+discount it set goes with it; should LND not answer at that moment, the next
+run takes it off. The automation only ever touches an inbound fee that is
+empty or its own. One set outside the application — a rate or a base fee —
+stays exactly as it is, and that channel gets no discount from the automation.
 
 **It decides on the average, never on the moment.** The fill level of every
 channel is measured hourly and kept for two weeks. The automation looks at the
@@ -764,8 +795,8 @@ things matter here:
 2. **It touches nothing before a band exists.** Below seven measurement days
    nothing happens — a band made of two points is not a safeguard, it is a
    costume.
-3. **It only touches the rate and the maximum per payment, never the base
-   fee** — and never a channel on *fixed*.
+3. **It only touches the rate, the inbound discount and the maximum per
+   payment, never the base fee** — and never a channel on *fixed*.
 4. **It leaves trivia alone.** Every change is an announcement to the whole
    network; whoever broadcasts daily over two ppm falls foul of the peers' rate
    limiting and in the end reaches fewer of them than someone who keeps still.
@@ -811,6 +842,81 @@ channels keep their final balance in a section of their own.
 Two limits. Fees of outside swap services such as Boltz never reach LND and
 are not in it — the page says so. And forwards are only as old as LND's own
 history: what happened before a restore from the twenty-four words is gone.
+
+### Missed forwards
+
+Forwards that failed on **your** side: someone was ready to pay, and your
+channel could not carry it. Counted at the channel the payment was meant to
+leave through, per 7, 30 or 60 days — the HTLC stream is kept for 60 days.
+Three reasons count:
+
+- **too little on your side** (`INSUFFICIENT_BALANCE`),
+- **above your maximum per payment** (`HTLC_EXCEEDS_MAX`),
+- **channel not usable at the time** (`LINK_NOT_ELIGIBLE`).
+
+Next to the attempts stands the amount that did not get through and the fee
+that was on offer for it. A channel that shows up here a lot is too empty on
+your side, or too small.
+
+Probes are included. Other nodes test with payments that cannot be settled
+whether a route holds, and they fail on an empty channel just the same. LND
+does not say how much of it was real money, so the numbers show where there
+is demand — not what you surely missed.
+
+### Suggestions for new channels
+
+Which peers bring flow, rather than just draining your side? Once a day,
+while it reads the network map for the fee median anyway, the application
+notes a few numbers for every node — in the same pass, without reading the
+graph a second time:
+
+- **Newly reachable** — how many of its neighbours you cannot reach in two
+  hops today.
+- **Sink or source** — an estimate from fees. A *sink* is a node others
+  charge a lot to reach, while it charges little itself: money flows out
+  towards it, and a channel to it earns as long as there is something on your
+  side. A *source* is the opposite: money comes in from it, and a channel to
+  it refills your side. Below five channels in either direction, or without a
+  clear gap (twice as much and at least 100 ppm apart), it says *balanced* or
+  *unclear*.
+- **Size** — number of channels and their total capacity.
+
+The list under *Open & close* shows only nodes with at least 10 channels, a
+median of one million sat or more per channel, and at least 90 days of age;
+your own peers are left out. It can be sorted by new routes, sinks, sources or
+size. Name and address type (clearnet or Tor only) come from your own graph
+as well. *Look at the node* puts the pubkey into the field for opening and
+looks it up there — nothing is opened.
+
+All of it is your own node's view of the network. No ranking from outside,
+and nobody learns which nodes you looked at.
+
+### My network
+
+The same numbers as a picture, near the top of *Channels*. Your node sits in
+the middle, your peers on the inner ring — one point per peer, even with
+several channels — and the twelve best suggestions on the outer ring, in the
+same four sort orders as the list.
+
+- **The line to a peer** shows where the balance sits: orange from your node
+  is your side, grey towards the peer is theirs. Its width follows the size of
+  the channel; a dotted line means the peer is not connected right now.
+- **The dashed lines** run from a suggestion to the peers it already has a
+  channel with, so you see at a glance whether a new channel would open new
+  routes or run parallel to one you have.
+- **The colour of a point** is its role: orange for a sink, blue for a
+  source, beige for balanced. The size of a point follows the node's size in
+  the network.
+
+Tap a point to see its figures below the picture. For a peer: your channels
+with it, both sides of the balance, the forwards out to it and the fees they
+earned in the last 30 days, and the forwards that failed on your side. For a
+suggestion: what it brings newly within reach, its size, its fees, and which
+of your peers it is connected to — with *Look at the node* as in the list.
+
+It is your node's neighbourhood, not the whole network. The whole graph has
+around 17,000 nodes; drawn, it would be a tangle that does not tell you whom
+to connect to.
 
 ### One node address, three things you can do with it
 

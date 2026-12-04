@@ -1835,6 +1835,82 @@ body.ansicht-welt .weltkarte .kleine circle { cursor: pointer; }
 .marke.fach { border-color: var(--border-hi); color: var(--btc-2); }
 .marke.leit { border-style: dashed; }
 
+/* Kanal-Vorschlaege (03.12.2026): eine Zeile je Knoten, oben Name, Rolle
+   und Knopf, darunter die Zahlen. Senke in Orange, Quelle in Blau -- die
+   beiden Toene des Ertrags-Diagramms (eingenommen / hinaus), dort schon auf
+   Helligkeit, Farbfehlsicht und Kontrast geprueft. */
+.kd-liste { display: grid; gap: 0; margin: 10px 0 6px; }
+.kd-zeile {
+  padding: 10px 0; border-bottom: 1px solid var(--border);
+  display: grid; gap: 4px;
+}
+.kd-zeile:last-child { border-bottom: 0; }
+.kd-kopf { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.kd-kopf b { overflow-wrap: anywhere; }
+.kd-kopf .btn { margin-left: auto; }
+.marke.kd-rolle.senke { border-color: #d9720a; color: #f0a050; }
+.marke.kd-rolle.quelle { border-color: #3f8fc4; color: #7db8e0; }
+
+/* Mein Netz (04.12.2026): das eigene Umfeld als Bild. Dieselben Rollenfarben
+   wie in der Vorschlagsliste. Das Guthaben im Kanal in Bitcoin-Orange
+   (deine Seite) und hellem Grau (ihre) -- nicht in Blau, das ist hier
+   schon die Quelle. */
+.mn-rolle-senke { --mn-farbe: #f0a050; }
+.mn-rolle-quelle { --mn-farbe: #7db8e0; }
+.mn-rolle-ausgeglichen { --mn-farbe: #d8c8ae; }
+.mn-rolle-unklar { --mn-farbe: var(--dim); }
+.mn-svg {
+  display: block; width: 100%; max-width: 680px; height: auto;
+  margin: 12px auto 4px; overflow: visible;
+}
+.mn-svg text {
+  fill: var(--text); font-family: var(--sans); font-size: 25px; font-weight: 600;
+  /* Ein dunkler Rand um jede Schrift: sie liegt oft auf einer Linie. */
+  paint-order: stroke; stroke: var(--bg); stroke-width: 7px; stroke-linejoin: round;
+}
+.mn-vor text { fill: var(--dim); font-size: 22px; font-weight: 500; }
+.mn-linie-hier { stroke: var(--btc); stroke-linecap: round; }
+.mn-linie-drueben { stroke: rgba(246, 241, 233, .26); stroke-linecap: round; }
+.mn-still line { stroke-dasharray: 2 14; opacity: .6; }
+.mn-band { stroke: var(--mn-farbe); stroke-width: 2.5; stroke-dasharray: 5 9; opacity: .5; }
+.mn-knoten { cursor: pointer; outline: none; }
+.mn-knoten circle {
+  stroke-width: 3; transition: stroke var(--dauer, .15s), stroke-width var(--dauer, .15s);
+}
+.mn-gegen circle { fill: var(--mn-farbe); stroke: var(--bg); }
+.mn-vor circle { fill: var(--bg); stroke: var(--mn-farbe); stroke-width: 4; }
+.mn-knoten:hover circle,
+.mn-knoten:focus-visible circle { stroke: var(--text); stroke-width: 5; }
+.mn-knoten.gewaehlt circle { stroke: var(--btc-2); stroke-width: 7; }
+.mn-knoten.gewaehlt text { fill: var(--text); }
+.mn-ich circle { fill: var(--btc); stroke: rgba(247, 147, 26, .35); stroke-width: 14; }
+.mn-legende { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; margin: 4px 0 8px; }
+.mn-legende span { display: inline-flex; align-items: center; gap: 6px; }
+.mn-zeichen { display: inline-block; width: 18px; height: 0; border-top: 4px solid; }
+.mn-zeichen-hier { border-color: var(--btc); }
+.mn-zeichen-drueben { border-color: rgba(246, 241, 233, .35); }
+.mn-zeichen-band { border-top: 2px dashed var(--dim); }
+.mn-zeichen-vor, .mn-zeichen-rolle {
+  width: 11px; height: 11px; border: 2px solid var(--dim); border-radius: 50%;
+}
+.mn-zeichen-rolle { background: var(--mn-farbe); border-color: var(--mn-farbe); }
+.mn-karte {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface-2); padding: 12px 14px; display: grid; gap: 4px;
+}
+.mn-karte p { margin: 0; }
+.mn-kennung { font-family: var(--mono); overflow-wrap: anywhere; opacity: .8; }
+/* Auf dem Telefon waere die Schrift der Vorschlaege nur noch 6 px gross --
+   dort stehen nur die Gegenstellen mit Namen, groesser. Den Rest zeigt die
+   Karte beim Antippen. */
+@media (max-width: 560px) {
+  .mn-vor text { display: none; }
+  .mn-svg text { font-size: 38px; stroke-width: 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mn-knoten circle { transition: none; }
+}
+
 /* Zwei Spalten, sobald Platz ist -- und in jeder Spalte stehen Name, Marken
    und Zustand BEIEINANDER.
    Der erste Entwurf hatte eine Spalte mit "auto 1fr auto auto": auf einem

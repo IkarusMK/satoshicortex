@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -26,8 +27,8 @@ import contextlib
 
 from . import (auth, beitrag, betriebslog, coinbase, dyndns, electrum,
                electrumbetrieb, erreichbar, ertrag, fernzugang, lesewallet,
-               gebiete, gebuehren as netzgebuehren, geo, groessenbremse,
-               kanalsteuerung, karte,
+               gebiete, gebuehren as netzgebuehren, geo, graphwerte,
+               groessenbremse, kanalsteuerung, karte,
                kennzahlen, kurs, lnd, logs, mempoolstrom, merker,
                nachrichten, nodeconfig,
                oidc, onion, pools, profiles, rpc, services, settings,
@@ -4534,12 +4535,270 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         """
         knoten = sendbereit()
         try:
-            return lnd.gegenstelle_ansehen(knoten, wunsch.gegenstelle)
+            auskunft = lnd.gegenstelle_ansehen(knoten, wunsch.gegenstelle)
         except lnd.NichtErreichbar:
             raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
         except lnd.LndFehler as fehler:
             raise HTTPException(400, {"meldung": "gegenstelle_unlesbar",
                                       "grund": str(fehler)})
+        # Dazu, was die Tagesmessung ueber diesen Knoten weiss: Senke oder
+        # Quelle, wie viele Knoten er neu in Reichweite bringt (03.12.2026).
+        # Fuer die Frage "taugt Kraken als Partner?" -- aus dem eigenen
+        # Graphen, nicht von einer fremden Rangliste.
+        werte = auswertung.graphknoten(auskunft.get("kennung") or "")
+        return {**auskunft,
+                "graphwerte": ({k: v for k, v in werte.items() if k != "tag"}
+                               if werte else None),
+                "graph_tag": werte.get("tag") if werte else None}
+
+    # ── Vorschlaege fuer neue Kanaele (03.12.2026) ─────────────────────────
+    #
+    # Aus dem Betrieb: die Partner so waehlen, dass wirklich Fluss da ist.
+    # Gerechnet wird einmal am Tag beim Lesen des Graphen (graphwerte.py);
+    # hier wird nur gelesen. Name und Adressart fragt die Liste bei LND nach
+    # -- je Knoten einmal in sechs Stunden, und insgesamt nie laenger als
+    # ein paar Sekunden: was in der Zeit nicht kommt, steht ohne Namen da
+    # und wird beim naechsten Aufruf nachgefragt.
+    steckbriefe: Dict[str, Tuple[float, Dict]] = {}
+    STECKBRIEF_FRISCH_SEKUNDEN = 6 * 3600.0
+    STECKBRIEF_FRAGEZEIT_SEKUNDEN = 8.0
+
+    def _steckbrief(knoten: Optional[lnd.Knoten], kennung: str,
+                    frist: float) -> Dict[str, Any]:
+        jetzt = time.monotonic()
+        gemerkt = steckbriefe.get(kennung)
+        if gemerkt and jetzt - gemerkt[0] < STECKBRIEF_FRISCH_SEKUNDEN:
+            return gemerkt[1]
+        brief = (lnd.knoten_steckbrief(knoten, kennung)
+                 if knoten is not None and jetzt < frist else None)
+        if brief is None:
+            return {"alias": "", "clearnet": None, "nur_tor": None,
+                    "ohne_adresse": None}
+        steckbriefe[kennung] = (jetzt, brief)
+        return brief
+
+    @api.get("/lightning/kandidaten", dependencies=geschuetzt)
+    def kandidaten_lesen(sortierung: Literal[
+            "wege", "senke", "quelle", "kapazitaet"] = "wege") -> Dict:
+        """Knoten, mit denen sich ein Kanal lohnen koennte -- aus dem eigenen
+        Graphen. Bewegt nichts."""
+        tag = auswertung.graphknoten_tag()
+        if tag is None:
+            return {"tag": None, "sortierung": sortierung, "kandidaten": []}
+        liste = graphwerte.vorschlaege(auswertung.graphknoten_alle(), "",
+                                       sortierung)
+        knoten: Optional[lnd.Knoten] = None
+        try:
+            knoten = lndverbindung()
+            if lnd.zustand(knoten)["stand"] != "bereit":
+                knoten = None
+        except (lnd.NichtErreichbar, lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.info("Vorschlaege ohne Namen: %s", fehler)
+            knoten = None
+        frist = time.monotonic() + STECKBRIEF_FRAGEZEIT_SEKUNDEN
+        for k in steckbriefe.copy():
+            if time.monotonic() - steckbriefe[k][0] >= STECKBRIEF_FRISCH_SEKUNDEN:
+                steckbriefe.pop(k, None)
+        return {"tag": tag, "sortierung": sortierung,
+                "kandidaten": [{**{f: v for f, v in k.items() if f != "tag"},
+                                **_steckbrief(knoten, k["kennung"], frist)}
+                               for k in liste]}
+
+    # ── Verpasste Weiterleitungen (03.12.2026) ─────────────────────────────
+    #
+    # Aus dem Betrieb: sehen, wo Fluss waere, wenn der Kanal ihn tragen
+    # koennte. Jede Weiterleitung, die an UNSERER Seite scheiterte, war
+    # eine Gebuehr, die schon angeboten war -- je ausgehendem Kanal gezaehlt
+    # sagt das, welcher Kanal nachgefuellt oder vergroessert gehoert.
+    # Bis 60 Tage: so lange haelt die Ablage den HTLC-Strom
+    # (store.NACHRICHTEN_TAGE).
+    VERPASST_ZEITRAEUME = (7, 30, 60)
+
+    @api.get("/lightning/verpasst", dependencies=geschuetzt)
+    def verpasst_lesen(tage: int = 30) -> Dict:
+        # Eine Liste statt Literal: Zahlen aus der Adresszeile kommen als
+        # Text, und Literal[7, 30, 60] nimmt "30" nicht an.
+        if tage not in VERPASST_ZEITRAEUME:
+            raise HTTPException(422, {"meldung": "zeitraum_unbekannt",
+                                      "erlaubt": list(VERPASST_ZEITRAEUME)})
+        seit = int((time.time() - int(tage) * 86_400) * 1000)
+        zeilen = auswertung.htlc_verpasst(seit, lnd.VERPASST_GRUENDE)
+        try:
+            namen = {k.get("nummer"): k.get("gegenstelle") or ""
+                     for k in lnd.kanaele(lndverbindung())}
+        except (lnd.NichtErreichbar, lnd.LndFehler, lnd.Beschaeftigt,
+                OSError, ValueError):
+            namen = {}
+        je_kanal: Dict[str, Dict[str, Any]] = {}
+        for z in zeilen:
+            nummer = str(z["raus_kanal"])
+            bisher = je_kanal.get(nummer) or {
+                "nummer": nummer, "name": namen.get(nummer, ""),
+                "offen": nummer in namen, "anzahl": 0, "betrag": 0,
+                "gebuehr": 0, "zuletzt_ms": 0, "gruende": []}
+            je_kanal[nummer] = {
+                **bisher,
+                "anzahl": bisher["anzahl"] + int(z["anzahl"]),
+                "betrag": bisher["betrag"] + int(z["betrag"]),
+                "gebuehr": bisher["gebuehr"] + int(z["gebuehr"]),
+                "zuletzt_ms": max(bisher["zuletzt_ms"], int(z["zuletzt_ms"] or 0)),
+                "gruende": bisher["gruende"] + [
+                    {f: z[f] for f in ("grund", "anzahl", "betrag", "gebuehr")}]}
+        kanaele = sorted(je_kanal.values(), key=lambda k: -k["gebuehr"])
+        return {"tage": int(tage), "speicher_tage": store.NACHRICHTEN_TAGE,
+                "kanaele": kanaele,
+                "gesamt": {f: sum(k[f] for k in kanaele)
+                           for f in ("anzahl", "betrag", "gebuehr")}}
+
+    # ── Mein Netz (04.12.2026) ─────────────────────────────────────────────
+    #
+    # Aus dem Betrieb: "waere fuer unser Projekt ne eigene Graphen-Uebersicht
+    # mit LND-Verbindungen moeglich oder wird das zu gross?"
+    #
+    # Gemessen am 04.12.2026 an einem kuenstlichen Graphen in Mainnet-Groesse
+    # (17.000 Knoten, 41.000 Kanaele): 0,9 MB gepackt zum Browser und 22 ms
+    # zum Zeichnen -- aber 0,4 s je Schritt, ihn anzuordnen, und ein
+    # brauchbares Bild braucht einige hundert Schritte. Am Ende stuende ein
+    # Knaeuel da, aus dem niemand abliest, mit wem er sich verbinden soll.
+    #
+    # Gezeigt wird deshalb das eigene Umfeld: der eigene Knoten, je
+    # Gegenstelle EIN Punkt (auch bei mehreren Kanaelen), die besten
+    # Vorschlaege -- und welcher Vorschlag mit welcher Gegenstelle schon
+    # verbunden ist. Rund 2 kB. Alles stammt aus dem, was die Anwendung schon
+    # hat; neu ist nur die Liste der Verbindungen aus der Tagesmessung
+    # (store.graphnachbarn). Faellt ein Teil aus, fehlt genau der -- wie bei
+    # der Kanalliste.
+    MEINNETZ_VORSCHLAEGE = 12
+    MEINNETZ_TAGE = 30
+    MEINNETZ_GRAPHFELDER = ("rolle", "kanaele", "kapazitaet",
+                            "neu_erreichbar", "rein_ppm", "raus_ppm")
+
+    @api.get("/lightning/meinnetz", dependencies=geschuetzt)
+    def meinnetz_lesen(sortierung: Literal[
+            "wege", "senke", "quelle", "kapazitaet"] = "wege") -> Dict:
+        """Das eigene Umfeld im Netz, fuer das Bild. Bewegt nichts."""
+        knoten = lndverbindung()
+        if lnd.zustand(knoten)["stand"] != "bereit":
+            raise HTTPException(409, {"meldung": "lightning_nicht_bereit"})
+        try:
+            offene = lnd.kanaele(knoten)
+        except lnd.NichtErreichbar:
+            raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
+        except (lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.info("Mein Netz: Kanaele nicht lesbar: %s", fehler)
+            raise HTTPException(502, {"meldung": "meinnetz_nicht_lesbar"})
+        try:
+            ich = lnd.uebersicht(knoten)
+        except (lnd.NichtErreichbar, lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.info("Mein Netz ohne eigenen Namen: %s", fehler)
+            ich = {}
+        gegenstellen = _meinnetz_gegenstellen(knoten, offene)
+        tag = auswertung.graphknoten_tag()
+        return {"tag": tag, "sortierung": sortierung, "tage": MEINNETZ_TAGE,
+                "ich": {"kennung": ich.get("kennung") or "",
+                        "alias": ich.get("alias") or ""},
+                "gegenstellen": gegenstellen,
+                "vorschlaege": (_meinnetz_vorschlaege(knoten, sortierung,
+                                                      gegenstellen)
+                                if tag else [])}
+
+    def _meinnetz_gegenstellen(knoten: lnd.Knoten,
+                               offene: List[Dict]) -> List[Dict]:
+        """Je Gegenstelle ein Eintrag: ihre Kanaele zusammengezaehlt, dazu
+        Ertrag und Verpasstes der letzten 30 Tage und was der Graph ueber
+        sie weiss. Die groessten zuerst."""
+        je: Dict[str, Dict[str, Any]] = {}
+        zu_wem: Dict[str, str] = {}
+        for k in offene:
+            kennung = k.get("kennung") or ""
+            if not kennung:
+                continue
+            zu_wem[str(k.get("nummer") or "")] = kennung
+            bisher = je.get(kennung) or {
+                "kennung": kennung, "name": "", "kanaele": 0, "kapazitaet": 0,
+                "hier": 0, "drueben": 0, "aktiv": False}
+            je[kennung] = {
+                **bisher,
+                "name": bisher["name"] or k.get("gegenstelle") or "",
+                "kanaele": bisher["kanaele"] + 1,
+                "kapazitaet": bisher["kapazitaet"] + int(k.get("kapazitaet") or 0),
+                "hier": bisher["hier"] + int(k.get("hier") or 0),
+                "drueben": bisher["drueben"] + int(k.get("drueben") or 0),
+                "aktiv": bisher["aktiv"] or bool(k.get("aktiv"))}
+        ertrag_je = _meinnetz_ertrag(knoten, zu_wem)
+        verpasst_je = _meinnetz_verpasst(zu_wem)
+        ergebnis = []
+        for kennung, g in je.items():
+            werte = auswertung.graphknoten(kennung)
+            ergebnis.append({
+                **g,
+                # None: nicht lesbar. Null: lesbar, und es war nichts.
+                "ertrag": (None if ertrag_je is None else ertrag_je.get(
+                    kennung, {"weiterleitungen": 0, "eingenommen_sat": 0})),
+                "verpasst": verpasst_je.get(kennung, {"anzahl": 0, "gebuehr": 0}),
+                "netz": ({f: werte.get(f) for f in MEINNETZ_GRAPHFELDER}
+                         if werte else None)})
+        return sorted(ergebnis, key=lambda g: (-g["kapazitaet"], g["kennung"]))
+
+    def _meinnetz_ertrag(knoten: lnd.Knoten,
+                         zu_wem: Dict[str, str]) -> Optional[Dict[str, Dict]]:
+        """Weiterleitungen und Gebuehren der letzten 30 Tage je Gegenstelle --
+        gezaehlt beim AUSGEHENDEN Kanal, wie im Ertrag. None, wenn LND die
+        Historie gerade nicht herausgibt."""
+        try:
+            roh = _ertrag_roh(knoten)
+        except (lnd.NichtErreichbar, lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.info("Mein Netz ohne Ertrag: %s", fehler)
+            return None
+        rechnung = ertrag.rechnen(
+            roh["weiter"], roh["oeffnen"], roh["schliessen"], roh["umschichten"],
+            roh["offene"], roh["zu"], tage=MEINNETZ_TAGE,
+            jetzt_s=int(time.time()),
+            hoehe=(knotenstand.get("wert") or {}).get("hoehe"))
+        je: Dict[str, Dict[str, int]] = {}
+        for z in rechnung["kanaele"]:
+            kennung = zu_wem.get(str(z["nummer"]))
+            if not kennung:
+                continue
+            bisher = je.get(kennung) or {"weiterleitungen": 0, "eingenommen_sat": 0}
+            je[kennung] = {
+                "weiterleitungen": bisher["weiterleitungen"]
+                + int(z["zeitraum"]["weiterleitungen"]),
+                "eingenommen_sat": bisher["eingenommen_sat"]
+                + int(z["zeitraum"]["eingenommen_sat"])}
+        return je
+
+    def _meinnetz_verpasst(zu_wem: Dict[str, str]) -> Dict[str, Dict[str, int]]:
+        """Was an DEINER Seite scheiterte, je Gegenstelle -- wie F4."""
+        seit = int((time.time() - MEINNETZ_TAGE * 86_400) * 1000)
+        je: Dict[str, Dict[str, int]] = {}
+        for z in auswertung.htlc_verpasst(seit, lnd.VERPASST_GRUENDE):
+            kennung = zu_wem.get(str(z["raus_kanal"]))
+            if not kennung:
+                continue
+            bisher = je.get(kennung) or {"anzahl": 0, "gebuehr": 0}
+            je[kennung] = {"anzahl": bisher["anzahl"] + int(z["anzahl"]),
+                           "gebuehr": bisher["gebuehr"] + int(z["gebuehr"])}
+        return je
+
+    def _meinnetz_vorschlaege(knoten: lnd.Knoten, sortierung: str,
+                              gegenstellen: List[Dict]) -> List[Dict]:
+        """Die besten Vorschlaege wie in der Liste -- ohne die, mit denen
+        seit der Tagesmessung ein Kanal entstanden ist, und mit den Linien
+        nur zu Gegenstellen, die es JETZT gibt."""
+        eigene = {g["kennung"] for g in gegenstellen}
+        liste = graphwerte.vorschlaege(
+            [k for k in auswertung.graphknoten_alle()
+             if k["kennung"] not in eigene], "", sortierung,
+            MEINNETZ_VORSCHLAEGE)
+        nachbarn = auswertung.graphnachbarn(k["kennung"] for k in liste)
+        frist = time.monotonic() + STECKBRIEF_FRAGEZEIT_SEKUNDEN
+        return [{**{f: k.get(f) for f in ("kennung",) + MEINNETZ_GRAPHFELDER},
+                 "alias": _steckbrief(knoten, k["kennung"], frist).get("alias")
+                 or "",
+                 "verbunden_mit": [g for g in nachbarn.get(k["kennung"], [])
+                                   if g in eigene]}
+                for k in liste]
 
     # ── Der HTLC-Strom ───────────────────────────────────────────────────
     #
@@ -5292,6 +5551,19 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             raise HTTPException(400, {"meldung": "zahlung_unbekannt",
                                       "einzelheit": str(fehler)})
 
+    def _eingang_lage_lesen(knoten: lnd.Knoten, eintrag: Dict,
+                            punkt: str) -> str:
+        """_eingang_lage fuer einen Kanal -- LND wird nur gefragt, wenn die
+        Automatik dort einen Rabatt gemerkt hat."""
+        if not punkt or not eintrag.get("eingang_ppm"):
+            return "leer"
+        try:
+            geltend = lnd.gebuehrenbericht(knoten).get(punkt) or {}
+        except (lnd.NichtErreichbar, lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.info("Gebuehrenbericht nicht lesbar: %s", fehler)
+            return "unbekannt"
+        return _eingang_lage(eintrag, geltend)
+
     @api.post("/lightning/gebuehren", dependencies=geschuetzt)
     def gebuehren_setzen(wahl: Gebuehren) -> Dict:
         """Was dieser Knoten fuers Weiterleiten nimmt.
@@ -5309,9 +5581,19 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         # setzt ein Hintergrundlauf dazwischen wieder den Satz der Automatik
         # (Befund vom 02.12.2026, siehe gebuehren_schloss).
         with gebuehren_schloss:
+            gewaehlt = dict(zustand.laden().gebuehrenwahl or {})
+            eintraege = dict(gewaehlt.get("kanaele") or {})
+            eintrag = dict(eintraege.get(wahl.kanalpunkt) or {}) \
+                if wahl.kanalpunkt else {}
+            # Von Hand gesetzt: ein Rueckweg-Rabatt der Automatik geht mit
+            # weg (03.12.2026). Fuer alle Kanaele zugleich bleibt er -- dort
+            # fuehrt die Automatik je Kanal weiter, wo sie eingeschaltet ist.
+            lage = _eingang_lage_lesen(knoten, eintrag, wahl.kanalpunkt)
+            rabatt = 0 if lage == "eigen" else None
             try:
                 lnd.setze_gebuehren(knoten, wahl.basis_msat, wahl.satz_ppm,
-                                    wahl.zeitsperre, wahl.kanalpunkt)
+                                    wahl.zeitsperre, wahl.kanalpunkt,
+                                    eingang_ppm=rabatt)
             except lnd.LndFehler as fehler:
                 log.info("Gebuehren abgelehnt: %s", fehler)
                 raise HTTPException(400, {"meldung": "gebuehren_abgelehnt",
@@ -5321,10 +5603,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             # Wer einen Kanal von Hand setzt, will ihn so -- die Automatik je
             # Kanal ueberschriebe ihn sonst beim naechsten Lauf (30.09.2026).
             if wahl.kanalpunkt:
-                gewaehlt = dict(zustand.laden().gebuehrenwahl or {})
-                eintraege = dict(gewaehlt.get("kanaele") or {})
-                eintraege[wahl.kanalpunkt] = {
-                    **(eintraege.get(wahl.kanalpunkt) or {}), "gebuehr": "fest"}
+                # Unbekannt bleibt gemerkt -- der naechste Lauf holt es nach.
+                if lage != "unbekannt":
+                    eintrag.pop("eingang_ppm", None)
+                eintraege[wahl.kanalpunkt] = {**eintrag, "gebuehr": "fest"}
                 gewaehlt["kanaele"] = eintraege
                 zustand.merke_gebuehrenwahl(gewaehlt)
                 linien_stand.clear()
@@ -5374,16 +5656,77 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         ueber = lnd.uebersicht(knoten)
         if not ueber.get("graph_aktuell"):
             raise HTTPException(409, {"meldung": "graph_nicht_aktuell"})
-        werte = netzgebuehren.messen(knoten, ueber.get("kennung", ""))
+        eigene = ueber.get("kennung", "")
+        sammler = _graph_sammler(knoten, eigene)
+        werte = netzgebuehren.messen(knoten, eigene, sammler=sammler)
         if werte.get("median_ppm") is None:
             raise HTTPException(409, {"meldung": "graph_leer"})
         tag = netzgebuehren.heute()
         auswertung.netzgebuehren_merken(tag, int(time.time()), werte)
         auswertung.netzgebuehren_aufraeumen()
+        if sammler is not None:
+            _graphwerte_merken(tag, sammler, ueber.get("hoehe") or None, eigene)
         log.info("Netzgebuehren gemessen: Median %s ppm aus %s Linien in "
                  "%s Kanaelen.", werte["median_ppm"], werte["linien"],
                  werte["kanaele"])
         return {"tag": tag, **werte}
+
+    def _graphwerte_merken(tag: str, sammler: graphwerte.Sammler,
+                           hoehe: Optional[int], eigene: str) -> None:
+        """Die Werte je Knoten und die Anker des Tages sichern.
+
+        Im selben Durchgang durch den Graphen gesammelt -- ihn dafuer ein
+        zweites Mal zu lesen, waere derselbe Speicher und dieselbe Zeit noch
+        einmal (03.12.2026). Scheitert das Schreiben, bleibt es bei den
+        Werten vom Vortag: der Median ist da schon gesichert, und an ihm
+        haengt die Automatik, die gleich danach laeuft (Durchsicht vom
+        03.12.2026 -- bis dahin riss ein Fehler hier den ganzen Tageslauf
+        mit).
+        """
+        try:
+            auswertung.graphknoten_ersetzen(tag, [
+                k for k in sammler.knoten(hoehe) if k["kennung"] != eigene])
+            auswertung.anker_merken(tag, sammler.anker_heute())
+            auswertung.anker_aufraeumen()
+        except (sqlite3.Error, OSError) as fehler:
+            log.warning("Werte je Knoten heute nicht gesichert: %s", fehler)
+        finally:
+            steckbriefe.clear()
+
+    def _graph_sammler(knoten: lnd.Knoten,
+                       eigene: str) -> Optional[graphwerte.Sammler]:
+        """Der Sammler fuer die Werte je Knoten -- mit den eigenen
+        Gegenstellen, denn "neu erreichbar" und der Anker haengen an ihnen.
+
+        Ohne Kanalliste keiner: die Netzgebuehren werden trotzdem gemessen,
+        wie vor dem 03.12.2026. Eine Zusatzauskunft darf die Messung, an der
+        die Automatik haengt, nicht mitreissen.
+        """
+        try:
+            gegenstellen = [k.get("kennung") or "" for k in lnd.kanaele(knoten)]
+        except (lnd.NichtErreichbar, lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.info("Werte je Knoten heute nicht gesammelt: %s", fehler)
+            return None
+        return graphwerte.Sammler(eigene, gegenstellen)
+
+    def _anker_fuer(kanal: Dict, netz_anker: Optional[int]
+                    ) -> Tuple[Optional[int], str]:
+        """Die Mitte fuer DIESEN Kanal: was die anderen nehmen, um zu seiner
+        Gegenstelle zu kommen -- sonst der Netz-Median (03.12.2026).
+
+        Der Netz-Median ist der Durchschnitt ueber alle Wege. Wer zu einer
+        gefragten Gegenstelle fuer 125 ppm weiterleitet, waehrend alle
+        anderen 400 nehmen, verschenkt den Unterschied -- und sein Kanal ist
+        als Erster leer.
+        """
+        if netz_anker is None:
+            return None, "netz"
+        eigen = graphwerte.anker(
+            auswertung.anker_verlauf(kanal.get("kennung") or ""),
+            int(netz_anker))
+        if eigen is None:
+            return int(netz_anker), "netz"
+        return eigen, "gegenstelle"
 
     def _gebuehrenlage() -> Dict[str, Any]:
         """Was gemessen wurde, was das Band sagt -- und was die Automatik taete.
@@ -5500,8 +5843,15 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
 
     def _gebuehren_nachziehen(sofort: bool = False,
                               nur_punkt: str = "") -> Dict[str, Any]:
-        """Die Automatik anwenden -- hinter dem Schloss (siehe dort)."""
+        """Die Automatik anwenden -- hinter dem Schloss (siehe dort).
+
+        Vorher wird nachgeholt, was beim Ausschalten oder Umstellen nicht
+        zurueckgenommen werden konnte (_rabatte_nachholen). Nicht fuer einen
+        einzelnen Kanal: dort wartet jemand auf die Antwort.
+        """
         with gebuehren_schloss:
+            if not nur_punkt:
+                _rabatte_nachholen()
             return _gebuehren_nachziehen_gesperrt(sofort, nur_punkt)
 
     def _gebuehren_nachziehen_gesperrt(sofort: bool,
@@ -5557,6 +5907,45 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         getan: List[Dict[str, Any]] = []
         misst_noch = False
         unlesbar = False
+        abgelehnt: Optional[lnd.LndFehler] = None
+        # Gesichert wird auch, wenn ein Kanal mittendrin scheitert. DER BEFUND
+        # DER DURCHSICHT VOM 03.12.2026: die Wahl wurde erst nach der
+        # Schleife geschrieben. Lehnte LND einen Kanal ab, war der Rabatt,
+        # den die Automatik davor auf einem anderen gesetzt hatte, bei LND --
+        # aber nicht mehr in ihrem Gedaechtnis. Zuruecknehmen konnte sie ihn
+        # dann nie.
+        try:
+            abgelehnt, misst_noch, unlesbar = _kanaele_nachziehen(
+                knoten, kanaele, eintraege, alle, bericht, mittel, anker,
+                abstand, jetzt, sofort, nur_punkt, getan)
+        finally:
+            wahl["kanaele"] = eintraege
+            if getan:
+                wahl.update({"zuletzt_ppm": anker,
+                             "zuletzt_am": netzgebuehren.heute(),
+                             "zuletzt_grund": rat.get("grund")})
+            zustand.merke_gebuehrenwahl(wahl)
+        # Erst nach allen anderen Kanaelen, und mit gesicherter Wahl: dieselbe
+        # Absage wie vorher, wer auch immer gefragt hat.
+        if abgelehnt is not None:
+            raise abgelehnt
+        grund = (rat.get("grund") if getan
+                 else "misst_fuellstand" if misst_noch
+                 else "linie_unlesbar" if unlesbar else "unveraendert")
+        return {"getan": bool(getan), "satz_ppm": anker, "grund": grund,
+                "kanaele": getan}
+
+    def _kanaele_nachziehen(knoten: lnd.Knoten, kanaele: List[Dict],
+                            eintraege: Dict, alle: bool, bericht: Dict,
+                            mittel: Dict, anker: int, abstand: int, jetzt: int,
+                            sofort: bool, nur_punkt: str,
+                            getan: List[Dict[str, Any]]
+                            ) -> Tuple[Optional[lnd.LndFehler], bool, bool]:
+        """Die Schleife von _gebuehren_nachziehen_gesperrt. Schreibt in
+        eintraege und getan; gibt (erste Absage, misst noch, unlesbar)."""
+        abgelehnt: Optional[lnd.LndFehler] = None
+        misst_noch = False
+        unlesbar = False
         for kanal in kanaele:
             punkt = kanal.get("punkt") or ""
             if not punkt or (nur_punkt and punkt != nur_punkt):
@@ -5575,16 +5964,26 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                 misst_noch = True
                 continue
             geltend = bericht.get(punkt) or {}
+            lage = _eingang_lage(eintrag, geltend)
+            _eingang_abgleichen(eintrag, lage)
             linie = _linie(knoten, kanal) or {}
+            kanal_anker, _quelle = _anker_fuer(kanal, anker)
             plan = kanalsteuerung.planen(
-                kanal, reihe, anker, eintrag,
-                geltend.get("satz_ppm"), linie.get("hoechstbetrag_sat"))
+                kanal, reihe, kanal_anker, eintrag,
+                geltend.get("satz_ppm"), linie.get("hoechstbetrag_sat"),
+                geltend.get("eingang_ppm"))
             eintrag["stufe"] = plan["stufe"]
             neu_ppm = (plan["satz_ppm"] if gebuehr == "automatik"
                        and plan["gebuehr_handeln"] else None)
             neu_hb = (plan["hoechstbetrag_sat"] if hoechst == "fuellstand"
                       and plan["hoechstbetrag_handeln"] else None)
-            if neu_ppm is None and neu_hb is None:
+            # Der Rabatt fuer den Rueckweg gehoert zur Gebuehr: nur wo die
+            # Automatik auch den Satz fuehrt (03.12.2026) -- und nur, wo der
+            # eingehende Satz leer ist oder ihr eigener (_eingang_lage).
+            neu_ein = (plan["eingang_ppm"] if gebuehr == "automatik"
+                       and lage in ("leer", "eigen")
+                       and plan["eingang_handeln"] else None)
+            if neu_ppm is None and neu_hb is None and neu_ein is None:
                 eintraege[punkt] = eintrag
                 continue
             # UpdateChannelPolicy setzt Satz, Basis und Zeitsperre immer mit
@@ -5604,30 +6003,153 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                             kanal.get("gegenstelle") or punkt, satz,
                             werte["basis_msat"], werte["zeitsperre"])
                 continue
-            lnd.setze_gebuehren(knoten, werte["basis_msat"], int(satz),
-                                werte["zeitsperre"], punkt,
-                                hoechstbetrag_msat=(neu_hb or 0) * 1000)
+            # Die eingehende Grundgebuehr geht als 0 mit: neu_ein gibt es
+            # nur, wo der eingehende Satz leer oder der eigene ist -- und
+            # dort ist sie 0 (_eingang_lage).
+            try:
+                lnd.setze_gebuehren(knoten, werte["basis_msat"], int(satz),
+                                    werte["zeitsperre"], punkt,
+                                    hoechstbetrag_msat=(neu_hb or 0) * 1000,
+                                    eingang_ppm=neu_ein)
+            except lnd.LndFehler as fehler:
+                # Ein Kanal, den LND ablehnt, haelt die anderen nicht auf.
+                # Er bleibt faellig und kommt beim naechsten Lauf wieder dran.
+                abgelehnt = abgelehnt or fehler
+                eintraege[punkt] = eintrag
+                log.warning("Gebuehrenautomatik: %s von LND abgelehnt: %s",
+                            kanal.get("gegenstelle") or punkt, fehler)
+                continue
             linien_stand.pop(kanal.get("nummer") or "", None)
             eintrag["zuletzt_s"] = jetzt
+            _eingang_merken(eintrag, neu_ein)
             eintraege[punkt] = eintrag
             getan.append({"punkt": punkt, "stufe": plan["stufe"],
-                          "satz_ppm": int(satz), "hoechstbetrag_sat": neu_hb})
+                          "satz_ppm": int(satz), "hoechstbetrag_sat": neu_hb,
+                          "eingang_ppm": neu_ein})
             log.info("Gebuehrenautomatik: %s -- Stufe %s (im Schnitt %.0f %% "
-                     "auf deiner Seite), %s ppm%s.",
+                     "auf deiner Seite), %s ppm%s%s.",
                      kanal.get("gegenstelle") or punkt, plan["stufe"],
                      plan["anteil"] * 100, satz,
-                     f", Hoechstbetrag {neu_hb} sat" if neu_hb else "")
-        wahl["kanaele"] = eintraege
-        if getan:
-            wahl.update({"zuletzt_ppm": anker,
-                         "zuletzt_am": netzgebuehren.heute(),
-                         "zuletzt_grund": rat.get("grund")})
-        zustand.merke_gebuehrenwahl(wahl)
-        grund = (rat.get("grund") if getan
-                 else "misst_fuellstand" if misst_noch
-                 else "linie_unlesbar" if unlesbar else "unveraendert")
-        return {"getan": bool(getan), "satz_ppm": anker, "grund": grund,
-                "kanaele": getan}
+                     f", Hoechstbetrag {neu_hb} sat" if neu_hb else "",
+                     f", Rueckweg {neu_ein} ppm" if neu_ein is not None else "")
+        return abgelehnt, misst_noch, unlesbar
+
+    def _eingang_merken(eintrag: Dict, gesetzt: Optional[int]) -> None:
+        """Sich merken, welchen Rabatt die Automatik gesetzt hat -- damit sie
+        ihn wieder wegnimmt, wenn sie den Kanal abgibt (_eingang_lage)."""
+        if gesetzt is None:
+            return
+        if gesetzt:
+            eintrag["eingang_ppm"] = int(gesetzt)
+        else:
+            eintrag.pop("eingang_ppm", None)
+
+    def _eingang_lage(eintrag: Dict, geltend: Dict) -> str:
+        """Wem der eingehende Satz dieses Kanals gerade gehoert.
+
+          "unbekannt"  LND nennt ihn nicht: ein Knoten vor 0.18, der das Feld
+                       nicht kennt und beim Setzen ablehnt (lnd.gebuehrenbericht),
+                       oder der Gebuehrenbericht war nicht lesbar.
+          "leer"       kein eingehender Satz.
+          "eigen"      genau der Rabatt, den die Automatik zuletzt gesetzt hat.
+          "fremd"      einer, den jemand anders gesetzt oder seither
+                       geaendert hat (lncli, ein anderes Werkzeug).
+
+        Anfassen darf die Anwendung ihn nur bei "leer" und "eigen" -- und dort
+        ist die eingehende Grundgebuehr 0. Was ihr nicht gehoert oder was sie
+        nicht kennt, laesst sie stehen: dieselbe Regel wie _geltende_werte.
+
+        DER BEFUND DER DURCHSICHT VOM 03.12.2026: bis dahin setzte die
+        Automatik in den Stufen 1 bis 3 jeden eingehenden Satz auf 0, auch
+        einen fremden; aus einem unlesbaren Bericht wurde die eingehende
+        Grundgebuehr 0; und ein LND vor 0.18 scheiterte in Stufe 4 an jedem
+        Lauf.
+        """
+        satz = geltend.get("eingang_ppm")
+        basis = geltend.get("eingang_basis_msat")
+        if satz is None or basis is None:
+            return "unbekannt"
+        if int(satz) == 0 and int(basis) == 0:
+            return "leer"
+        gemerkt = eintrag.get("eingang_ppm")
+        if gemerkt and int(basis) == 0 and int(satz) == int(gemerkt):
+            return "eigen"
+        return "fremd"
+
+    def _eingang_abgleichen(eintrag: Dict, lage: str) -> None:
+        """Steht bei LND nicht mehr der gemerkte Rabatt, gehoert er nicht mehr
+        der Automatik -- vergessen. Unbekannt heisst: gemerkt lassen."""
+        if lage in ("leer", "fremd"):
+            eintrag.pop("eingang_ppm", None)
+
+    def _rabatte_nachholen() -> None:
+        """_rabatte_zuruecknehmen_gesperrt bei jedem Lauf der Automatik: was
+        beim Ausschalten oder Umstellen nicht ging, weil LND gerade nicht
+        antwortete, wird so nachgeholt (Durchsicht vom 03.12.2026). Ohne
+        gemerkten Rabatt fragt es LND gar nicht erst."""
+        try:
+            _rabatte_zuruecknehmen_gesperrt()
+        except (lnd.NichtErreichbar, lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.warning("Rueckweg-Rabatte nicht zurueckgenommen: %s", fehler)
+
+    def _rabatte_zuruecknehmen_gesperrt() -> List[str]:
+        """Nach dem Ausschalten: jeden Rabatt der Automatik wegnehmen, wo sie
+        nicht mehr fuer die Gebuehr zustaendig ist. Hinter gebuehren_schloss."""
+        wahl = dict(zustand.laden().gebuehrenwahl or {})
+        eintraege = dict(wahl.get("kanaele") or {})
+        alle = bool(wahl.get("automatik"))
+        offen = {p for p, e in eintraege.items()
+                 if (e or {}).get("eingang_ppm")
+                 and kanalsteuerung.wahl(e or {}, alle)[0] != "automatik"}
+        if not offen:
+            return []
+        knoten = lndverbindung()
+        if lnd.zustand(knoten)["stand"] != "bereit" \
+                or not macaroon_sicherstellen(knoten):
+            return []
+        bericht = lnd.gebuehrenbericht(knoten)
+        zurueck: List[str] = []
+        vergessen = False
+        try:
+            for kanal in lnd.kanaele(knoten):
+                punkt = kanal.get("punkt") or ""
+                if punkt not in offen:
+                    continue
+                eintrag = dict(eintraege.get(punkt) or {})
+                geltend = bericht.get(punkt) or {}
+                lage = _eingang_lage(eintrag, geltend)
+                if lage in ("leer", "fremd"):
+                    # Nichts mehr da, was der Automatik gehoert.
+                    _eingang_abgleichen(eintrag, lage)
+                    eintraege[punkt] = eintrag
+                    vergessen = True
+                    continue
+                werte = _geltende_werte(geltend, _linie(knoten, kanal) or {})
+                if lage == "unbekannt" or None in werte.values():
+                    log.warning("Rueckweg-Rabatt auf %s nicht zurueckgenommen "
+                                "-- LND nennt die geltenden Werte nicht.",
+                                kanal.get("gegenstelle") or punkt)
+                    continue
+                try:
+                    lnd.setze_gebuehren(knoten, werte["basis_msat"],
+                                        werte["satz_ppm"], werte["zeitsperre"],
+                                        punkt, eingang_ppm=0)
+                except lnd.LndFehler as fehler:
+                    log.warning("Rueckweg-Rabatt auf %s nicht zurueckgenommen: "
+                                "%s", kanal.get("gegenstelle") or punkt, fehler)
+                    continue
+                eintrag.pop("eingang_ppm", None)
+                eintraege[punkt] = eintrag
+                zurueck.append(punkt)
+                log.info("Rueckweg-Rabatt auf %s zurueckgenommen -- die "
+                         "Automatik fuehrt den Kanal nicht mehr.",
+                         kanal.get("gegenstelle") or punkt)
+        finally:
+            if zurueck or vergessen:
+                wahl["kanaele"] = eintraege
+                zustand.merke_gebuehrenwahl(wahl)
+                linien_stand.clear()
+        return zurueck
 
     def _steuerung_vorschau(knoten: lnd.Knoten,
                             kanaele: List[Dict]) -> List[Dict]:
@@ -5647,9 +6169,14 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             eintrag = eintraege.get(kanal.get("punkt") or "") or {}
             gebuehr, hoechst = kanalsteuerung.wahl(eintrag, alle)
             linie = _linie(knoten, kanal) or {}
+            kanal_anker, quelle = _anker_fuer(kanal, anker)
+            # Einen eingehenden Satz, den sie nicht anfasst, zeigt sie auch
+            # nicht als "wuerde" an (_eingang_lage).
+            eingang_frei = _eingang_lage(eintrag, kanal) in ("leer", "eigen")
             plan = kanalsteuerung.planen(
-                kanal, mittel.get(kanal.get("nummer") or ""), anker, eintrag,
-                kanal.get("satz_ppm"), linie.get("hoechstbetrag_sat"))
+                kanal, mittel.get(kanal.get("nummer") or ""), kanal_anker,
+                eintrag, kanal.get("satz_ppm"), linie.get("hoechstbetrag_sat"),
+                kanal.get("eingang_ppm"))
             ergebnis.append({
                 **kanal,
                 "hoechstbetrag_sat": linie.get("hoechstbetrag_sat"),
@@ -5657,6 +6184,9 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                     "gebuehr": gebuehr, "hoechstbetrag": hoechst,
                     "stufe": plan["stufe"], "wuerde_ppm": plan["satz_ppm"],
                     "wuerde_hoechstbetrag_sat": plan["hoechstbetrag_sat"],
+                    "wuerde_eingang_ppm": (plan["eingang_ppm"]
+                                           if eingang_frei else None),
+                    "anker_ppm": kanal_anker, "anker_quelle": quelle,
                     "zuletzt_s": eintrag.get("zuletzt_s"),
                     "wartet": rat.get("grund") in ("keine_messung", "sammelt_noch"),
                     "misst_noch": not kanalsteuerung.messreihe_reicht(
@@ -5740,33 +6270,45 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
     ertrag_stand: Dict[str, Any] = {"zeit": None, "roh": None}
     ERTRAG_FRISCH_SEKUNDEN = 60.0
 
+    def _ertrag_roh(knoten: lnd.Knoten) -> Dict:
+        """Was LND fuer den Ertrag liefert -- aus dem Zwischenspeicher,
+        solange er frisch ist.
+
+        Seit dem 04.12.2026 auch fuer "Mein Netz": die ganze
+        Weiterleitungshistorie zweimal zu lesen, nur weil zwei Ansichten sie
+        zeigen, waere doppelte Last auf LND. Wirft die Fehler von LND
+        weiter; was daraus wird, entscheidet der Aufrufer.
+        """
+        zeit = ertrag_stand["zeit"]
+        roh = ertrag_stand["roh"]
+        if roh is None or zeit is None \
+                or time.monotonic() - zeit > ERTRAG_FRISCH_SEKUNDEN:
+            offene = lnd.kanaele(knoten)
+            zu = lnd.geschlossene_kanaele(knoten)
+            oeffnen, schliessen = lnd.kanal_kosten(knoten)
+            eigene = {k["nummer"] for k in offene + zu if k.get("nummer")}
+            roh = {
+                "offene": offene, "zu": zu, "oeffnen": oeffnen,
+                "schliessen": schliessen,
+                "weiter": lnd.weiterleitungen_seit(knoten),
+                "umschichten": lnd.umschichtungen(knoten, 0, eigene),
+            }
+            ertrag_stand.update(zeit=time.monotonic(), roh=roh)
+        return roh
+
     @api.get("/lightning/ertrag", dependencies=geschuetzt)
     def ertrag_lesen(zeitraum: int = 30) -> Dict:
         tage = zeitraum if zeitraum in (7, 30, 90) else 0
         knoten = lndverbindung()
         if lnd.zustand(knoten)["stand"] != "bereit":
             raise HTTPException(409, {"meldung": "lightning_nicht_bereit"})
-        zeit = ertrag_stand["zeit"]
-        roh = ertrag_stand["roh"]
-        if roh is None or zeit is None \
-                or time.monotonic() - zeit > ERTRAG_FRISCH_SEKUNDEN:
-            try:
-                offene = lnd.kanaele(knoten)
-                zu = lnd.geschlossene_kanaele(knoten)
-                oeffnen, schliessen = lnd.kanal_kosten(knoten)
-                eigene = {k["nummer"] for k in offene + zu if k.get("nummer")}
-                roh = {
-                    "offene": offene, "zu": zu, "oeffnen": oeffnen,
-                    "schliessen": schliessen,
-                    "weiter": lnd.weiterleitungen_seit(knoten),
-                    "umschichten": lnd.umschichtungen(knoten, 0, eigene),
-                }
-            except lnd.NichtErreichbar:
-                raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
-            except (lnd.LndFehler, lnd.Beschaeftigt) as fehler:
-                log.info("Ertrag nicht lesbar: %s", fehler)
-                raise HTTPException(502, {"meldung": "ertrag_nicht_lesbar"})
-            ertrag_stand.update(zeit=time.monotonic(), roh=roh)
+        try:
+            roh = _ertrag_roh(knoten)
+        except lnd.NichtErreichbar:
+            raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
+        except (lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.info("Ertrag nicht lesbar: %s", fehler)
+            raise HTTPException(502, {"meldung": "ertrag_nicht_lesbar"})
         hoehe = (knotenstand.get("wert") or {}).get("hoehe")
         return ertrag.rechnen(roh["weiter"], roh["oeffnen"], roh["schliessen"],
                               roh["umschichten"], roh["offene"], roh["zu"],
@@ -5829,6 +6371,14 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                     log.info("Gebuehrenbericht nicht lesbar: %s", fehler)
                     geltend = {}
                 werte = _geltende_werte(geltend, linie)
+                # Wer den Satz selbst festlegt, bekommt auch den Rueckweg-
+                # Rabatt der Automatik nicht weiter untergeschoben
+                # (03.12.2026) -- nur ihren eigenen nimmt sie mit. Ist er
+                # gerade unbekannt, holt der naechste Lauf das nach
+                # (_rabatte_nachholen).
+                lage = _eingang_lage(eintrag, geltend)
+                rabatt = (0 if wunsch.gebuehr == "fest" and lage == "eigen"
+                          else None)
                 # Was der Mensch gerade selbst angibt, braucht LND nicht zu
                 # nennen. Alles andere geht mit dem geltenden Wert -- oder gar
                 # nicht (Befund vom 02.12.2026: hier standen 0 ppm,
@@ -5847,7 +6397,14 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                 lnd.setze_gebuehren(
                     knoten, basis, satz, werte["zeitsperre"], wunsch.punkt,
                     hoechstbetrag_msat=(int(wunsch.hoechstbetrag_sat) * 1000
-                                        if wunsch.hoechstbetrag == "fest" else 0))
+                                        if wunsch.hoechstbetrag == "fest" else 0),
+                    eingang_ppm=rabatt)
+                if "eingang_ppm" in eintrag and (
+                        rabatt is not None or lage in ("leer", "fremd")):
+                    eintrag.pop("eingang_ppm", None)
+                    eintraege[wunsch.punkt] = eintrag
+                    wahl["kanaele"] = eintraege
+                    zustand.merke_gebuehrenwahl(wahl)
                 linien_stand.pop(kanal.get("nummer") or "", None)
                 log.info("Kanal %s von Hand gesetzt: %s ppm%s.",
                          kanal.get("gegenstelle") or wunsch.punkt, satz,
@@ -5916,6 +6473,12 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             if wunsch.abstand_tage in kanalsteuerung.ABSTAENDE_TAGE:
                 wahl["abstand_tage"] = int(wunsch.abstand_tage)
             zustand.merke_gebuehrenwahl(wahl)
+            if not wunsch.automatik:
+                # Was die Automatik als Rueckweg-Rabatt gesetzt hat, nimmt sie
+                # beim Ausschalten wieder mit. Klappt das gerade nicht, bleibt
+                # er gemerkt und der naechste Lauf holt es nach -- das
+                # Ausschalten selbst gilt trotzdem.
+                _rabatte_nachholen()
         log.info("Gebuehrenautomatik %s (je Kanal hoechstens alle %s Tage).",
                  "eingeschaltet" if wunsch.automatik else "ausgeschaltet",
                  _abstand_tage(wahl))
@@ -6366,7 +6929,9 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                 bericht = {}
             antwort["kanaele"] = [
                 {**k, **bericht.get(k.get("punkt") or "",
-                                    {"satz_ppm": None, "basis_msat": None})}
+                                    {"satz_ppm": None, "basis_msat": None,
+                                     "eingang_ppm": None,
+                                     "eingang_basis_msat": None})}
                 for k in antwort["kanaele"]]
             # Dazu je Kanal: geltender Hoechstbetrag, was gilt (Automatik oder
             # fest) und was die Automatik setzen wuerde (30.09.2026).

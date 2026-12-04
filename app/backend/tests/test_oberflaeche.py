@@ -3559,14 +3559,16 @@ def test_der_stand_steht_in_beiden_sprachen_da(js):
 # stimmen muss, um richtig zu klingen (AGENTS.md: "Never claim something
 # about the network that is not true").
 
-def _funktionen_ausfuehren(js, namen, ausdruck):
+def _funktionen_ausfuehren(js, namen, ausdruck, vorspann=""):
+    """vorspann: was die Funktionen sonst aus dem Browser holen -- t(),
+    LANG --, als Attrappe davor."""
     import json
     import shutil
     import subprocess
     node = shutil.which("node")
     if not node:
         pytest.skip("node nicht vorhanden -- die CI prueft es trotzdem")
-    quelle = ""
+    quelle = vorspann + "\n" if vorspann else ""
     for name in namen:
         stelle = js.index(f"function {name}(")
         quelle += js[stelle:js.index("\n}\n", stelle) + 2]
@@ -4432,3 +4434,170 @@ def test_bereit_und_dahinter_eine_die_noch_kommt(js):
 def test_ohne_neuerung_bleibt_es_bei_aktuell(js):
     d = _neuerungshinweise(js, {**_LND_STAND, "neueste": "0.21.4-beta"})
     assert d["hinweise"] == [["e_akt_aktuell", "ok"]]
+
+
+# ── Angekuendigte Adressen: nur behaupten, was gemessen ist (03.12.2026) ────
+
+def test_keine_adresse_steht_nur_da_wo_sie_gemessen_ist(js):
+    """Aus dem Betrieb: "kuendigt keine Adresse an" bei Tor und Clearnet --
+    gemessen war es nicht. Ohne Antwort von getnetworkinfo heisst es
+    "gerade nicht abzufragen", nicht "keine"."""
+    import json
+    faelle = [
+        None,
+        {"netzinfo_da": False, "adressen": []},
+        {"netzinfo_da": True, "adressen": []},
+        {"netzinfo_da": True, "adressen": [{"adresse": "abc.onion"},
+                                           {"adresse": "198.51.100.7"}]},
+    ]
+    ergebnis = _funktionen_ausfuehren(
+        js, ["adressAnsage"], f"{json.dumps(faelle)}.map(adressAnsage)")
+    assert [e["schluessel"] for e in ergebnis] == [
+        "e_adresse_unbekannt", "e_adresse_unbekannt", "e_adresse_keine",
+        "e_adresse_aktuell"]
+    assert ergebnis[3]["liste"] == "abc.onion, 198.51.100.7"
+
+
+# ── Routing: Vorschlaege und verpasste Weiterleitungen (03.12.2026) ────────
+
+def test_vorschlaege_und_verpasstes_haengen_an_der_kanaele_seite(html, js):
+    """Beide Kaesten stehen auf der Seite, werden beim Oeffnen der Ansicht
+    geladen und verschwinden wie die anderen, solange LND nicht laeuft."""
+    for kasten in ("lk-kandidaten", "lk-verpasst", "kd-sortierung",
+                   "kd-inhalt", "vp-zeitraum", "vp-inhalt"):
+        assert f'id="{kasten}"' in html, kasten
+    stelle = js.index('if (name === "ln-kanaele") {')
+    ansicht = js[stelle:js.index("}", stelle)]
+    assert "verpasstLaden();" in ansicht and "kandidatenLaden();" in ansicht
+    sichtbar = js[js.index("async function ladeLightningKanaele()"):]
+    sichtbar = sichtbar[:sichtbar.index("$(id).classList.toggle")]
+    assert '"#lk-verpasst"' in sichtbar and '"#lk-kandidaten"' in sichtbar
+
+
+def test_die_zeitraeume_der_verpassten_sind_die_des_servers(html):
+    """7, 30, 60 -- mehr haelt die Ablage nicht (store.NACHRICHTEN_TAGE),
+    und der Server lehnt alles andere ab."""
+    import re
+    stelle = html.index('id="vp-zeitraum"')
+    block = html[stelle:html.index("</div>", stelle)]
+    assert re.findall(r'data-tage="(\d+)"', block) == ["7", "30", "60"]
+
+def test_ein_vorschlag_nennt_seine_adressart_nur_wenn_sie_bekannt_ist(js):
+    """None heisst "gerade nicht zu sagen" -- dann ein Strich, nicht
+    "keine Adresse"."""
+    ergebnis = _funktionen_ausfuehren(
+        js, ["adressartText"],
+        "[{clearnet: true, nur_tor: false}, {clearnet: false, nur_tor: true},"
+        " {clearnet: false, nur_tor: false, ohne_adresse: true},"
+        " {clearnet: null, nur_tor: null, ohne_adresse: null}]"
+        ".map(adressartText)", vorspann="const t = (s) => s;")
+    assert ergebnis == ["kd_clearnet", "kd_nur_tor", "kd_ohne_adresse", "—"]
+
+
+def test_btc_kurz_schreibt_wie_die_sprache(js):
+    """"42.0000 BTC" neben "1.800 Kanaele" las sich wie 420.000."""
+    ergebnis = _funktionen_ausfuehren(
+        js, ["btcKurz"],
+        '[["de", 4200000000], ["de", 160000000], ["en", 160000000],'
+        ' ["de", 22000000], ["de", null]]'
+        ".map(([l, s]) => { LANG = l; return btcKurz(s); })",
+        vorspann="let LANG = 'de';")
+    assert ergebnis == ["42 BTC", "1,6 BTC", "1.6 BTC", "0,22 BTC", "0 BTC"]
+
+
+def test_ein_unbekannter_grund_steht_roh_statt_gar_nicht_da(js):
+    ergebnis = _funktionen_ausfuehren(
+        js, ["verpasstGrund"],
+        '[{grund: "INSUFFICIENT_BALANCE", anzahl: 3},'
+        ' {grund: "NEU_IN_LND", anzahl: 1}].map(verpasstGrund)',
+        vorspann="const t = (s) => s; const zahl = (n) => String(n);"
+                 " const VERPASST_TEXT = {INSUFFICIENT_BALANCE: 'vp_g_guthaben'};")
+    assert ergebnis == ["vp_g_guthaben 3×", "NEU_IN_LND 1×"]
+
+
+
+# ── Mein Netz (04.12.2026) ─────────────────────────────────────────────────
+#
+# Aus dem Betrieb: eine eigene Graphen-Uebersicht mit den LND-Verbindungen.
+# Gezeigt wird das eigene Umfeld, nicht der ganze Graph (warum, steht in
+# api.py bei /lightning/meinnetz).
+
+def test_mein_netz_haengt_an_der_kanaele_seite(html, js):
+    for kasten in ("lk-meinnetz", "mn-sortierung", "mn-bild", "mn-auswahl"):
+        assert f'id="{kasten}"' in html, kasten
+    stelle = js.index('if (name === "ln-kanaele") {')
+    ansicht = _ohne_js_kommentare(js[stelle:js.index("}", stelle)])
+    assert "meinNetzLaden();" in ansicht
+    sichtbar = js[js.index("async function ladeLightningKanaele()"):]
+    sichtbar = sichtbar[:sichtbar.index("$(id).classList.toggle")]
+    assert '"#lk-meinnetz"' in sichtbar
+
+
+def test_mein_netz_sortiert_wie_der_server(html):
+    """Dieselben vier wie /lightning/meinnetz -- alles andere lehnt er ab."""
+    import re
+    stelle = html.index('id="mn-sortierung"')
+    block = html[stelle:html.index("</div>", stelle)]
+    assert re.findall(r'data-sortierung="(\w+)"', block) == [
+        "wege", "senke", "quelle", "kapazitaet"]
+
+
+def _lage(js, daten):
+    import json
+    return _funktionen_ausfuehren(
+        js, ["meinNetzLage", "mnWunschwinkel", "mnWinkelabstand"],
+        f"meinNetzLage({json.dumps(daten)})",
+        vorspann="const MN_MITTE = 500, MN_INNEN = 250, MN_AUSSEN = 410;")
+
+
+def _gegen(kennung, hier=1, drueben=1):
+    return {"kennung": kennung, "hier": hier, "drueben": drueben}
+
+
+def test_die_gegenstellen_stehen_innen_im_kreis_oben_beginnend(js):
+    lage = _lage(js, {"gegenstellen": [_gegen("o", 750, 250), _gegen("r"),
+                                       _gegen("u"), _gegen("l")],
+                      "vorschlaege": []})
+    assert lage["ich"] == {"x": 500, "y": 500}
+    orte = [(g["x"], g["y"]) for g in lage["innen"]]
+    assert orte == [(500, 250), (750, 500), (500, 750), (250, 500)]
+    # Wie das Guthaben liegt: drei Viertel auf deiner Seite.
+    assert lage["innen"][0]["anteil"] == 0.75
+
+
+def test_ein_vorschlag_steht_bei_den_gegenstellen_mit_denen_er_verbunden_ist(js):
+    """Sonst kreuzen sich die Linien quer durchs Bild."""
+    import math
+    lage = _lage(js, {
+        "gegenstellen": [_gegen("o"), _gegen("r"), _gegen("u"), _gegen("l")],
+        "vorschlaege": [{"kennung": "frei", "verbunden_mit": []},
+                        {"kennung": "bei_r", "verbunden_mit": ["r"]},
+                        {"kennung": "bei_l", "verbunden_mit": ["l", "weg"]}]})
+    je = {v["kennung"]: v for v in lage["aussen"]}
+    for name, ziel in (("bei_r", 0.0), ("bei_l", math.pi)):
+        v = je[name]
+        winkel = math.atan2(v["y"] - 500, v["x"] - 500)
+        abstand = abs((winkel - ziel + math.pi) % (2 * math.pi) - math.pi)
+        assert abstand < math.pi / 2, (name, winkel)
+        assert round(math.hypot(v["x"] - 500, v["y"] - 500)) in (409, 410, 411)
+    # Linien nur zu Gegenstellen, die im Bild stehen -- "weg" gibt es nicht.
+    assert [l["kennung"] for l in je["bei_l"]["linien"]] == ["l"]
+    assert (je["bei_r"]["linien"][0]["x"], je["bei_r"]["linien"][0]["y"]) == (750, 500)
+    assert je["frei"]["linien"] == []
+    # Jeder Vorschlag hat seinen eigenen Platz.
+    assert len({(v["x"], v["y"]) for v in lage["aussen"]}) == 3
+
+
+def test_ein_leerer_kanal_hat_keinen_anteil_statt_eines_fehlers(js):
+    lage = _lage(js, {"gegenstellen": [_gegen("x", 0, 0)], "vorschlaege": []})
+    assert lage["innen"][0]["anteil"] == 0
+
+
+def test_namen_im_bild_kommen_als_text_nicht_als_html(js):
+    """Ein Alias ist fremder Text -- jeder Knoten waehlt seinen selbst."""
+    stelle = js.index("function zeichneMeinNetz(")
+    block = js[stelle:js.index("\n}\n", stelle)]
+    stelle = js.index("function meinNetzAuswahl(")
+    block += js[stelle:js.index("\n}\n", stelle)]
+    assert "innerHTML" not in block
+    assert "textContent" in block

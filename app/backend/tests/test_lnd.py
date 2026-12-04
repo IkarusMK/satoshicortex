@@ -387,15 +387,18 @@ def test_der_gebuehrenbericht_nennt_was_jeder_kanal_verlangt():
 
     Feldnamen aus lnrpc/lightning.proto am Tag v0.21.3-beta (ChannelFeeReport:
     channel_point, base_fee_msat, fee_per_mil). Ein fehlendes Feld heisst
-    null, so wie protobuf es meint -- siehe gebuehren.py."""
+    null, so wie protobuf es meint -- siehe gebuehren.py. Die eingehenden
+    Felder nicht: siehe test_ohne_eingehende_felder_ist_der_rabatt_unbekannt."""
     k = FakeRuf({"/v1/fees": {"channel_fees": [
         {"chan_id": "1", "channel_point": "aa:0", "base_fee_msat": "1000",
          "fee_per_mil": "150", "fee_rate": 0.00015},
         {"chan_id": "2", "channel_point": "bb:1"},
         {"chan_id": "3", "fee_per_mil": "5"}]}})
     assert lnd.gebuehrenbericht(k) == {
-        "aa:0": {"basis_msat": 1000, "satz_ppm": 150},
-        "bb:1": {"basis_msat": 0, "satz_ppm": 0},
+        "aa:0": {"basis_msat": 1000, "satz_ppm": 150,
+                 "eingang_basis_msat": None, "eingang_ppm": None},
+        "bb:1": {"basis_msat": 0, "satz_ppm": 0,
+                 "eingang_basis_msat": None, "eingang_ppm": None},
     }
     assert k.gerufen == [("/v1/fees", None)]
 
@@ -1387,6 +1390,35 @@ def test_nur_ueber_tor_wird_vermerkt():
         Graphattrappe(_graph(JETZT, adressen=("abc.onion:9735",))), KENNUNG,
         jetzt=JETZT)
     assert d["nur_tor"] is True
+
+
+# ── Der Steckbrief fuer die Kanal-Vorschlaege (03.12.2026) ─────────────────
+
+def test_der_steckbrief_unterscheidet_clearnet_und_tor():
+    beide = lnd.knoten_steckbrief(Graphattrappe(_graph(
+        JETZT, adressen=("1.2.3.4:9735", "abc.onion:9735"))), KENNUNG)
+    assert beide == {"alias": "ACINQ", "clearnet": True, "nur_tor": False,
+                     "ohne_adresse": False}
+    tor = lnd.knoten_steckbrief(Graphattrappe(_graph(
+        JETZT, adressen=("abc.onion:9735",))), KENNUNG)
+    assert (tor["clearnet"], tor["nur_tor"]) == (False, True)
+    keine = lnd.knoten_steckbrief(Graphattrappe(_graph(JETZT, adressen=())),
+                                  KENNUNG)
+    assert (keine["clearnet"], keine["nur_tor"], keine["ohne_adresse"]) == (
+        False, False, True)
+
+
+def test_der_steckbrief_sagt_lieber_nichts_als_etwas_falsches():
+    """Unbekannt ist None -- nicht "ohne Adresse". Sonst stuende ein Knoten,
+    den LND gerade nicht nennen konnte, stundenlang als unerreichbar da."""
+    assert lnd.knoten_steckbrief(Graphattrappe(fehler="unable to find node"),
+                                 KENNUNG) is None
+
+    class NieFragen:
+        def ruf(self, *a, **kw):
+            raise AssertionError("eine ungueltige Kennung erreicht LND nicht")
+    for falsch in ("", "abc", "z" * 66, KENNUNG + "/../x"):
+        assert lnd.knoten_steckbrief(NieFragen(), falsch) is None
 
 
 # ── Ob er GERADE antwortet (27.09.2026) ─────────────────────────────────────
@@ -2601,6 +2633,7 @@ AUFRUFE = [
     ("kanal_oeffnen", lambda k: lnd.kanal_oeffnen(
         k, KENNUNG_TEST + "@1.2.3.4:9735", 100_000, 5)),
     ("gegenstelle_ansehen", lambda k: lnd.gegenstelle_ansehen(k, KENNUNG_TEST)),
+    ("knoten_steckbrief", lambda k: lnd.knoten_steckbrief(k, KENNUNG_TEST)),
     ("_leitung_zu", lambda k: lnd._leitung_zu(k, KENNUNG_TEST)),
     ("wachtuerme", lambda k: lnd.wachtuerme(k)),
     ("wachturm_zaehler", lambda k: lnd.wachturm_zaehler(k)),
@@ -3709,3 +3742,65 @@ def test_umschicht_kosten_zaehlen_beim_aufgefuellten_kanal():
     assert lnd.umschichtungen(a, 0, {"1001", "1002", "1004"}) == [
         {"zeit_s": 1_790_000_000, "rein_kanal": "1001", "gebuehr_sat": 120},
         {"zeit_s": 1_790_000_000, "rein_kanal": "1004", "gebuehr_sat": 30}]
+
+
+# ── Eingehende Gebuehren (03.12.2026) ──────────────────────────────────────
+#
+# Feldnamen aus lnrpc/lightning.proto am Tag v0.21.8-beta:
+# PolicyUpdateRequest.inbound_fee (InboundFee: base_fee_msat, fee_rate_ppm,
+# beide int32) und ChannelFeeReport.inbound_base_fee_msat /
+# inbound_fee_per_mil. Fehlt inbound_fee in der Anfrage, laesst LND den
+# geltenden Rabatt stehen (routing/localchans/manager.go, updateEdge:
+# fn.MapOptionZ) -- wer ihn entfernen will, muss 0 schicken.
+
+def test_der_rabatt_geht_nur_mit_wenn_er_gesetzt_werden_soll():
+    a = Pfadattrappe({"/v1/chanpolicy": {}})
+    lnd.setze_gebuehren(a, 0, 300, 80, "ab" * 32 + ":1", eingang_ppm=-50)
+    assert a.aufrufe[0][2]["inbound_fee"] == {"base_fee_msat": 0,
+                                              "fee_rate_ppm": -50}
+    lnd.setze_gebuehren(a, 0, 100, 80, "ab" * 32 + ":1", eingang_ppm=0)
+    assert a.aufrufe[1][2]["inbound_fee"] == {"base_fee_msat": 0,
+                                              "fee_rate_ppm": 0}
+    lnd.setze_gebuehren(a, 0, 100, 80, "ab" * 32 + ":1")
+    assert "inbound_fee" not in a.aufrufe[2][2]
+
+
+def test_ein_positiver_rabatt_wird_nicht_geschickt():
+    """LND lehnt ihn ohne accept-positive-inbound-fees ohnehin ab
+    (rpcserver.go, UpdateChannelPolicy) -- hier faellt er vorher auf."""
+    a = Pfadattrappe({"/v1/chanpolicy": {}})
+    with pytest.raises(lnd.LndFehler):
+        lnd.setze_gebuehren(a, 0, 100, 80, "ab" * 32 + ":1", eingang_ppm=10)
+    assert a.aufrufe == []
+
+
+def test_der_gebuehrenbericht_nennt_auch_den_rabatt():
+    k = FakeRuf({"/v1/fees": {"channel_fees": [
+        {"channel_point": "aa:0", "fee_per_mil": "300",
+         "inbound_base_fee_msat": -100, "inbound_fee_per_mil": -50},
+        {"channel_point": "bb:1", "fee_per_mil": "100"}]}})
+    bericht = lnd.gebuehrenbericht(k)
+    assert bericht["aa:0"]["eingang_ppm"] == -50
+    assert bericht["aa:0"]["eingang_basis_msat"] == -100
+    assert bericht["bb:1"]["eingang_ppm"] is None
+
+
+def test_ohne_eingehende_felder_ist_der_rabatt_unbekannt():
+    """LNDs REST-Schnittstelle schreibt jedes Feld aus, auch die leeren
+    (RESTJsonMarshalOpts, EmitUnpopulated). Fehlen die eingehenden, ist es
+    ein LND vor 0.18 -- der das Feld beim Setzen ablehnt. Bis zur Durchsicht
+    vom 03.12.2026 stand hier 0, und die Automatik schickte in Stufe 4 einen
+    Rabatt, an dem jeder Lauf scheiterte."""
+    k = FakeRuf({"/v1/fees": {"channel_fees": [
+        {"channel_point": "aa:0", "base_fee_msat": "0", "fee_per_mil": "100",
+         "inbound_base_fee_msat": 0, "inbound_fee_per_mil": 0},
+        {"channel_point": "bb:1", "base_fee_msat": "0", "fee_per_mil": "100"},
+        {"channel_point": "cc:2", "fee_per_mil": "100",
+         "inbound_base_fee_msat": "kaputt", "inbound_fee_per_mil": -5}]}})
+    bericht = lnd.gebuehrenbericht(k)
+    assert (bericht["aa:0"]["eingang_ppm"], bericht["aa:0"]["eingang_basis_msat"]) \
+        == (0, 0)
+    assert (bericht["bb:1"]["eingang_ppm"], bericht["bb:1"]["eingang_basis_msat"]) \
+        == (None, None)
+    assert bericht["cc:2"]["eingang_basis_msat"] is None
+    assert bericht["cc:2"]["eingang_ppm"] == -5

@@ -632,6 +632,14 @@ def _zahl(wert: Any, standard: int = 0) -> int:
         return standard
 
 
+def _zahl_oder_nichts(wert: Any) -> Optional[int]:
+    """Wie _zahl -- nur bleibt, was fehlt oder unlesbar ist, unbekannt."""
+    try:
+        return None if wert is None else int(wert)
+    except (TypeError, ValueError):
+        return None
+
+
 def _betrag(feld: Any) -> int:
     """lnrpcAmount ist ein Objekt aus sat und msat -- wir nehmen sat."""
     if isinstance(feld, dict):
@@ -2098,6 +2106,34 @@ def _leitung_zu(knoten: Knoten, kennung: str) -> Dict[str, Optional[bool]]:
     }
 
 
+def knoten_steckbrief(knoten: Knoten, kennung: str) -> Optional[Dict[str, Any]]:
+    """Name und Adressart eines Knotens -- fuer die Kanal-Vorschlaege.
+
+    Aus dem eigenen Graphen (GetNodeInfo ohne Kanalliste), wie "Knoten
+    ansehen". None heisst: gerade nicht zu sagen -- dann fragt der naechste
+    Aufruf wieder, statt "ohne Adresse" fuer Stunden festzuhalten.
+    """
+    kennung = (kennung or "").strip().lower()
+    if len(kennung) != KENNUNG_ZEICHEN or any(
+            z not in "0123456789abcdef" for z in kennung):
+        return None
+    try:
+        d = knoten.ruf(f"/v1/graph/node/{kennung}",
+                       macaroon=EIGENES_MACAROON,
+                       zeitlimit=GRAPH_ZEITLIMIT_SEKUNDEN) or {}
+    except (NichtErreichbar, LndFehler) as fehler:
+        log.debug("Kein Steckbrief zu %s: %s", kennung[:12], fehler)
+        return None
+    eintrag = d.get("node") or {}
+    adressen = [str(a.get("addr") or "") for a in eintrag.get("addresses") or []
+                if a.get("addr")]
+    tor = [a for a in adressen if ".onion" in a.lower()]
+    return {"alias": str(eintrag.get("alias") or ""),
+            "clearnet": len(adressen) > len(tor),
+            "nur_tor": bool(adressen) and len(tor) == len(adressen),
+            "ohne_adresse": not adressen}
+
+
 def gegenstelle_ansehen(knoten: Knoten, zeile: str,
                         jetzt: Optional[float] = None) -> Dict[str, Any]:
     """Was der eigene Graph ueber diese Gegenstelle weiss."""
@@ -3014,6 +3050,18 @@ def htlc_richtung(rein: Any, raus: Any) -> str:
 # der es keine Rechnung gibt -- um zu sehen, ob der Weg traegt.
 HTLC_PROBEN = ("UNKNOWN_INVOICE", "INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS")
 
+# Gruende, aus denen eine Weiterleitung an UNSERER Seite scheiterte, obwohl
+# jemand bereit war zu zahlen (aus dem Betrieb, 03.12.2026: "verpasste
+# Weiterleitungen"). FailureDetail aus routerrpc/router.proto, v0.21.8:
+#   INSUFFICIENT_BALANCE -- auf unserer Seite des Ausgangs lag zu wenig
+#   HTLC_EXCEEDS_MAX     -- ueber dem Hoechstbetrag, den wir selbst setzen
+#   LINK_NOT_ELIGIBLE    -- der Ausgang war gerade nicht nutzbar
+# Fremde Proben gehen hier mit ein: wer pruefen will, ob ein Weg traegt,
+# scheitert genauso an einem leeren Kanal. Wie viel davon echte Zahlungen
+# waren, sagt LND nicht.
+VERPASST_GRUENDE = ("INSUFFICIENT_BALANCE", "HTLC_EXCEEDS_MAX",
+                    "LINK_NOT_ELIGIBLE")
+
 # failure_detail ist die genauere Angabe -- ausser sie sagt "keine". Dann
 # steht der eigentliche Grund in wire_failure.
 _OHNE_EINZELHEIT = ("", "UNKNOWN", "NO_DETAIL")
@@ -3347,7 +3395,9 @@ def kanalpunkt_gueltig(punkt: str) -> bool:
 def setze_gebuehren(knoten: Knoten, basis_msat: int, satz_ppm: int,
                     zeitsperre: int = 144,
                     kanalpunkt: str = "",
-                    hoechstbetrag_msat: int = 0) -> Dict[str, Any]:
+                    hoechstbetrag_msat: int = 0,
+                    eingang_ppm: Optional[int] = None,
+                    eingang_basis_msat: int = 0) -> Dict[str, Any]:
     """Was dieser Knoten fuers Weiterleiten nimmt.
 
     Ohne Kanalpunkt gilt es fuer ALLE Kanaele. Mit Kanalpunkt nur fuer den
@@ -3359,7 +3409,19 @@ def setze_gebuehren(knoten: Knoten, basis_msat: int, satz_ppm: int,
     das Feld so). UpdateChannelPolicy setzt Basis, Satz und Zeitsperre
     dagegen IMMER mit -- wer nur den Hoechstbetrag aendern will, muss die
     geltenden Werte mitschicken (30.09.2026).
+
+    eingang_ppm ist der eingehende Satz (inbound_fee, seit LND 0.18) -- ein
+    Rabatt fuer Zahlungen, die ueber DIESEN Kanal hereinkommen. None heisst:
+    nicht mitschicken, und dann laesst LND den geltenden stehen
+    (routing/localchans/manager.go v0.21.8, updateEdge). Wer einen Rabatt
+    entfernen will, schickt 0. Ueber null geht es nicht: das nimmt LND nur
+    mit accept-positive-inbound-fees an, und aeltere Knoten scheitern daran
+    (03.12.2026).
     """
+    if eingang_ppm is not None and (int(eingang_ppm) > 0
+                                    or int(eingang_basis_msat) > 0):
+        raise LndFehler("Ein eingehender Satz ist hier nur als Rabatt "
+                        "(0 oder negativ) vorgesehen.")
     daten: Dict[str, Any] = {
         "base_fee_msat": str(int(basis_msat)),
         "fee_rate_ppm": int(satz_ppm),
@@ -3367,6 +3429,9 @@ def setze_gebuehren(knoten: Knoten, basis_msat: int, satz_ppm: int,
     }
     if int(hoechstbetrag_msat) > 0:
         daten["max_htlc_msat"] = str(int(hoechstbetrag_msat))
+    if eingang_ppm is not None:
+        daten["inbound_fee"] = {"base_fee_msat": int(eingang_basis_msat),
+                                "fee_rate_ppm": int(eingang_ppm)}
     if kanalpunkt:
         # Vorher int(index or 0): "abc:xyz" und "abc" fielen als ValueError
         # durch bis zum 500. Befund vom 15.11.2026.
@@ -3381,7 +3446,7 @@ def setze_gebuehren(knoten: Knoten, basis_msat: int, satz_ppm: int,
                       daten=daten) or {}
 
 
-def gebuehrenbericht(knoten: Knoten) -> Dict[str, Dict[str, int]]:
+def gebuehrenbericht(knoten: Knoten) -> Dict[str, Dict[str, Optional[int]]]:
     """Was jeder Kanal JETZT verlangt, nach Kanalpunkt.
 
     Aus dem Betrieb, 26.09.2026: nach jedem Neustart oder Neuladen schienen die
@@ -3395,13 +3460,29 @@ def gebuehrenbericht(knoten: Knoten) -> Dict[str, Dict[str, int]]:
     fehlendes Feld heisst null, so wie protobuf es meint -- siehe
     gebuehren.py. Ein Eintrag ohne Kanalpunkt laesst sich keinem Kanal
     zuordnen und faellt weg.
+
+    Die eingehenden Felder sind die Ausnahme: dort heisst "fehlt" nicht null,
+    sondern "dieser LND kennt keine eingehenden Gebuehren" (vor 0.18) -- und
+    steht hier als None. Fehlen kann es sonst nicht: LNDs REST-Schnittstelle
+    schreibt jedes Feld aus, auch die leeren (RESTJsonMarshalOpts,
+    EmitUnpopulated, lnrpc/rpc_utils.go v0.21.3). Ein solcher Knoten lehnt
+    inbound_fee beim Setzen ab -- RESTJsonUnmarshalOpts verwirft unbekannte
+    Felder nicht, schon in v0.17.0 --, also darf es dann nie mitgehen
+    (Durchsicht vom 03.12.2026).
     """
     d = knoten.ruf("/v1/fees") or {}
-    bericht: Dict[str, Dict[str, int]] = {}
+    bericht: Dict[str, Dict[str, Optional[int]]] = {}
     for eintrag in d.get("channel_fees") or []:
         punkt = str(eintrag.get("channel_point") or "")
         if not punkt:
             continue
-        bericht[punkt] = {"basis_msat": _zahl(eintrag.get("base_fee_msat")),
-                          "satz_ppm": _zahl(eintrag.get("fee_per_mil"))}
+        bericht[punkt] = {
+            "basis_msat": _zahl(eintrag.get("base_fee_msat")),
+            "satz_ppm": _zahl(eintrag.get("fee_per_mil")),
+            # Der Rabatt fuer Zahlungen, die ueber diesen Kanal hereinkommen
+            # (ChannelFeeReport, v0.21.8).
+            "eingang_basis_msat": _zahl_oder_nichts(
+                eintrag.get("inbound_base_fee_msat")),
+            "eingang_ppm": _zahl_oder_nichts(eintrag.get("inbound_fee_per_mil")),
+        }
     return bericht

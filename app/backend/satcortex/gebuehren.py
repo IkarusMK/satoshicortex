@@ -320,12 +320,16 @@ def verteilung(saetze: List[int]) -> List[Dict[str, Any]]:
 
 
 def auswerten(kanten: Iterable[Dict[str, Any]],
-              eigene_kennung: str = "") -> Dict[str, Any]:
+              eigene_kennung: str = "", sammler=None) -> Dict[str, Any]:
     """Aus den Kanten des Graphen die Zahlen machen, die man ansehen kann.
 
     Abgeschaltete Richtungen bleiben draussen: durch sie geht nichts, ihr
     Preis ist also keiner. Sie werden trotzdem gezaehlt, damit die Zahl
     daneben erklaerbar bleibt.
+
+    sammler (graphwerte.Sammler) sieht dieselben Kanten im selben Durchgang
+    -- seit dem 03.12.2026 fuer die Werte je Knoten. Ein zweites Mal den
+    ganzen Graphen anzufordern, kostete LND noch einmal Minuten.
     """
     saetze: List[int] = []
     basen: List[int] = []
@@ -334,6 +338,8 @@ def auswerten(kanten: Iterable[Dict[str, Any]],
     abgeschaltet = 0
     for kante in kanten:
         kanaele += 1
+        if sammler is not None:
+            sammler.sehen(kante)
         for seite, name in (("node1_pub", "node1_policy"),
                             ("node2_pub", "node2_policy")):
             politik = kante.get(name)
@@ -365,11 +371,13 @@ def auswerten(kanten: Iterable[Dict[str, Any]],
 
 def messen(knoten, eigene_kennung: str = "",
            zeitlimit: float = GRAPH_ZEITLIMIT_SEKUNDEN,
-           hoechstens_bytes: int = GRAPH_HOECHSTENS_BYTES) -> Dict[str, Any]:
+           hoechstens_bytes: int = GRAPH_HOECHSTENS_BYTES,
+           sammler=None) -> Dict[str, Any]:
     """Einmal den ganzen Graphen lesen und die Gebuehren daraus ziehen."""
     brocken = begrenzt(knoten.brocken(GRAPH_PFAD, zeitlimit=zeitlimit),
                        hoechstens_bytes)
-    return auswerten(elemente(brocken, GRAPH_FELD), eigene_kennung)
+    return auswerten(elemente(brocken, GRAPH_FELD), eigene_kennung,
+                     sammler=sammler)
 
 
 def band(verlauf: List[Dict[str, Any]], ohne_tag: str = "") -> Dict[str, Any]:

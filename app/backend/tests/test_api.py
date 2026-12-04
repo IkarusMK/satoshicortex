@@ -8393,6 +8393,12 @@ def test_die_kanalliste_zeigt_was_die_automatik_taete(client, lnd_netzgraph):
     assert kanal["steuerung"] == {
         "gebuehr": "fest", "hoechstbetrag": "fest", "stufe": 2,
         "wuerde_ppm": 125, "wuerde_hoechstbetrag_sat": 1_500_000,
+        # Seit 03.12.2026: der Anker je Gegenstelle und der Rueckweg-Rabatt.
+        # Noch kein Ankerverlauf -- also das Netz. Den eingehenden Satz nennt
+        # der Gebuehrenbericht dieser Attrappe fuer den Kanal nicht; was die
+        # Automatik nicht kennt, fasst sie nicht an und zeigt es auch nicht
+        # als "wuerde" (Durchsicht vom 03.12.2026).
+        "wuerde_eingang_ppm": None, "anker_ppm": 125, "anker_quelle": "netz",
         "zuletzt_s": None, "wartet": False, "misst_noch": True}
 
 

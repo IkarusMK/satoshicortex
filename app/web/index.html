@@ -885,6 +885,25 @@
           <div id="ln-kanaele-inhalt"></div>
         </div>
 
+        <!-- Mein Netz (04.12.2026). Aus dem Betrieb: eine eigene
+             Graphen-Uebersicht mit den LND-Verbindungen. Der ganze Graph
+             waere ein Knaeuel aus 17.000 Punkten; gezeigt wird das eigene
+             Umfeld -- innen die Gegenstellen, aussen die Vorschlaege, und
+             welcher Vorschlag schon mit welcher Gegenstelle verbunden ist. -->
+        <div class="panel hidden" id="lk-meinnetz">
+          <h3 data-i18n="mn_titel"></h3>
+          <p class="dim small" data-i18n="mn_lead"></p>
+          <div class="segmente" id="mn-sortierung" role="group"
+               data-i18n-attr="aria-label=kd_sortierung">
+            <button type="button" data-sortierung="wege" class="an" data-i18n="kd_s_wege"></button>
+            <button type="button" data-sortierung="senke" data-i18n="kd_s_senke"></button>
+            <button type="button" data-sortierung="quelle" data-i18n="kd_s_quelle"></button>
+            <button type="button" data-sortierung="kapazitaet" data-i18n="kd_s_kapazitaet"></button>
+          </div>
+          <div id="mn-bild"></div>
+          <div id="mn-auswahl"></div>
+        </div>
+
         <div class="bereich-kopf hidden" id="lk-bereich-ertrag">
           <h2 data-i18n="lb_ertrag_titel"></h2>
           <p class="dim small" data-i18n="lb_ertrag_d"></p>
@@ -911,6 +930,23 @@
             <div id="le-geschlossen-inhalt"></div>
           </details>
           <p class="dim small" data-i18n="le_fremd"></p>
+        </div>
+
+        <!-- Wo Fluss waere, wenn der Kanal ihn tragen koennte (03.12.2026).
+             Jede Weiterleitung, die an DEINER Seite scheiterte, war eine
+             Gebuehr, die schon angeboten war. Aus dem HTLC-Strom, den der
+             Knoten ohnehin mitschreibt; 60 Tage haelt die Ablage ihn. -->
+        <div class="panel hidden" id="lk-verpasst">
+          <h3 data-i18n="vp_titel"></h3>
+          <p class="dim small" data-i18n="vp_lead"></p>
+          <div class="segmente" id="vp-zeitraum" role="group"
+               data-i18n-attr="aria-label=le_zeitraum">
+            <button type="button" data-tage="7" data-i18n="le_7"></button>
+            <button type="button" data-tage="30" class="an" data-i18n="le_30"></button>
+            <button type="button" data-tage="60" data-i18n="vp_60"></button>
+          </div>
+          <div id="vp-inhalt"></div>
+          <p class="dim small" data-i18n="vp_proben"></p>
         </div>
 
         <div class="bereich-kopf hidden" id="lk-bereich-steuern">
@@ -1039,6 +1075,23 @@
         <!-- Einen Kanal oeffnen. Bis zum 12.09.2026 gab es das hier nicht,
              und in der README stand: "When one appears, it belongs behind
              the same PIN." Genau so ist es gekommen. -->
+        <!-- Mit wem sich ein Kanal lohnen koennte -- aus dem eigenen Graphen,
+             einmal am Tag gemessen (03.12.2026). Vorschlaege, keine
+             Empfehlung: die Liste ordnet, entscheiden tust du. -->
+        <div class="panel hidden" id="lk-kandidaten">
+          <h3 data-i18n="kd_titel"></h3>
+          <p class="dim small" data-i18n="kd_lead"></p>
+          <div class="segmente" id="kd-sortierung" role="group"
+               data-i18n-attr="aria-label=kd_sortierung">
+            <button type="button" data-sortierung="wege" class="an" data-i18n="kd_s_wege"></button>
+            <button type="button" data-sortierung="senke" data-i18n="kd_s_senke"></button>
+            <button type="button" data-sortierung="quelle" data-i18n="kd_s_quelle"></button>
+            <button type="button" data-sortierung="kapazitaet" data-i18n="kd_s_kapazitaet"></button>
+          </div>
+          <p class="dim small" id="kd-erklaerung"></p>
+          <div id="kd-inhalt"></div>
+        </div>
+
         <div class="panel hidden" id="ln-oeffnen">
           <h3 data-i18n="ko_titel"></h3>
           <p class="dim small" data-i18n="ko_lead"></p>

@@ -51,6 +51,18 @@ HB_UNTERGRENZE_SAT = 1_000
 # Erst ab einem Viertel Abweichung neu setzen.
 HB_ABWEICHUNG = 0.25
 
+# Der Rabatt fuer den Rueckweg (03.12.2026): in Stufe 4 -- fast leer auf
+# deiner Seite -- wird zusaetzlich die Gegenrichtung billiger. Ein negativer
+# eingehender Satz auf genau diesem Kanal lockt Zahlungen HEREIN, und jede
+# fuellt ihn wieder auf. Die Haelfte des Ankers: gross genug, dass der Weg
+# ueber diesen Kanal sichtbar guenstiger wird, und so, dass eine
+# Weiterleitung hinaus ueber einen Kanal der Stufe 2 (Anker x 1) noch die
+# Haelfte einbringt. Ueber einen Kanal der Stufe 1 (Anker x 0,5) geht sie
+# dann zum Nulltarif durch -- das ist der Preis fuers Auffuellen, und er ist
+# kleiner als jedes Umschichten. Unter null rechnet LND nie (link.go).
+EINGANG_RABATT_ANTEIL = 0.5
+EINGANG_STUFE = 4
+
 ABSTAENDE_TAGE = (1, 3)
 # Ohne Messreihe kein Durchschnitt: erst wenn mindestens der halbe Abstand
 # gemessen ist (stuendlich, also 12 Messungen fuer einen Tag, 36 fuer drei),
@@ -125,15 +137,33 @@ def wahl(eintrag: Dict[str, Any], alle_automatik: bool) -> Tuple[str, str]:
     return gebuehr, hoechst
 
 
+def eingang(anker_ppm: Optional[int], stufe_: int) -> Optional[int]:
+    """Der eingehende Satz fuer diese Stufe: negativ in Stufe 4, sonst 0.
+
+    Nie ueber null: positive eingehende Saetze nimmt LND nur mit
+    accept-positive-inbound-fees an, und aeltere Knoten scheitern an ihnen.
+    """
+    if anker_ppm is None:
+        return None
+    if stufe_ != EINGANG_STUFE:
+        return 0
+    return -min(HOECHSTSATZ_PPM, int(int(anker_ppm) * EINGANG_RABATT_ANTEIL))
+
+
 def planen(kanal: Dict[str, Any], mittel: Optional[Dict[str, Any]],
            anker_ppm: Optional[int], eintrag: Dict[str, Any],
            jetzt_ppm: Optional[int],
-           jetzt_hoechstbetrag_sat: Optional[int]) -> Dict[str, Any]:
+           jetzt_hoechstbetrag_sat: Optional[int],
+           jetzt_eingang_ppm: Optional[int] = None) -> Dict[str, Any]:
     """Was die Automatik fuer diesen Kanal setzen wuerde -- und ob.
 
     mittel ist der Durchschnitt ueber den Abstand ({anteil, verfuegbar});
     fehlt er (noch keine Messreihe), zaehlt der Augenblick -- das taugt fuer
     die Vorschau, gehandelt wird so nie (messreihe_reicht).
+
+    jetzt_eingang_ppm ist der geltende eingehende Satz (Gebuehrenbericht);
+    None heisst unbekannt und wird wie "kein Rabatt" behandelt -- einen
+    Rabatt von null muss man nicht setzen, einen fehlenden schon.
     """
     anteil = float(mittel["anteil"]) if mittel else float(kanal.get("anteil_hier") or 0)
     verfuegbar = int(mittel["verfuegbar"]) if mittel else int(kanal.get("verfuegbar") or 0)
@@ -146,7 +176,11 @@ def planen(kanal: Dict[str, Any], mittel: Optional[Dict[str, Any]],
     hb_handeln = (not jetzt_hoechstbetrag_sat
                   or abs(hb - int(jetzt_hoechstbetrag_sat))
                   > HB_ABWEICHUNG * int(jetzt_hoechstbetrag_sat))
+    rein = eingang(anker_ppm, st)
+    rein_jetzt = int(jetzt_eingang_ppm or 0)
+    eingang_handeln = rein is not None and abs(rein - rein_jetzt) >= ABSTAND_PPM
     return {"stufe": st, "satz_ppm": ppm, "hoechstbetrag_sat": hb,
             "anteil": round(anteil, 3),
             "gebuehr_handeln": gebuehr_handeln,
-            "hoechstbetrag_handeln": hb_handeln}
+            "hoechstbetrag_handeln": hb_handeln,
+            "eingang_ppm": rein, "eingang_handeln": eingang_handeln}
