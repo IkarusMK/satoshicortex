@@ -4,7 +4,7 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.7.0] — 2026-12-04
 
 Routing, part two: choosing peers by data. Everything comes from your own
 node; nothing is asked of an outside service. Handling stays as it was — no
