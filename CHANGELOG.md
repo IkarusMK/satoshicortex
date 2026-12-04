@@ -4,6 +4,29 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed: My network gets a tab of its own
+
+*My network* moves out of *Channels* into its own tab on the left, under
+*Lightning*, and the suggestions for new channels move with it, below the
+picture — one place to look for whom to connect to next. The picture is drawn
+anew: a ring around each peer shows how much of the channel's balance is on
+your side, suggestions hang on arcs that bend towards the middle instead of
+straight dashed lines, and a selected point comes forward together with
+everything it is connected to while the rest fades. The figures appear in a
+card beside the picture (below it on a phone); without a selection it shows
+your own node in total. One switch now sorts the picture and the list
+together. Every suggestion — in the card and in the list, which now carries
+rank numbers — has *Open a channel …*, which switches to *Channels* and fills
+in the form; nothing is opened before you confirm it.
+
+### Changed: plainer names for the two roles in German
+
+The German interface now says *Empfänger* and *Zahler* instead of *Senke* and
+*Quelle*: a button reading *Senken* looked like the verb. English keeps sink
+and source.
+
 ## [1.7.0] — 2026-12-04
 
 Routing, part two: choosing peers by data. Everything comes from your own

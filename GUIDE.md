@@ -521,12 +521,13 @@ money in, opening and closing channels, staying reachable. It assumes the chain
 is there and the wallet has been created — before that LND permits none of it,
 and that is LND's condition, not ours.
 
-### Four tabs, four responsibilities
+### Five tabs, five responsibilities
 
 | Tab | For what |
 |---|---|
 | **Wallet** | The MONEY. On-chain balance, channel balance, transactions, depositing, sending, receiving, paying. |
 | **Channels** | The CONNECTIONS. An overview, one row per channel, earnings, fees and rebalancing, opening and closing, what went through your node, watchtowers. |
+| **My network** | The NEIGHBOURHOOD. Your peers and the best candidates for a new channel as a picture, and below it the full list of suggestions. |
 | **Node** | The IDENTITY. Pubkey, alias, announced addresses, reachability, your node in the network, proof of ownership. |
 | **Setup** | Everything you do ONCE. Create or restore a wallet, backup, unlock method, delete the wallet. |
 
@@ -881,38 +882,47 @@ graph a second time:
   *unclear*.
 - **Size** — number of channels and their total capacity.
 
-The list under *Open & close* shows only nodes with at least 10 channels, a
-median of one million sat or more per channel, and at least 90 days of age;
-your own peers are left out. It can be sorted by new routes, sinks, sources or
-size. Name and address type (clearnet or Tor only) come from your own graph
-as well. *Look at the node* puts the pubkey into the field for opening and
-looks it up there — nothing is opened.
+The list sits in the *My network* tab, below the picture. It shows only
+nodes with at least 10 channels, a median of one million sat or more per
+channel, and at least 90 days of age; your own peers are left out. One switch
+sorts the picture and the list together: by new routes, sinks, sources or
+size. The first twelve carry an orange rank number — those are the ones in the
+picture. Name and address type (clearnet or Tor only) come from your own graph
+as well. *Open a channel …* switches to *Channels*, puts the pubkey into the
+field for opening and looks the node up there — nothing is opened until you
+confirm it yourself.
+
+In German the interface calls the two roles *Empfänger* (receiver) and
+*Zahler* (payer): a button reading *Senken* looked like the verb.
 
 All of it is your own node's view of the network. No ranking from outside,
 and nobody learns which nodes you looked at.
 
 ### My network
 
-The same numbers as a picture, near the top of *Channels*. Your node sits in
-the middle, your peers on the inner ring — one point per peer, even with
-several channels — and the twelve best suggestions on the outer ring, in the
-same four sort orders as the list.
+The same numbers as a picture, in a tab of its own on the left under
+*Lightning*. Your node sits in the middle, your peers on the inner ring — one
+point per peer, even with several channels — and the twelve best suggestions
+on the outer ring, in the order the switch above the picture picks.
 
-- **The line to a peer** shows where the balance sits: orange from your node
-  is your side, grey towards the peer is theirs. Its width follows the size of
-  the channel; a dotted line means the peer is not connected right now.
-- **The dashed lines** run from a suggestion to the peers it already has a
-  channel with, so you see at a glance whether a new channel would open new
-  routes or run parallel to one you have.
-- **The colour of a point** is its role: orange for a sink, blue for a
+- **The ring around a peer** shows where the balance sits: the orange part is
+  your side, the rest is theirs. The line from your node to it grows with the
+  channel; a dotted line means the peer is not connected right now.
+- **The arcs** run from a suggestion to the peers it already has a channel
+  with, bending towards the middle, so you see at a glance whether a new
+  channel would open new routes or run parallel to one you have.
+- **The colour of a suggestion** is its role: orange for a sink, blue for a
   source, beige for balanced. The size of a point follows the node's size in
   the network.
 
-Tap a point to see its figures below the picture. For a peer: your channels
-with it, both sides of the balance, the forwards out to it and the fees they
-earned in the last 30 days, and the forwards that failed on your side. For a
-suggestion: what it brings newly within reach, its size, its fees, and which
-of your peers it is connected to — with *Look at the node* as in the list.
+Tap a point and it comes forward together with everything it is connected
+to; the rest fades. The card beside the picture — below it on a phone —
+gives its figures. For a peer: your channels with it, both sides of the
+balance, the forwards out to it and the fees they earned in the last 30 days,
+and the forwards that failed on your side. For a suggestion: what it brings
+newly within reach, its size, its fees, which of your peers it is connected
+to, and *Open a channel …* as in the list. Tap an empty spot or press Escape,
+and the card goes back to your own node: peers, channels, both sides in total.
 
 It is your node's neighbourhood, not the whole network. The whole graph has
 around 17,000 nodes; drawn, it would be a tangle that does not tell you whom

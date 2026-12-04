@@ -170,10 +170,11 @@ ZUSAMMENGESETZT = {
     # (adressAnsage, 03.12.2026).
     "t(ansage.schluessel, { liste: ansage.liste })": [
         "e_adresse_aktuell", "e_adresse_keine", "e_adresse_unbekannt"],
-    # Kanal-Vorschlaege (03.12.2026): die Erklaerung je Sortierung und die
-    # Rolle eines Knotens -- dieselben Werte wie graphwerte.SORTIERUNGEN und
-    # graphwerte.rolle().
-    't("kd_e_" + KANDIDATEN_SORTIERUNG)': [
+    # Kanal-Vorschlaege (03.12.2026): die Erklaerung je Sortierung -- seit
+    # dem eigenen Reiter Mein Netz (04.12.2026) am Bild, ein Umschalter fuer
+    # Bild und Liste -- und die Rolle eines Knotens. Dieselben Werte wie
+    # graphwerte.SORTIERUNGEN und graphwerte.rolle().
+    't("kd_e_" + MEINNETZ_SORTIERUNG)': [
         "kd_e_wege", "kd_e_senke", "kd_e_quelle", "kd_e_kapazitaet"],
     't("kd_rolle_" + rolle)': [
         "kd_rolle_senke", "kd_rolle_quelle", "kd_rolle_ausgeglichen",

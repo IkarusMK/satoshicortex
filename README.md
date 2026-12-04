@@ -100,15 +100,17 @@ Two ideas carry the whole project:
   it: how many nodes it would bring newly within your reach, whether it looks
   like a **sink** (money flows towards it) or a **source** (money comes from
   it), its size and its fees. Only nodes with at least 10 channels and 90
-  days behind them, sortable four ways, and nobody learns which nodes you
-  looked at
-- **My network** — your node in the middle, your peers around it with the
-  balance drawn into each line, and the twelve best suggestions on an outer
-  ring, with dashed lines to the peers they already have a channel with. You
-  see at a glance whether a new channel opens new routes or runs parallel to
-  one you have. Tap a point for its figures — for a peer the forwards and
-  earnings of the last 30 days and the missed ones, for a suggestion what it
-  would bring within reach and which of your peers it already knows
+  days behind them, sortable four ways, one button away from the channel
+  form, and nobody learns which nodes you looked at
+- **My network** — a tab of its own: your node in the middle, your peers
+  around it with a ring showing how much of each channel's balance is on your
+  side, and the twelve best suggestions on an outer ring, with arcs to the
+  peers they already have a channel with. You see at a glance whether a new
+  channel opens new routes or runs parallel to one you have. Tap a point and
+  it lights up with everything it is connected to, and a card gives its
+  figures — for a peer the forwards and earnings of the last 30 days and the
+  missed ones, for a suggestion what it would bring within reach and which of
+  your peers it already knows
 - **A watchtower both ways** — your node watches strangers' channels, and you
   can check whether the towers you rely on actually cover yours
 - **Channel backup to your own WebDAV** (Nextcloud or any other), pushed on
@@ -343,6 +345,28 @@ opened, and the buttons that act on exactly this channel.
        alt="An unfolded channel row: state, steering of fee and maximum per payment, and earnings since opening, with buttons to rebalance, look at the node and close the channel">
 </p>
 
+**Your network, and where to grow it.** Your node in the middle, your peers
+around it — the ring shows how much of each channel's balance is on your
+side — and on the outer ring the twelve best candidates from the daily
+measurement of your own graph. Pick one and it lights up together with the
+peers it already has a channel with; the card beside it says what it would
+bring within reach and leads straight to the form for opening the channel.
+
+<p align="center">
+  <img src="assets/screenshots/28-my-network.png" width="90%"
+       alt="My network: your node in the middle, six peers on an inner ring with a balance ring each, twelve suggestions on the outer ring, one of them selected with its arcs to two peers highlighted, and a card with its figures and a button to open a channel">
+</p>
+
+**Suggestions for new channels.** Below the picture the full list, in the
+order you chose — new routes, sinks, sources or size — with what each node
+would bring and what it charges. Suggestions only: nothing is opened that you
+did not pick yourself.
+
+<p align="center">
+  <img src="assets/screenshots/29-channel-suggestions.png" width="90%"
+       alt="Suggestions for new channels: a ranked list, each node with its role, how many nodes it brings newly within reach, its size, its fees and a button to open a channel">
+</p>
+
 **Earnings per channel.** The fee counts for the channel the payment left
 through — that is where you sold liquidity. Costs are opening (if you opened
 it), rebalancing (at the channel that was refilled) and closing. Per month as a
@@ -388,13 +412,16 @@ right under the balance.
 </p>
 
 **On the phone.** Every table turns into stacked rows with the column names
-beside the values — no sideways scrolling, in any view.
+beside the values — no sideways scrolling, in any view. In *My network* the
+card moves below the picture.
 
 <p align="center">
   <img src="assets/screenshots/26-mobile-channels.png" width="32%"
        alt="The channel list on a phone: each channel with its bar, fee, maximum per payment, reachability and net, labelled">
   <img src="assets/screenshots/27-mobile-earnings.png" width="32%"
        alt="The earnings table on a phone: one block per channel, each value with its column name">
+  <img src="assets/screenshots/30-mobile-my-network.png" width="32%"
+       alt="My network on a phone: the picture of your peers and suggestions with the card for your own node below it">
 </p>
 
 **External wallets.** Zeus on your phone, over Tor or over your router's VPN.

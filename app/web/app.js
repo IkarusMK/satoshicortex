@@ -262,15 +262,15 @@ const I18N = {
     vp_g_hoechst: "über deinem Höchstbetrag",
     vp_g_nicht_bereit: "Kanal gerade nicht nutzbar",
     kd_titel: "Vorschläge für neue Kanäle",
-    kd_lead: "Aus deinem eigenen Netzgraphen, einmal am Tag gemessen. Hier stehen nur Knoten mit mindestens 10 Kanälen, die im Mittel 1 Mio. sat oder mehr haben und seit mindestens 90 Tagen bestehen. Senke oder Quelle ist eine Schätzung aus den Gebühren: Verglichen wird, was andere für den Weg zu einem Knoten nehmen, mit dem, was er selbst nimmt. Es sind Vorschläge – geöffnet wird nur, was du selbst wählst.",
+    kd_lead: "Aus deinem eigenen Netzgraphen, einmal am Tag gemessen. Hier stehen nur Knoten mit mindestens 10 Kanälen, die im Mittel 1 Mio. sat oder mehr haben und seit mindestens 90 Tagen bestehen. Ob bei einem Knoten eher Zahlungen ankommen (Empfänger) oder losgehen (Zahler), ist eine Schätzung aus den Gebühren: Verglichen wird, was andere für den Weg zu ihm nehmen, mit dem, was er selbst nimmt. Die ersten zwölf stehen auch im Bild oben. Es sind Vorschläge – geöffnet wird nur, was du selbst wählst.",
     kd_sortierung: "Sortierung",
     kd_s_wege: "Neue Wege",
-    kd_s_senke: "Senken",
-    kd_s_quelle: "Quellen",
+    kd_s_senke: "Empfänger",
+    kd_s_quelle: "Zahler",
     kd_s_kapazitaet: "Größe",
     kd_e_wege: "Zuerst, wer die meisten Knoten neu in deine Reichweite bringt – solche, die du heute nicht in zwei Schritten erreichst.",
-    kd_e_senke: "Senken: Andere nehmen viel für den Weg zu ihnen, sie selbst wenig. Dorthin fließt Geld ab. Ein Kanal zu ihnen verdient, leert sich auf deiner Seite aber auch – den Ausgleich bringt ein Kanal zu einer Quelle.",
-    kd_e_quelle: "Quellen: Sie nehmen viel für den Weg hinaus, andere wenig für den Weg zu ihnen. Von dort kommt Geld herein. Ein Kanal zu ihnen füllt deine Seite wieder auf.",
+    kd_e_senke: "Empfänger: Hier kommen vor allem Zahlungen an – andere nehmen viel für den Weg zu ihnen, sie selbst wenig. Ein Kanal zu ihnen verdient an jeder Zahlung, die du durchleitest, leert sich auf deiner Seite aber auch. Wieder auf füllt ihn ein Kanal zu einem Zahler.",
+    kd_e_quelle: "Zahler: Von hier gehen vor allem Zahlungen los – sie nehmen viel für den Weg hinaus, andere wenig für den Weg zu ihnen. Ein Kanal zu ihnen füllt deine Seite wieder auf.",
     kd_e_kapazitaet: "Die größten Knoten zuerst, gemessen an der Summe ihrer Kanäle.",
     kd_keine_messung: "Noch keine Tagesmessung. Die Vorschläge kommen mit der nächsten Messung der Netzgebühren – oder sofort mit „Jetzt messen“ unter Gebühren.",
     kd_keine: "Für diese Sortierung passt heute kein Knoten.",
@@ -279,31 +279,48 @@ const I18N = {
     kd_z_kanaele: "{n} Kanäle, {btc}",
     kd_z_ppm: "zu ihm {rein} ppm, von ihm {raus} ppm",
     kd_ppm_paar: "{rein} / {raus}",
-    kd_rolle_senke: "Senke",
-    kd_rolle_quelle: "Quelle",
+    kd_rolle_senke: "Empfänger",
+    kd_rolle_quelle: "Zahler",
     kd_rolle_ausgeglichen: "ausgeglichen",
     kd_rolle_unklar: "unklar",
     kd_clearnet: "Clearnet",
     kd_nur_tor: "nur Tor",
     kd_ohne_adresse: "keine Adresse",
     mn_titel: "Mein Netz",
-    mn_lead: "Dein Knoten in der Mitte, innen deine Gegenstellen, außen die besten Vorschläge aus der Tagesmessung. Die Linie zu einer Gegenstelle zeigt, wie das Guthaben im Kanal liegt: orange deine Seite, grau ihre. Gestrichelt: mit welcher deiner Gegenstellen ein Vorschlag schon einen Kanal hat. Antippen zeigt die Zahlen.",
+    mn_lead: "Dein Knoten in der Mitte, innen deine Gegenstellen, außen die zwölf besten Vorschläge aus der Tagesmessung. Der Ring um eine Gegenstelle zeigt, wie viel vom Guthaben im Kanal auf deiner Seite liegt. Die Bögen zeigen, mit welchen deiner Gegenstellen ein Vorschlag schon einen Kanal hat. Antippen zeigt die Zahlen.",
     mn_bild: "Bild deines Umfelds im Lightning-Netz",
-    mn_l_hier: "deine Seite",
-    mn_l_drueben: "ihre Seite",
-    mn_l_vorschlag: "Vorschlag",
+    mn_l_ich: "dein Knoten",
+    mn_l_ring: "dein Teil des Guthabens",
     mn_l_verbunden: "schon verbunden",
     mn_leer: "Noch keine Kanäle und für diese Sortierung keine Vorschläge.",
-    mn_tippen: "Tippe auf einen Knoten, um seine Zahlen zu sehen.",
-    mn_g_kanaele: "Kanäle mit dir: {n}, zusammen {sat}",
-    mn_g_seiten: "Deine Seite {hier} · ihre Seite {drueben}",
-    mn_g_ertrag: "Weiterleitungen hinaus zu dieser Gegenstelle in 30 Tagen: {n}, eingenommen {sat}",
-    mn_g_ertrag_unbekannt: "Der Ertrag der letzten 30 Tage ist gerade nicht lesbar.",
-    mn_g_verpasst: "Verpasste Weiterleitungen in 30 Tagen: {n} (an deiner Seite gescheitert, {sat} Gebühren)",
+    mn_tippen: "Tippe auf einen Knoten im Bild, um seine Zahlen zu sehen.",
     mn_g_inaktiv: "Gerade nicht verbunden.",
-    mn_g_netz: "Im Netz: {n} Kanäle, {btc}",
-    mn_v_verbunden: "Hat schon einen Kanal mit: {namen}",
-    mn_v_frei: "Hat mit keiner deiner Gegenstellen einen Kanal.",
+    mn_k_ich: "Dein Knoten",
+    mn_k_gegen: "Gegenstelle",
+    mn_k_vorschlag: "Vorschlag",
+    mn_z_hier: "deine Seite {sat}",
+    mn_z_drueben: "ihre Seite {sat}",
+    mn_r_gegen: "Gegenstellen",
+    mn_w_gegen: "{n} · {k} Kanäle",
+    mn_r_kapazitaet: "In Kanälen",
+    mn_r_still: "Gerade nicht verbunden",
+    mn_r_vorschlaege: "Vorschläge im Bild",
+    mn_r_kanaele: "Kanäle mit dir",
+    mn_w_kanaele: "{n} · {sat}",
+    mn_r_ertrag: "Zu ihr weitergeleitet (30 Tage)",
+    mn_w_ertrag: "{n}× · {sat} eingenommen",
+    mn_w_unbekannt: "gerade nicht lesbar",
+    mn_r_verpasst: "An deiner Seite verpasst (30 Tage)",
+    mn_w_verpasst: "{n}× · {sat} entgangen",
+    mn_r_netz: "Im Netz",
+    mn_r_neu: "Neu erreichbar",
+    mn_r_groesse: "Größe",
+    mn_r_ppm: "Gebühr zu ihm / von ihm",
+    mn_w_ppm: "{rein} / {raus} ppm",
+    mn_r_adresse: "Erreichbar über",
+    mn_r_verbunden: "Kanal schon mit",
+    mn_w_frei: "keiner deiner Gegenstellen – ein neuer Weg",
+    kd_oeffnen: "Kanal öffnen …",
     meinnetz_nicht_lesbar: "Die Kanäle ließen sich gerade nicht aus LND lesen. Beim nächsten Laden noch einmal.",
     kz_anker_gegenstelle: "Mitte {ppm} ppm – was andere für den Weg zu dieser Gegenstelle nehmen",
     kz_anker_netz: "Mitte {ppm} ppm – Netz-Median",
@@ -841,6 +858,7 @@ const I18N = {
     nav_mempool: "Mempool",
     nav_bloecke: "Blöcke",
     nav_kanaele: "Kanäle",
+    nav_meinnetz: "Mein Netz",
     nav_knoten: "Knoten",
     tun_wallet_anlegen: "Die Kette steht und LND läuft. Der nächste Schritt ist die Lightning-Wallet — Seed auf Papier, mit Gegenprobe. Bis dahin hat dieser Knoten keinen Schlüssel und hält keinen Satoshi.",
     tun_wallet_anlegen_knopf: "Zur Wallet",
@@ -1391,8 +1409,8 @@ const I18N = {
     ko_b_ppm: "Andere zu ihm / er selbst (ppm)",
     ko_b_neu: "Neu erreichbar",
     ko_b_schon_partner: "schon deine Gegenstelle",
-    ko_b_senke: "Eine Senke: Zu ihm fließt Geld ab. Ein Kanal zu ihm verdient, solange auf deiner Seite etwas liegt – Nachschub kommt über einen Kanal zu einer Quelle.",
-    ko_b_quelle: "Eine Quelle: Von ihm kommt Geld herein. Ein Kanal zu ihm füllt deine Seite auf; verdient wird dann über deine anderen Kanäle.",
+    ko_b_senke: "Ein Empfänger: Bei ihm kommen vor allem Zahlungen an. Ein Kanal zu ihm verdient, solange auf deiner Seite etwas liegt – Nachschub kommt über einen Kanal zu einem Zahler.",
+    ko_b_quelle: "Ein Zahler: Von ihm gehen vor allem Zahlungen los. Ein Kanal zu ihm füllt deine Seite auf; verdient wird dann über deine anderen Kanäle.",
     ko_b_verbunden: "Gerade verbunden: dein Knoten hat in diesem Moment eine Leitung zu ihm.",
     ko_b_getrennt_kanal: "Gerade nicht verbunden, obwohl ihr einen Kanal habt. Zu Kanalpartnern baut dein Knoten die Leitung von sich aus immer wieder auf — steht sie nicht, ist er gerade nicht zu erreichen. So lange kann über diesen Kanal nichts laufen.",
     ko_b_getrennt: "Gerade keine Leitung zu ihm. Ohne gemeinsamen Kanal ist das normal — ob er antwortet, zeigt „Verbinden“.",
@@ -1918,7 +1936,7 @@ const I18N = {
     vp_g_hoechst: "above your maximum",
     vp_g_nicht_bereit: "channel not usable at the time",
     kd_titel: "Suggestions for new channels",
-    kd_lead: "From your own network graph, measured once a day. Only nodes with at least 10 channels, a median of 1 million sat or more per channel and at least 90 days of age are listed. Sink or source is an estimate from fees: what others charge to reach a node, compared with what it charges itself. These are suggestions – only what you pick yourself gets opened.",
+    kd_lead: "From your own network graph, measured once a day. Only nodes with at least 10 channels, a median of 1 million sat or more per channel and at least 90 days of age are listed. Sink or source is an estimate from fees: what others charge to reach a node, compared with what it charges itself. The first twelve are also in the picture above. These are suggestions – only what you pick yourself gets opened.",
     kd_sortierung: "Sort order",
     kd_s_wege: "New routes",
     kd_s_senke: "Sinks",
@@ -1943,23 +1961,40 @@ const I18N = {
     kd_nur_tor: "Tor only",
     kd_ohne_adresse: "no address",
     mn_titel: "My network",
-    mn_lead: "Your node in the middle, your peers on the inner ring, the best suggestions from the daily measurement outside. The line to a peer shows where the balance sits in the channel: orange is your side, grey theirs. Dashed: which of your peers a suggestion already has a channel with. Tap a node to see its figures.",
+    mn_lead: "Your node in the middle, your peers on the inner ring, the twelve best suggestions from the daily measurement outside. The ring around a peer shows how much of the channel's balance is on your side. The arcs show which of your peers a suggestion already has a channel with. Tap a node to see its figures.",
     mn_bild: "Picture of your neighbourhood in the Lightning network",
-    mn_l_hier: "your side",
-    mn_l_drueben: "their side",
-    mn_l_vorschlag: "suggestion",
+    mn_l_ich: "your node",
+    mn_l_ring: "your share of the balance",
     mn_l_verbunden: "already connected",
     mn_leer: "No channels yet and no suggestions for this sort order.",
-    mn_tippen: "Tap a node to see its figures.",
-    mn_g_kanaele: "Channels with you: {n}, together {sat}",
-    mn_g_seiten: "Your side {hier} · their side {drueben}",
-    mn_g_ertrag: "Forwards out to this peer in 30 days: {n}, earned {sat}",
-    mn_g_ertrag_unbekannt: "The earnings of the last 30 days can't be read right now.",
-    mn_g_verpasst: "Missed forwards in 30 days: {n} (failed on your side, {sat} in fees)",
+    mn_tippen: "Tap a node in the picture to see its figures.",
     mn_g_inaktiv: "Not connected right now.",
-    mn_g_netz: "In the network: {n} channels, {btc}",
-    mn_v_verbunden: "Already has a channel with: {namen}",
-    mn_v_frei: "Has no channel with any of your peers.",
+    mn_k_ich: "Your node",
+    mn_k_gegen: "Peer",
+    mn_k_vorschlag: "Suggestion",
+    mn_z_hier: "your side {sat}",
+    mn_z_drueben: "their side {sat}",
+    mn_r_gegen: "Peers",
+    mn_w_gegen: "{n} · {k} channels",
+    mn_r_kapazitaet: "In channels",
+    mn_r_still: "Not connected right now",
+    mn_r_vorschlaege: "Suggestions in the picture",
+    mn_r_kanaele: "Channels with you",
+    mn_w_kanaele: "{n} · {sat}",
+    mn_r_ertrag: "Forwarded to it (30 days)",
+    mn_w_ertrag: "{n}× · {sat} earned",
+    mn_w_unbekannt: "can't be read right now",
+    mn_r_verpasst: "Missed on your side (30 days)",
+    mn_w_verpasst: "{n}× · {sat} missed",
+    mn_r_netz: "In the network",
+    mn_r_neu: "Newly reachable",
+    mn_r_groesse: "Size",
+    mn_r_ppm: "Fee to it / from it",
+    mn_w_ppm: "{rein} / {raus} ppm",
+    mn_r_adresse: "Reachable via",
+    mn_r_verbunden: "Has a channel with",
+    mn_w_frei: "none of your peers – a new route",
+    kd_oeffnen: "Open a channel …",
     meinnetz_nicht_lesbar: "The channels could not be read from LND just now. It tries again on the next load.",
     kz_anker_gegenstelle: "centre {ppm} ppm – what others charge to reach this peer",
     kz_anker_netz: "centre {ppm} ppm – network median",
@@ -2495,6 +2530,7 @@ const I18N = {
     nav_mempool: "Mempool",
     nav_bloecke: "Blocks",
     nav_kanaele: "Channels",
+    nav_meinnetz: "My network",
     nav_knoten: "Nodes",
     tun_wallet_anlegen: "The chain is complete and LND is running. Next comes the Lightning wallet — seed on paper, with a verification step. Until then this node holds no key and no satoshi.",
     tun_wallet_anlegen_knopf: "Go to the wallet",
@@ -6424,13 +6460,17 @@ function zeigeAnsicht(name) {
     durchgangLaden();
     ertragLaden();
     verpasstLaden();
-    kandidatenLaden();
-    meinNetzLaden();
     // Oeffnen, Schliessen und Umschichten fragen hier nach der PIN.
     // DER BEFUND VOM 24.09.2026: dieser Aufruf fehlte. Wer nach dem
     // Anmelden direkt hierher kam, sah kein Feld und bekam trotzdem
     // "Dafuer braucht es deine PIN."
     pinLaden();
+  }
+  // Mein Netz (04.12.2026): Bild und Vorschlaege. Den Stand von LND bringt
+  // ladeLightningKanaele mit -- wer direkt hierher kommt, war nie auf
+  // "Kanaele", und ohne ihn blieben die Kaesten versteckt.
+  if (name === "ln-meinnetz") {
+    ladeLightningKanaele(); meinNetzLaden(); kandidatenLaden();
   }
   if (name === "ln-knoten") ladeLightningKanaele();
   if (name === "ln-einrichtung") {
@@ -6605,6 +6645,7 @@ async function ladeLightningKanaele() {
   // Kopfzeile mit Dienst/Wallet/Kette sitzt seit dem Umbau unter "Wallet";
   // ohne diesen Satz waere hier nur eine leere Seite.
   $("#ln-kanaele-leer").classList.toggle("hidden", bereit);
+  $("#ln-meinnetz-leer").classList.toggle("hidden", bereit);
   // Die Gebuehrenlage haengt NICHT an LND -- sie kommt aus dem eigenen
   // bitcoind. Sie gehoert deshalb auch dann hin, wenn Lightning noch gar
   // nicht laeuft: genau dann plant man ja seinen ersten Kanal.
@@ -8004,12 +8045,6 @@ async function kandidatenLaden(sortierung) {
 }
 
 function zeichneKandidaten(d) {
-  document.querySelectorAll("#kd-sortierung button").forEach((b) => {
-    const an = b.dataset.sortierung === KANDIDATEN_SORTIERUNG;
-    b.classList.toggle("an", an);
-    b.setAttribute("aria-pressed", String(an));
-  });
-  $("#kd-erklaerung").textContent = t("kd_e_" + KANDIDATEN_SORTIERUNG);
   const ziel = $("#kd-inhalt");
   ziel.textContent = "";
   if (!d.tag) {
@@ -8035,26 +8070,32 @@ function zeichneKandidaten(d) {
 function kandidatenListe(liste) {
   const rahmen = document.createElement("div");
   rahmen.className = "kd-liste";
-  for (const k of liste) {
+  liste.forEach((k, i) => {
     const reihe = document.createElement("div");
     reihe.className = "kd-zeile";
+    // Der Platz in der Sortierung. Die ersten zwoelf stehen auch im Bild
+    // darueber (04.12.2026).
+    const platz = document.createElement("span");
+    platz.className = "kd-platz" + (i < MN_IM_BILD ? " im-bild" : "");
+    platz.textContent = String(i + 1);
+    platz.setAttribute("aria-hidden", "true");
     const kopf = document.createElement("div");
     kopf.className = "kd-kopf";
     const name = document.createElement("b");
     name.textContent = k.alias || kurz(k.kennung);
     const rolle = document.createElement("span");
-    rolle.className = "marke kd-rolle " + k.rolle;
-    rolle.textContent = rollenText(k.rolle);
+    rolle.className = "marke kd-rolle " + mnRolle(k.rolle);
+    rolle.textContent = rollenText(mnRolle(k.rolle));
     const knopf = document.createElement("button");
     knopf.type = "button";
     knopf.className = "btn ghost schmal";
-    knopf.textContent = t("ko_ansehen");
-    // Traegt die Kennung ins Feld zum Oeffnen und sieht den Knoten dort an.
-    // Geoeffnet wird nichts.
+    knopf.textContent = t("kd_oeffnen");
+    // Traegt die Kennung ins Feld zum Oeffnen unter "Kanaele" und sieht den
+    // Knoten dort an. Geoeffnet wird nichts.
     knopf.dataset.kennung = k.kennung;
     kopf.append(name, rolle, knopf);
     const zahlen = document.createElement("div");
-    zahlen.className = "dim small";
+    zahlen.className = "dim small kd-zahlen";
     zahlen.textContent = [
       t("kd_z_neu", { n: zahl(k.neu_erreichbar) }),
       t("kd_z_kanaele", { n: zahl(k.kanaele), btc: btcKurz(k.kapazitaet) }),
@@ -8062,9 +8103,12 @@ function kandidatenListe(liste) {
         : t("kd_z_ppm", { rein: zahl(k.rein_ppm), raus: zahl(k.raus_ppm) }),
       adressartText(k),
     ].filter((teil) => teil && teil !== "—").join(" · ");
-    reihe.append(kopf, zahlen);
+    const text = document.createElement("div");
+    text.className = "kd-text";
+    text.append(kopf, zahlen);
+    reihe.append(platz, text);
     rahmen.append(reihe);
-  }
+  });
   return rahmen;
 }
 
@@ -8105,9 +8149,20 @@ function tagText(iso) {
    Gezeigt wird deshalb das eigene Umfeld, fest angeordnet: der eigene
    Knoten in der Mitte, innen die Gegenstellen, aussen die Vorschlaege aus
    der Tagesmessung. Keine Physik und keine Bibliothek: gleiche Daten,
-   gleiches Bild, sofort -- auch am Telefon. */
+   gleiches Bild, sofort -- auch am Telefon.
+
+   Noch am selben Tag ein eigener Reiter, wieder aus dem Betrieb: "das
+   Design koennte schon ein wenig eleganter sein, das sieht aus als haette
+   ich mich mit Paint hingelegt". Seitdem: zwei ruhige Bahnen statt freier
+   Striche, das Guthaben als Ring um die Gegenstelle statt eines geteilten
+   Balkens, Boegen zur Mitte hin statt gerader Linien quer durchs Bild --
+   und eine Auswahl, die alles Unbeteiligte zuruecktreten laesst. */
 const MN_MITTE = 500, MN_INNEN = 235, MN_AUSSEN = 395;
+// So viele Vorschlaege stehen im Bild -- MEINNETZ_VORSCHLAEGE in api.py.
+const MN_IM_BILD = 12;
 const MN_NS = "http://www.w3.org/2000/svg";
+// Der Blitz im eigenen Knoten, um die Mitte gezeichnet.
+const MN_BLITZ = "M 5 -21 L -11 3 L -1 3 L -5 21 L 11 -3 L 1 -3 Z";
 let MEINNETZ_SORTIERUNG = "wege";
 let MEINNETZ = null;
 let MEINNETZ_GEWAEHLT = "";
@@ -8129,6 +8184,24 @@ async function meinNetzLaden(sortierung) {
   }
   MEINNETZ = d;
   zeichneMeinNetz(d);
+}
+
+// Eine Sortierung fuer Bild und Liste: das Bild zeigt die ersten zwoelf
+// der Liste darunter. Zwei Umschalter fuer dieselbe Frage in einem Reiter
+// waeren einer zu viel.
+function netzSortieren(sortierung) {
+  meinNetzLaden(sortierung);
+  kandidatenLaden(sortierung);
+}
+
+// Ins Feld zum Oeffnen und dort ansehen -- geoeffnet wird nichts. Das Feld
+// steht unter "Kanaele"; ohne den Wechsel sprang der Knopf in einen
+// unsichtbaren Abschnitt.
+function zumOeffnen(kennung) {
+  zeigeAnsicht("ln-kanaele");
+  $("#ko-gegenstelle").value = kennung;
+  springeZu("#ln-oeffnen");
+  gegenstelleAnsehen();
 }
 
 // Der kleinste Abstand zweier Winkel auf dem Kreis.
@@ -8195,6 +8268,76 @@ function meinNetzLage(d) {
   return { ich: { x: MN_MITTE, y: MN_MITTE }, innen, aussen };
 }
 
+// Eine Koordinate fuer einen Pfad: auf ein Zehntel gerundet, ohne ".0".
+function mnZahl(wert) {
+  return String(Math.round(wert * 10) / 10);
+}
+
+// Der Ring um eine Gegenstelle: wie viel vom Guthaben im Kanal auf deiner
+// Seite liegt, als Bogen von oben im Uhrzeigersinn. Ganz deins sind es zwei
+// Halbboegen -- einen Bogen von einem Punkt zu sich selbst zeichnet SVG
+// gar nicht.
+function mnRingPfad(x, y, r, anteil) {
+  const a = Number(anteil);
+  if (!(a > 0)) return "";
+  const p = mnZahl;
+  const oben = `M ${p(x)} ${p(y - r)}`;
+  if (a >= 1) {
+    return `${oben} A ${p(r)} ${p(r)} 0 1 1 ${p(x)} ${p(y + r)}`
+      + ` A ${p(r)} ${p(r)} 0 1 1 ${p(x)} ${p(y - r)}`;
+  }
+  const winkel = -Math.PI / 2 + 2 * Math.PI * a;
+  return `${oben} A ${p(r)} ${p(r)} 0 ${a > 0.5 ? 1 : 0} 1 `
+    + `${p(x + r * Math.cos(winkel))} ${p(y + r * Math.sin(winkel))}`;
+}
+
+// Ein Bogen von einem Vorschlag zu einer Gegenstelle, zur Mitte hin
+// gebogen: der Stuetzpunkt liegt auf der Winkelhalbierenden der beiden,
+// umso naeher an der Mitte, je weiter sie auseinanderstehen -- aber nie im
+// eigenen Knoten. Auf einer Linie zur Mitte bleibt er gerade; er liefe
+// sonst ueber die Gegenstelle hinaus. abA und abB kuerzen ihn an den Enden,
+// damit er am Rand eines Punktes endet und nicht in seiner Mitte.
+function mnBogenPfad(a, b, abA, abB) {
+  const wa = Math.atan2(a.y - MN_MITTE, a.x - MN_MITTE);
+  const wb = Math.atan2(b.y - MN_MITTE, b.x - MN_MITTE);
+  const ra = Math.hypot(a.x - MN_MITTE, a.y - MN_MITTE);
+  const rb = Math.hypot(b.x - MN_MITTE, b.y - MN_MITTE);
+  const d = Math.atan2(Math.sin(wb - wa), Math.cos(wb - wa));
+  const winkel = wa + d / 2;
+  const r = Math.max(MN_INNEN * 0.45, ((ra + rb) / 2) * (1 - 0.8 * Math.abs(d) / Math.PI));
+  const c = { x: MN_MITTE + r * Math.cos(winkel), y: MN_MITTE + r * Math.sin(winkel) };
+  const kuerze = (punkt, um) => {
+    const l = Math.hypot(c.x - punkt.x, c.y - punkt.y);
+    if (!um || !l) return punkt;
+    const f = Math.min(um, l / 2) / l;
+    return { x: punkt.x + (c.x - punkt.x) * f, y: punkt.y + (c.y - punkt.y) * f };
+  };
+  const p = mnZahl, von = kuerze(a, abA), nach = kuerze(b, abB);
+  return `M ${p(von.x)} ${p(von.y)} Q ${p(c.x)} ${p(c.y)} ${p(nach.x)} ${p(nach.y)}`;
+}
+
+// Eine gerade Strecke, an beiden Enden um den Rand der Punkte gekuerzt.
+function mnStrecke(von, nach, abVon, abNach) {
+  const dx = nach.x - von.x, dy = nach.y - von.y;
+  const l = Math.hypot(dx, dy) || 1;
+  return { x1: Math.round(von.x + dx / l * abVon), y1: Math.round(von.y + dy / l * abVon),
+           x2: Math.round(nach.x - dx / l * abNach), y2: Math.round(nach.y - dy / l * abNach) };
+}
+
+// Was der Knoten ueber alle Gegenstellen hat -- fuer die Karte, solange
+// nichts angetippt ist. Eine leere Spalte neben dem Bild saehe aus wie
+// kaputt.
+function mnUeberblick(d) {
+  const gegen = d.gegenstellen || [];
+  const summe = (feld) => gegen.reduce((s, g) => s + Number(g[feld] || 0), 0);
+  return {
+    gegenstellen: gegen.length, kanaele: summe("kanaele"),
+    kapazitaet: summe("kapazitaet"), hier: summe("hier"), drueben: summe("drueben"),
+    still: gegen.filter((g) => !g.aktiv).length,
+    vorschlaege: (d.vorschlaege || []).length,
+  };
+}
+
 function mnEl(name, merkmale) {
   const el = document.createElementNS(MN_NS, name);
   for (const [k, v] of Object.entries(merkmale || {})) el.setAttribute(k, String(v));
@@ -8202,7 +8345,7 @@ function mnEl(name, merkmale) {
 }
 
 // Ein Alias darf 32 Zeichen haben; im Kreis stuende sonst einer auf dem
-// naechsten. Der volle Name steht in der Karte darunter.
+// naechsten. Der volle Name steht in der Karte daneben.
 function mnName(name, kennung, laenge) {
   const text = String(name || "") || kurz(String(kennung || ""));
   return text.length > laenge ? text.slice(0, laenge - 1) + "…" : text;
@@ -8214,11 +8357,11 @@ function mnRolle(rolle) {
 
 // Die Beschriftung aussen neben dem Punkt, je nach Seite links- oder
 // rechtsbuendig -- sonst liefe sie in den Kreis hinein.
-function mnBeschriftung(punkt, radius, text) {
+function mnBeschriftung(punkt, abstand, text) {
   const dx = Math.cos(punkt.winkel), dy = Math.sin(punkt.winkel);
   const beschriftung = mnEl("text", {
-    x: Math.round(punkt.x + dx * (radius + 10)),
-    y: Math.round(punkt.y + dy * (radius + 10)),
+    x: Math.round(punkt.x + dx * (abstand + 10)),
+    y: Math.round(punkt.y + dy * (abstand + 10)),
     "text-anchor": dx > 0.3 ? "start" : (dx < -0.3 ? "end" : "middle"),
     "dominant-baseline": dy > 0.3 ? "hanging" : (dy < -0.3 ? "auto" : "central"),
   });
@@ -8226,17 +8369,76 @@ function mnBeschriftung(punkt, radius, text) {
   return beschriftung;
 }
 
-function mnKnoten(art, k, radius, rolle) {
-  const gruppe = mnEl("g", {
-    class: "mn-knoten mn-" + art + " mn-rolle-" + mnRolle(rolle)
-      + (k.kennung === MEINNETZ_GEWAEHLT ? " gewaehlt" : ""),
-    tabindex: 0, role: "button", "data-kennung": k.kennung,
-  });
+// Verlaeufe einmal je Bild. Als Merkmal am Element, nicht im Stilblatt:
+// url(#...) in einer eigenen CSS-Datei loest nicht jeder Browser gegen
+// diese Seite auf.
+function mnVorrat() {
+  const vorrat = mnEl("defs");
+  const verlauf = (id, stopps, merkmale) => {
+    const v = mnEl("radialGradient", { id, ...(merkmale || {}) });
+    for (const [stelle, farbe, deckung] of stopps) {
+      v.append(mnEl("stop", { offset: stelle, "stop-color": farbe, "stop-opacity": deckung }));
+    }
+    return v;
+  };
+  vorrat.append(
+    verlauf("mn-glut", [[0, "#f7931a", 0.17], [0.45, "#f7931a", 0.06], [1, "#f7931a", 0]]),
+    verlauf("mn-ich-fuellung", [[0, "#ffe2b3", 1], [0.55, "#f7931a", 1], [1, "#a85504", 1]],
+            { fx: "0.36", fy: "0.3" }),
+    verlauf("mn-gegen-fuellung", [[0, "#6b4f2c", 1], [1, "#241a0e", 1]],
+            { fx: "0.4", fy: "0.32" }));
+  return vorrat;
+}
+
+function mnGruppe(art, k, rolle, folge) {
   const name = art === "gegen" ? k.name : k.alias;
-  gruppe.setAttribute("aria-label", name || k.kennung);
-  gruppe.append(mnEl("circle", { cx: k.x, cy: k.y, r: radius }),
-                mnBeschriftung(k, radius, mnName(name, k.kennung, art === "gegen" ? 15 : 13)));
+  const gruppe = mnEl("g", {
+    class: "mn-knoten mn-" + art + " mn-rolle-" + mnRolle(rolle),
+    tabindex: 0, role: "button", "data-kennung": k.kennung,
+    "aria-label": (name || k.kennung) + " – "
+      + t(art === "gegen" ? "mn_k_gegen" : "mn_k_vorschlag"),
+  });
+  // Erscheinen nacheinander -- ueber CSSOM, das laesst jede CSP zu.
+  gruppe.style.setProperty("--folge", String(folge));
   return gruppe;
+}
+
+function mnGegenKnoten(g, radius, folge) {
+  const gruppe = mnGruppe("gegen", g, (g.netz || {}).rolle, folge);
+  const ring = radius + 8;
+  gruppe.append(
+    mnEl("circle", { cx: g.x, cy: g.y, r: ring + 9, class: "mn-hof" }),
+    mnEl("circle", { cx: g.x, cy: g.y, r: ring, class: "mn-ring-spur" }),
+    mnEl("circle", { cx: g.x, cy: g.y, r: radius, class: "mn-scheibe",
+                     fill: "url(#mn-gegen-fuellung)" }));
+  const bogen = mnRingPfad(g.x, g.y, ring, g.anteil);
+  if (bogen) gruppe.append(mnEl("path", { d: bogen, class: "mn-ring" }));
+  gruppe.append(mnBeschriftung(g, ring + 2, mnName(g.name, g.kennung, 16)));
+  return gruppe;
+}
+
+function mnVorKnoten(k, radius, folge) {
+  const gruppe = mnGruppe("vor", k, k.rolle, folge);
+  gruppe.append(
+    mnEl("circle", { cx: k.x, cy: k.y, r: radius + 9, class: "mn-hof" }),
+    mnEl("circle", { cx: k.x, cy: k.y, r: radius, class: "mn-scheibe" }),
+    mnBeschriftung(k, radius + 2, mnName(k.alias, k.kennung, 14)));
+  return gruppe;
+}
+
+function mnIch(d) {
+  const ich = mnEl("g", { class: "mn-ich" });
+  const name = mnEl("text", { x: MN_MITTE, y: MN_MITTE + 60, "text-anchor": "middle",
+                              "dominant-baseline": "hanging" });
+  name.textContent = mnName((d.ich || {}).alias, (d.ich || {}).kennung, 18);
+  ich.append(
+    mnEl("circle", { cx: MN_MITTE, cy: MN_MITTE, r: 48, class: "mn-ich-hof" }),
+    mnEl("circle", { cx: MN_MITTE, cy: MN_MITTE, r: 36, class: "mn-ich-scheibe",
+                     fill: "url(#mn-ich-fuellung)" }),
+    mnEl("path", { d: MN_BLITZ, class: "mn-blitz",
+                   transform: `translate(${MN_MITTE} ${MN_MITTE})` }),
+    name);
+  return ich;
 }
 
 function zeichneMeinNetz(d) {
@@ -8245,6 +8447,7 @@ function zeichneMeinNetz(d) {
     b.classList.toggle("an", an);
     b.setAttribute("aria-pressed", String(an));
   });
+  $("#kd-erklaerung").textContent = t("kd_e_" + MEINNETZ_SORTIERUNG);
   const ziel = $("#mn-bild");
   ziel.textContent = "";
   $("#mn-auswahl").textContent = "";
@@ -8259,46 +8462,43 @@ function zeichneMeinNetz(d) {
   const netzGroesste = Math.max(1,
     ...lage.innen.map((g) => Number((g.netz || {}).kapazitaet || 0)),
     ...lage.aussen.map((k) => Number(k.kapazitaet || 0)));
-  const radius = (kap, klein) => Math.round(klein + 14 * Math.sqrt(Number(kap || 0) / netzGroesste));
-  const svg = mnEl("svg", { viewBox: "-80 -40 1160 1080", class: "mn-svg",
+  const radius = (kap, klein, dazu) =>
+    Math.round(klein + dazu * Math.sqrt(Number(kap || 0) / netzGroesste));
+  const rGegen = Object.fromEntries(lage.innen.map(
+    (g) => [g.kennung, radius((g.netz || {}).kapazitaet, 15, 13)]));
+  const rVor = lage.aussen.map((k) => radius(k.kapazitaet, 8, 12));
+  const svg = mnEl("svg", { viewBox: "-80 40 1160 920", class: "mn-svg",
                             role: "group", "aria-label": t("mn_bild") });
-  // Unten die Baender von Vorschlaegen zu Gegenstellen, darueber die
-  // Kanaele, oben die Punkte -- ein Punkt soll nie unter einer Linie liegen.
-  const baender = mnEl("g"), kanaele = mnEl("g"), punkte = mnEl("g");
-  for (const k of lage.aussen) {
+  // Von unten nach oben: Schein und Bahnen, die Boegen, die Kanaele, die
+  // Punkte, der eigene Knoten -- ein Punkt soll nie unter einer Linie liegen.
+  const grund = mnEl("g", { class: "mn-grund" });
+  grund.append(
+    mnEl("circle", { cx: MN_MITTE, cy: MN_MITTE, r: MN_AUSSEN + 70, fill: "url(#mn-glut)" }),
+    mnEl("circle", { cx: MN_MITTE, cy: MN_MITTE, r: MN_INNEN, class: "mn-bahn" }),
+    mnEl("circle", { cx: MN_MITTE, cy: MN_MITTE, r: MN_AUSSEN, class: "mn-bahn mn-bahn-aussen" }));
+  const baender = mnEl("g"), speichen = mnEl("g"), punkte = mnEl("g");
+  lage.aussen.forEach((k, i) => {
     for (const l of k.linien) {
-      baender.append(mnEl("line", { x1: k.x, y1: k.y, x2: l.x, y2: l.y,
-                                    class: "mn-band mn-rolle-" + mnRolle(k.rolle) }));
+      baender.append(mnEl("path", {
+        d: mnBogenPfad(k, l, rVor[i] + 4, rGegen[l.kennung] + 15), pathLength: 1,
+        class: "mn-band mn-rolle-" + mnRolle(k.rolle),
+        "data-von": k.kennung, "data-zu": l.kennung }));
     }
-  }
+  });
   for (const g of lage.innen) {
-    // Wie das Guthaben liegt: vom eigenen Knoten aus deine Seite, dann ihre.
-    const teil = { x: Math.round(MN_MITTE + (g.x - MN_MITTE) * g.anteil),
-                   y: Math.round(MN_MITTE + (g.y - MN_MITTE) * g.anteil) };
-    const breite = (3 + 9 * Math.sqrt(Number(g.kapazitaet || 0) / groesste)).toFixed(1);
-    const kanal = mnEl("g", { class: g.aktiv ? "mn-kanal" : "mn-kanal mn-still" });
-    kanal.append(
-      mnEl("line", { x1: MN_MITTE, y1: MN_MITTE, x2: teil.x, y2: teil.y,
-                     "stroke-width": breite, class: "mn-linie-hier" }),
-      mnEl("line", { x1: teil.x, y1: teil.y, x2: g.x, y2: g.y,
-                     "stroke-width": breite, class: "mn-linie-drueben" }));
-    kanaele.append(kanal);
+    const breite = (1.5 + 4 * Math.sqrt(Number(g.kapazitaet || 0) / groesste)).toFixed(1);
+    speichen.append(mnEl("line", {
+      ...mnStrecke(lage.ich, g, 52, rGegen[g.kennung] + 15), "stroke-width": breite,
+      class: g.aktiv ? "mn-speiche" : "mn-speiche mn-still", "data-kennung": g.kennung }));
   }
-  for (const k of lage.aussen) {
-    punkte.append(mnKnoten("vor", k, radius(k.kapazitaet, 9), k.rolle));
-  }
-  for (const g of lage.innen) {
-    punkte.append(mnKnoten("gegen", g, radius((g.netz || {}).kapazitaet, 13), (g.netz || {}).rolle));
-  }
-  const ich = mnEl("g", { class: "mn-ich" });
-  const ichName = mnEl("text", { x: MN_MITTE, y: MN_MITTE + 44, "text-anchor": "middle",
-                                 "dominant-baseline": "hanging" });
-  ichName.textContent = mnName((d.ich || {}).alias, (d.ich || {}).kennung, 18);
-  ich.append(mnEl("circle", { cx: MN_MITTE, cy: MN_MITTE, r: 32 }), ichName);
-  svg.append(baender, kanaele, punkte, ich);
+  lage.aussen.forEach((k, i) => {
+    punkte.append(mnVorKnoten(k, rVor[i], lage.innen.length + 2 + i));
+  });
+  lage.innen.forEach((g, i) => punkte.append(mnGegenKnoten(g, rGegen[g.kennung], 1 + i)));
+  svg.append(mnVorrat(), grund, baender, speichen, punkte, mnIch(d));
   ziel.append(svg, mnLegende());
   const stand = document.createElement("p");
-  stand.className = "dim small";
+  stand.className = "dim small mn-stand";
   stand.textContent = d.tag ? t("kd_stand", { tag: tagText(d.tag) }) : t("kd_keine_messung");
   ziel.append(stand);
   meinNetzAuswahl(MEINNETZ_GEWAEHLT);
@@ -8306,13 +8506,13 @@ function zeichneMeinNetz(d) {
 
 function mnLegende() {
   const legende = document.createElement("div");
-  legende.className = "mn-legende dim small";
+  legende.className = "mn-legende";
   const eintraege = [
-    ["mn-zeichen-hier", t("mn_l_hier")], ["mn-zeichen-drueben", t("mn_l_drueben")],
-    ["mn-zeichen-band", t("mn_l_verbunden")], ["mn-zeichen-vor", t("mn_l_vorschlag")],
+    ["mn-zeichen-ich", t("mn_l_ich")], ["mn-zeichen-ring", t("mn_l_ring")],
     ["mn-zeichen-rolle mn-rolle-senke", rollenText("senke")],
     ["mn-zeichen-rolle mn-rolle-quelle", rollenText("quelle")],
     ["mn-zeichen-rolle mn-rolle-ausgeglichen", rollenText("ausgeglichen")],
+    ["mn-zeichen-bogen", t("mn_l_verbunden")],
   ];
   for (const [klasse, text] of eintraege) {
     const eintrag = document.createElement("span");
@@ -8325,90 +8525,179 @@ function mnLegende() {
   return legende;
 }
 
-// Die Karte unter dem Bild: was ueber den angetippten Knoten bekannt ist.
-// Alles als textContent -- ein Alias ist fremder Text, jeder Knoten waehlt
-// seinen selbst.
+// Wer zum gewaehlten Knoten gehoert: bei einer Gegenstelle die Vorschlaege,
+// die schon mit ihr verbunden sind; bei einem Vorschlag die Gegenstellen,
+// mit denen er es ist.
+function mnVerwandte(d, kennung) {
+  const verwandt = new Set();
+  if (!kennung) return verwandt;
+  for (const k of d.vorschlaege || []) {
+    const mit = k.verbunden_mit || [];
+    if (k.kennung === kennung) mit.forEach((g) => verwandt.add(g));
+    else if (mit.includes(kennung)) verwandt.add(k.kennung);
+  }
+  return verwandt;
+}
+
+// Die Auswahl im Bild: der Knoten, seine Boegen und Kanaele treten hervor,
+// alles andere zurueck.
+function mnHervorheben(d) {
+  const svg = $("#mn-bild svg");
+  if (!svg) return;
+  const gewaehlt = MEINNETZ_GEWAEHLT;
+  const verwandt = mnVerwandte(d, gewaehlt);
+  svg.classList.toggle("mit-auswahl", !!gewaehlt);
+  svg.querySelectorAll(".mn-knoten").forEach((el) => {
+    el.classList.toggle("gewaehlt", el.dataset.kennung === gewaehlt);
+    el.classList.toggle("verwandt", verwandt.has(el.dataset.kennung));
+  });
+  svg.querySelectorAll(".mn-band").forEach((el) => {
+    el.classList.toggle("verwandt", !!gewaehlt
+      && (el.dataset.von === gewaehlt || el.dataset.zu === gewaehlt));
+  });
+  svg.querySelectorAll(".mn-speiche").forEach((el) => {
+    el.classList.toggle("verwandt", el.dataset.kennung === gewaehlt
+      || verwandt.has(el.dataset.kennung));
+  });
+}
+
+// Die Karte neben dem Bild: was ueber den angetippten Knoten bekannt ist --
+// und solange keiner angetippt ist, der eigene. Alles als textContent: ein
+// Alias ist fremder Text, jeder Knoten waehlt seinen selbst.
 function meinNetzAuswahl(kennung) {
   const d = MEINNETZ || {};
   const g = (d.gegenstellen || []).find((x) => x.kennung === kennung);
   const k = (d.vorschlaege || []).find((x) => x.kennung === kennung);
   MEINNETZ_GEWAEHLT = g || k ? kennung : "";
-  document.querySelectorAll("#mn-bild .mn-knoten").forEach((el) => {
-    el.classList.toggle("gewaehlt", el.dataset.kennung === MEINNETZ_GEWAEHLT);
-  });
+  mnHervorheben(d);
   const ziel = $("#mn-auswahl");
   ziel.textContent = "";
-  if (!g && !k) {
-    const tipp = document.createElement("p");
-    tipp.className = "dim small";
-    tipp.textContent = t("mn_tippen");
-    ziel.append(tipp);
-    return;
-  }
+  if (!(d.gegenstellen || []).length && !(d.vorschlaege || []).length) return;
+  ziel.append(g ? mnKarteGegen(g) : (k ? mnKarteVorschlag(k, d) : mnKarteIch(d)));
+}
+
+function mnKarte(art, name, rolle) {
   const karte = document.createElement("div");
   karte.className = "mn-karte";
   const kopf = document.createElement("div");
-  kopf.className = "kd-kopf";
-  const name = document.createElement("b");
-  name.textContent = (g ? g.name : k.alias) || kurz(kennung);
-  kopf.append(name);
-  const rolle = g ? (g.netz || {}).rolle : k.rolle;
+  kopf.className = "mn-karte-kopf";
+  const oben = document.createElement("span");
+  oben.className = "mn-karte-art";
+  oben.textContent = art;
+  kopf.append(oben);
   if (rolle) {
     const marke = document.createElement("span");
-    marke.className = "marke kd-rolle " + mnRolle(rolle);
-    marke.textContent = rollenText(mnRolle(rolle));
+    marke.className = "marke kd-rolle " + rolle;
+    marke.textContent = rollenText(rolle);
     kopf.append(marke);
   }
-  if (k) {
-    // Wie in der Vorschlagsliste: ins Feld zum Oeffnen und dort ansehen.
-    // Geoeffnet wird nichts.
-    const knopf = document.createElement("button");
-    knopf.type = "button";
-    knopf.className = "btn ghost schmal";
-    knopf.textContent = t("ko_ansehen");
-    knopf.dataset.kennung = kennung;
-    kopf.append(knopf);
-  }
-  karte.append(kopf);
-  for (const text of g ? mnZeilenGegen(g) : mnZeilenVorschlag(k, d)) {
-    const zeile = document.createElement("p");
-    zeile.className = "dim small";
-    zeile.textContent = text;
-    karte.append(zeile);
-  }
-  const voll = document.createElement("p");
-  voll.className = "dim small mn-kennung";
-  voll.textContent = kennung;
-  karte.append(voll);
-  ziel.append(karte);
+  const titel = document.createElement("b");
+  titel.className = "mn-karte-name";
+  titel.textContent = name;
+  karte.append(kopf, titel);
+  return karte;
 }
 
-function mnZeilenGegen(g) {
-  const zeilen = [
-    t("mn_g_kanaele", { n: zahl(g.kanaele), sat: sats(g.kapazitaet) }),
-    t("mn_g_seiten", { hier: sats(g.hier), drueben: sats(g.drueben) }),
-    g.ertrag
-      ? t("mn_g_ertrag", { n: zahl(g.ertrag.weiterleitungen), sat: sats(g.ertrag.eingenommen_sat) })
-      : t("mn_g_ertrag_unbekannt"),
-    t("mn_g_verpasst", { n: zahl((g.verpasst || {}).anzahl || 0),
-                         sat: sats((g.verpasst || {}).gebuehr || 0) }),
-  ];
-  if (g.netz) zeilen.push(t("mn_g_netz", { n: zahl(g.netz.kanaele), btc: btcKurz(g.netz.kapazitaet) }));
-  if (!g.aktiv) zeilen.push(t("mn_g_inaktiv"));
-  return zeilen;
+// Name links, Wert rechts. Leere Werte fallen weg statt "—" zu zeigen.
+function mnWerte(paare) {
+  const liste = document.createElement("dl");
+  liste.className = "mn-werte";
+  for (const [name, wert] of paare) {
+    if (wert == null || wert === "") continue;
+    const begriff = document.createElement("dt");
+    begriff.textContent = name;
+    const angabe = document.createElement("dd");
+    angabe.textContent = wert;
+    liste.append(begriff, angabe);
+  }
+  return liste;
 }
 
-function mnZeilenVorschlag(k, d) {
+// Der Balken wie in der Kanalliste: deine Seite von links.
+function mnSeiten(hier, drueben) {
+  const rahmen = document.createElement("div");
+  rahmen.className = "mn-seiten";
+  const balken = document.createElement("div");
+  balken.className = "kanal-balken";
+  const summe = Number(hier || 0) + Number(drueben || 0);
+  const teil = document.createElement("span");
+  teil.style.width = (summe ? (100 * Number(hier || 0)) / summe : 0).toFixed(1) + "%";
+  balken.append(teil);
+  const fuss = document.createElement("div");
+  fuss.className = "kanal-fuss";
+  const links = document.createElement("span");
+  links.textContent = t("mn_z_hier", { sat: kompakt(hier) + " sat" });
+  const rechts = document.createElement("span");
+  rechts.className = "drueben";
+  rechts.textContent = t("mn_z_drueben", { sat: kompakt(drueben) + " sat" });
+  fuss.append(links, rechts);
+  rahmen.append(balken, fuss);
+  return rahmen;
+}
+
+function mnZeile(text, klasse) {
+  const zeile = document.createElement("p");
+  zeile.className = klasse;
+  zeile.textContent = text;
+  return zeile;
+}
+
+function mnKarteIch(d) {
+  const u = mnUeberblick(d);
+  const ich = d.ich || {};
+  const karte = mnKarte(t("mn_k_ich"), ich.alias || kurz(String(ich.kennung || "")), "");
+  if (u.gegenstellen) karte.append(mnSeiten(u.hier, u.drueben));
+  karte.append(mnWerte([
+    [t("mn_r_gegen"), t("mn_w_gegen", { n: zahl(u.gegenstellen), k: zahl(u.kanaele) })],
+    [t("mn_r_kapazitaet"), u.kapazitaet ? sats(u.kapazitaet) : ""],
+    [t("mn_r_still"), u.still ? zahl(u.still) : ""],
+    [t("mn_r_vorschlaege"), zahl(u.vorschlaege)],
+  ]), mnZeile(t("mn_tippen"), "mn-tipp"));
+  return karte;
+}
+
+function mnKarteGegen(g) {
+  const netz = g.netz || {};
+  const verpasst = g.verpasst || {};
+  const karte = mnKarte(t("mn_k_gegen"), g.name || kurz(g.kennung),
+                        g.netz ? mnRolle(netz.rolle) : "");
+  karte.append(mnSeiten(g.hier, g.drueben), mnWerte([
+    [t("mn_r_kanaele"), t("mn_w_kanaele", { n: zahl(g.kanaele), sat: sats(g.kapazitaet) })],
+    [t("mn_r_ertrag"), g.ertrag
+      ? t("mn_w_ertrag", { n: zahl(g.ertrag.weiterleitungen), sat: sats(g.ertrag.eingenommen_sat) })
+      : t("mn_w_unbekannt")],
+    [t("mn_r_verpasst"), t("mn_w_verpasst", { n: zahl(verpasst.anzahl || 0),
+                                              sat: sats(verpasst.gebuehr || 0) })],
+    [t("mn_r_netz"), g.netz
+      ? t("kd_z_kanaele", { n: zahl(netz.kanaele), btc: btcKurz(netz.kapazitaet) }) : ""],
+  ]));
+  if (!g.aktiv) karte.append(mnZeile(t("mn_g_inaktiv"), "mn-tipp mn-warn"));
+  karte.append(mnZeile(g.kennung, "mn-kennung"));
+  return karte;
+}
+
+function mnKarteVorschlag(k, d) {
   const namen = Object.fromEntries((d.gegenstellen || []).map(
     (g) => [g.kennung, g.name || kurz(g.kennung)]));
   const verbunden = (k.verbunden_mit || []).filter((g) => namen[g]).map((g) => namen[g]);
-  return [
-    t("kd_z_neu", { n: zahl(k.neu_erreichbar) }),
-    t("kd_z_kanaele", { n: zahl(k.kanaele), btc: btcKurz(k.kapazitaet) }),
-    k.rein_ppm == null || k.raus_ppm == null ? ""
-      : t("kd_z_ppm", { rein: zahl(k.rein_ppm), raus: zahl(k.raus_ppm) }),
-    verbunden.length ? t("mn_v_verbunden", { namen: verbunden.join(", ") }) : t("mn_v_frei"),
-  ].filter(Boolean);
+  const adresse = adressartText(k);
+  const karte = mnKarte(t("mn_k_vorschlag"), k.alias || kurz(k.kennung), mnRolle(k.rolle));
+  karte.append(mnWerte([
+    [t("mn_r_neu"), zahl(k.neu_erreichbar)],
+    [t("mn_r_groesse"), t("kd_z_kanaele", { n: zahl(k.kanaele), btc: btcKurz(k.kapazitaet) })],
+    [t("mn_r_ppm"), k.rein_ppm == null || k.raus_ppm == null ? ""
+      : t("mn_w_ppm", { rein: zahl(k.rein_ppm), raus: zahl(k.raus_ppm) })],
+    [t("mn_r_adresse"), adresse === "—" ? "" : adresse],
+    [t("mn_r_verbunden"), verbunden.length ? verbunden.join(", ") : t("mn_w_frei")],
+  ]));
+  // Wie in der Liste: ins Feld zum Oeffnen und dort ansehen.
+  const knopf = document.createElement("button");
+  knopf.type = "button";
+  knopf.className = "btn schmal";
+  knopf.textContent = t("kd_oeffnen");
+  knopf.dataset.kennung = k.kennung;
+  karte.append(knopf, mnZeile(k.kennung, "mn-kennung"));
+  return karte;
 }
 
 // Monate als Balken: eingenommen nach oben, Kosten nach unten, eine Achse,
@@ -14851,21 +15140,20 @@ async function start() {
     const knopf = ereignis.target.closest("button[data-tage]");
     if (knopf) verpasstLaden(Number(knopf.dataset.tage));
   });
-  $("#kd-sortierung").addEventListener("click", (ereignis) => {
-    const knopf = ereignis.target.closest("button[data-sortierung]");
-    if (knopf) kandidatenLaden(knopf.dataset.sortierung);
-  });
-  // Mein Netz (04.12.2026): sortieren, einen Knoten antippen -- oder mit
-  // der Tastatur waehlen, die Punkte sind fokussierbar.
+  // Mein Netz (04.12.2026): eine Sortierung fuer Bild und Liste, einen
+  // Knoten antippen -- oder mit der Tastatur waehlen, die Punkte sind
+  // fokussierbar. Daneben getippt oder Escape: wieder der eigene Knoten.
   $("#mn-sortierung").addEventListener("click", (ereignis) => {
     const knopf = ereignis.target.closest("button[data-sortierung]");
-    if (knopf) meinNetzLaden(knopf.dataset.sortierung);
+    if (knopf) netzSortieren(knopf.dataset.sortierung);
   });
   $("#mn-bild").addEventListener("click", (ereignis) => {
+    if (!ereignis.target.closest("svg")) return;
     const punkt = ereignis.target.closest(".mn-knoten");
-    if (punkt) meinNetzAuswahl(punkt.dataset.kennung);
+    meinNetzAuswahl(punkt ? punkt.dataset.kennung : "");
   });
   $("#mn-bild").addEventListener("keydown", (ereignis) => {
+    if (ereignis.key === "Escape") { meinNetzAuswahl(""); return; }
     const punkt = ereignis.target.closest(".mn-knoten");
     if (!punkt || (ereignis.key !== "Enter" && ereignis.key !== " ")) return;
     ereignis.preventDefault();
@@ -14873,18 +15161,12 @@ async function start() {
   });
   $("#mn-auswahl").addEventListener("click", (ereignis) => {
     const knopf = ereignis.target.closest("button[data-kennung]");
-    if (!knopf) return;
-    $("#ko-gegenstelle").value = knopf.dataset.kennung;
-    springeZu("#ln-oeffnen");
-    gegenstelleAnsehen();
+    if (knopf) zumOeffnen(knopf.dataset.kennung);
   });
   // Aus der Vorschlagsliste ins Feld zum Oeffnen -- und gleich ansehen.
   $("#kd-inhalt").addEventListener("click", (ereignis) => {
     const knopf = ereignis.target.closest("button[data-kennung]");
-    if (!knopf) return;
-    $("#ko-gegenstelle").value = knopf.dataset.kennung;
-    springeZu("#ln-oeffnen");
-    gegenstelleAnsehen();
+    if (knopf) zumOeffnen(knopf.dataset.kennung);
   });
   $("#ez-holen").addEventListener("click", () => einzahladresseHolen(false));
   $("#ez-neue").addEventListener("click", () => einzahladresseHolen(true));

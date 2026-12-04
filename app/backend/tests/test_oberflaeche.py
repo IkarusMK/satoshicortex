@@ -4463,18 +4463,17 @@ def test_keine_adresse_steht_nur_da_wo_sie_gemessen_ist(js):
 
 # ── Routing: Vorschlaege und verpasste Weiterleitungen (03.12.2026) ────────
 
-def test_vorschlaege_und_verpasstes_haengen_an_der_kanaele_seite(html, js):
-    """Beide Kaesten stehen auf der Seite, werden beim Oeffnen der Ansicht
-    geladen und verschwinden wie die anderen, solange LND nicht laeuft."""
-    for kasten in ("lk-kandidaten", "lk-verpasst", "kd-sortierung",
-                   "kd-inhalt", "vp-zeitraum", "vp-inhalt"):
-        assert f'id="{kasten}"' in html, kasten
-    stelle = js.index('if (name === "ln-kanaele") {')
-    ansicht = js[stelle:js.index("}", stelle)]
-    assert "verpasstLaden();" in ansicht and "kandidatenLaden();" in ansicht
+def test_verpasstes_haengt_an_der_kanaele_seite(html, js):
+    """Der Kasten steht auf der Seite, wird beim Oeffnen der Ansicht geladen
+    und verschwindet wie die anderen, solange LND nicht laeuft. Die
+    Vorschlaege stehen seit dem 04.12.2026 unter "Mein Netz"."""
+    kanaele = _abschnitt(html, "ln-kanaele")
+    for kasten in ("lk-verpasst", "vp-zeitraum", "vp-inhalt"):
+        assert f'id="{kasten}"' in kanaele, kasten
+    assert "verpasstLaden();" in _ansicht_laedt(js, "ln-kanaele")
     sichtbar = js[js.index("async function ladeLightningKanaele()"):]
     sichtbar = sichtbar[:sichtbar.index("$(id).classList.toggle")]
-    assert '"#lk-verpasst"' in sichtbar and '"#lk-kandidaten"' in sichtbar
+    assert '"#lk-verpasst"' in sichtbar
 
 
 def test_die_zeitraeume_der_verpassten_sind_die_des_servers(html):
@@ -4525,15 +4524,154 @@ def test_ein_unbekannter_grund_steht_roh_statt_gar_nicht_da(js):
 # Gezeigt wird das eigene Umfeld, nicht der ganze Graph (warum, steht in
 # api.py bei /lightning/meinnetz).
 
-def test_mein_netz_haengt_an_der_kanaele_seite(html, js):
-    for kasten in ("lk-meinnetz", "mn-sortierung", "mn-bild", "mn-auswahl"):
-        assert f'id="{kasten}"' in html, kasten
-    stelle = js.index('if (name === "ln-kanaele") {')
-    ansicht = _ohne_js_kommentare(js[stelle:js.index("}", stelle)])
-    assert "meinNetzLaden();" in ansicht
+def _ansicht_laedt(js, ansicht):
+    """Was zeigeAnsicht beim Wechsel in diese Ansicht laedt."""
+    stelle = js.index(f'if (name === "{ansicht}") {{')
+    return _ohne_js_kommentare(js[stelle:js.index("\n  }\n", stelle)])
+
+
+def test_mein_netz_hat_links_einen_eigenen_reiter(html, js):
+    """Aus dem Betrieb, 04.12.2026: "Mein Netz" gehoert als eigener Reiter
+    nach links, da ist mehr Platz -- und die Kanalvorschlaege in denselben
+    Reiter, das ist uebersichtlicher."""
+    import re
+    stelle = html.index('<h2 class="leiste-titel">Lightning</h2>')
+    gruppe = html[stelle:html.index("</div>", stelle)]
+    assert re.findall(r'data-ansicht="([\w-]+)"', gruppe) == [
+        "ln-wallet", "ln-kanaele", "ln-meinnetz", "ln-knoten", "ln-einrichtung"]
+    assert re.search(r'data-ansicht="ln-meinnetz"\s+data-i18n="nav_meinnetz"', gruppe)
+    assert js.count("nav_meinnetz:") == 2           # Deutsch und Englisch
+    eigen = _abschnitt(html, "ln-meinnetz")
+    for kasten in ("ln-meinnetz-leer", "lk-meinnetz", "mn-sortierung", "mn-bild",
+                   "mn-auswahl", "lk-kandidaten", "kd-inhalt"):
+        assert f'id="{kasten}"' in eigen, kasten
+    kanaele = _abschnitt(html, "ln-kanaele")
+    assert 'id="lk-meinnetz"' not in kanaele
+    assert 'id="lk-kandidaten"' not in kanaele
+
+
+def test_der_reiter_laedt_bild_liste_und_den_stand_von_lnd(js):
+    """Ohne den Stand von LND wuesste der Reiter nicht, ob er etwas zeigen
+    darf -- wer direkt hierher kommt, war nie auf "Kanaele"."""
+    eigen = _ansicht_laedt(js, "ln-meinnetz")
+    for aufruf in ("ladeLightningKanaele();", "meinNetzLaden();", "kandidatenLaden();"):
+        assert aufruf in eigen, aufruf
+    kanaele = _ansicht_laedt(js, "ln-kanaele")
+    assert "meinNetzLaden" not in kanaele and "kandidatenLaden" not in kanaele
     sichtbar = js[js.index("async function ladeLightningKanaele()"):]
-    sichtbar = sichtbar[:sichtbar.index("$(id).classList.toggle")]
-    assert '"#lk-meinnetz"' in sichtbar
+    sichtbar = sichtbar[:sichtbar.index("\n}\n")]
+    assert '"#lk-meinnetz"' in sichtbar and '"#lk-kandidaten"' in sichtbar
+    assert '$("#ln-meinnetz-leer").classList.toggle("hidden", bereit)' in sichtbar
+
+
+def test_eine_sortierung_fuer_bild_und_liste(html, js):
+    """Zwei Umschalter fuer dieselbe Frage in einem Reiter waeren einer zu
+    viel: das Bild zeigt die ersten zwoelf der Liste darunter."""
+    assert 'id="kd-sortierung"' not in html
+    stelle = js.index('$("#mn-sortierung").addEventListener')
+    assert "netzSortieren(" in js[stelle:js.index("});", stelle)]
+    stelle = js.index("function netzSortieren(")
+    block = js[stelle:js.index("\n}\n", stelle)]
+    assert "meinNetzLaden(" in block and "kandidatenLaden(" in block
+
+
+def test_vom_vorschlag_zum_oeffnen_wechselt_erst_den_reiter(js):
+    """Das Feld zum Oeffnen steht unter "Kanaele". Ohne den Wechsel sprang
+    der Knopf in einen unsichtbaren Abschnitt."""
+    stelle = js.index("function zumOeffnen(")
+    block = _ohne_js_kommentare(js[stelle:js.index("\n}\n", stelle)])
+    schritte = [block.index(s) for s in (
+        'zeigeAnsicht("ln-kanaele")', '$("#ko-gegenstelle").value',
+        'springeZu("#ln-oeffnen")', "gegenstelleAnsehen()")]
+    assert schritte == sorted(schritte)
+    for liste in ("#kd-inhalt", "#mn-auswahl"):
+        stelle = js.index(f'$("{liste}").addEventListener("click"')
+        assert "zumOeffnen(" in js[stelle:js.index("});", stelle)], liste
+
+
+def test_der_ring_um_eine_gegenstelle_zeigt_deinen_anteil(js):
+    """Wie das Guthaben liegt, als Bogen um den Punkt, oben beginnend und im
+    Uhrzeigersinn -- statt eines zweifarbig geteilten Strichs."""
+    ergebnis = _funktionen_ausfuehren(
+        js, ["mnRingPfad", "mnZahl"],
+        "[0, 0.25, 0.75, 1, -1, 2, NaN].map((a) => mnRingPfad(100, 100, 10, a))")
+    assert ergebnis[0] == ""                       # nichts auf deiner Seite
+    assert ergebnis[1] == "M 100 90 A 10 10 0 0 1 110 100"
+    assert ergebnis[2] == "M 100 90 A 10 10 0 1 1 90 100"
+    # Ganz deins: zwei Halbboegen. Einen Bogen vom Punkt zu sich selbst
+    # zeichnet SVG gar nicht.
+    assert ergebnis[3] == "M 100 90 A 10 10 0 1 1 100 110 A 10 10 0 1 1 100 90"
+    assert ergebnis[4] == "" and ergebnis[5] == ergebnis[3] and ergebnis[6] == ""
+
+
+def _bogen(pfad):
+    import re
+    zahlen = [float(z) for z in re.findall(r"-?\d+(?:\.\d+)?", pfad)]
+    assert pfad.startswith("M ") and " Q " in pfad and len(zahlen) == 6, pfad
+    return zahlen
+
+
+def test_ein_vorschlag_haengt_ueber_einen_bogen_an_seiner_gegenstelle(js):
+    """Aus dem Betrieb, 04.12.2026: das Bild sah aus wie mit Paint gezogen.
+    Statt gerader Striche quer durchs Bild ein Bogen, der sich zur Mitte hin
+    biegt -- je weiter die beiden auseinanderstehen, desto mehr. Stehen sie
+    auf einer Linie zur Mitte, bleibt er gerade und laeuft nicht ueber die
+    Gegenstelle hinaus."""
+    import math
+    ergebnis = _funktionen_ausfuehren(
+        js, ["mnBogenPfad", "mnZahl"],
+        "[mnBogenPfad({x: 500, y: 100}, {x: 500, y: 260}),"
+        " mnBogenPfad({x: 900, y: 500}, {x: 500, y: 260})]",
+        vorspann="const MN_MITTE = 500, MN_INNEN = 235;")
+    ax, ay, cx, cy, bx, by = _bogen(ergebnis[0])
+    assert (ax, ay, bx, by) == (500, 100, 500, 260)
+    assert cx == 500 and 100 <= cy <= 260
+    ax, ay, cx, cy, bx, by = _bogen(ergebnis[1])
+    assert (ax, ay, bx, by) == (900, 500, 500, 260)
+    sehne = math.hypot((ax + bx) / 2 - 500, (ay + by) / 2 - 500)
+    assert math.hypot(cx - 500, cy - 500) < sehne - 20
+    # Auf der Winkelhalbierenden der beiden, nicht irgendwo.
+    assert abs(math.atan2(cy - 500, cx - 500) - (-math.pi / 4)) < 0.05
+
+
+def test_auf_deutsch_heissen_die_rollen_empfaenger_und_zahler(js):
+    """Aus dem Betrieb, 04.12.2026: "was soll quelle, senken, heben
+    bedeuten?" Ein Knopf "Senken" liest sich wie das Verb. Empfaenger und
+    Zahler versteht man ohne Erklaerung; Englisch bleibt beim Fachwort."""
+    import re
+    de = js[js.index("  de: {"):js.index("  en: {")]
+    werte = dict(re.findall(r'^\s+(kd_s_\w+|kd_rolle_\w+): "([^"]*)"', de, flags=re.M))
+    assert werte["kd_s_senke"] == werte["kd_rolle_senke"] == "Empfänger"
+    assert werte["kd_s_quelle"] == werte["kd_rolle_quelle"] == "Zahler"
+    for schluessel in ("kd_lead", "kd_e_senke", "kd_e_quelle", "ko_b_senke",
+                       "ko_b_quelle", "mn_lead"):
+        text = re.search(rf'^\s+{schluessel}: "([^"]*)"', de, flags=re.M).group(1)
+        assert "Senke" not in text and "Quelle" not in text, schluessel
+
+
+def test_ohne_auswahl_zeigt_die_karte_den_eigenen_knoten(js):
+    """Eine leere Spalte neben dem Bild sieht aus wie kaputt. Solange nichts
+    angetippt ist, steht dort die Summe ueber alle Gegenstellen."""
+    ergebnis = _funktionen_ausfuehren(
+        js, ["mnUeberblick"],
+        "mnUeberblick({gegenstellen: ["
+        "{kanaele: 2, kapazitaet: 2000000, hier: 1400000, drueben: 600000, aktiv: true},"
+        "{kanaele: 1, kapazitaet: 500000, hier: 0, drueben: 500000, aktiv: false}],"
+        " vorschlaege: [{}, {}, {}]})")
+    assert ergebnis == {"gegenstellen": 2, "kanaele": 3, "kapazitaet": 2500000,
+                        "hier": 1400000, "drueben": 1100000, "still": 1,
+                        "vorschlaege": 3}
+
+
+def test_so_viele_vorschlaege_im_bild_wie_der_server_schickt(js):
+    """Die Liste markiert die ersten MN_IM_BILD als "auch im Bild" -- das
+    stimmt nur, solange der Server genau so viele ins Bild gibt."""
+    import re
+    server = (WEB_BACKEND / "api.py").read_text(encoding="utf-8")
+    im_bild = re.search(r"\bconst MN_IM_BILD = (\d+);", js)
+    geschickt = re.search(r"\bMEINNETZ_VORSCHLAEGE = (\d+)\b", server)
+    assert im_bild and geschickt
+    assert im_bild.group(1) == geschickt.group(1)
 
 
 def test_mein_netz_sortiert_wie_der_server(html):
