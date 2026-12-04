@@ -4,7 +4,12 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.8.0] — 2026-12-04
+
+Connecting to a node that is only reachable over Tor no longer gives up after
+five seconds, a refusal by the other node says why, and every suggestion shows
+the smallest channel that node has today. Only the application image changes:
+no new setting, nothing to do after the update.
 
 ### Added: the smallest channel of every suggestion
 
