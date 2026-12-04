@@ -881,6 +881,13 @@ graph a second time:
   clear gap (twice as much and at least 100 ppm apart), it says *balanced* or
   *unclear*.
 - **Size** — number of channels and their total capacity.
+- **Smallest channel** — the smallest channel the node has today. It is a
+  hint at the size it accepts, not a promise: no node announces its minimum,
+  it may have opened that small channel itself, and it may have raised its
+  limit since. If every channel is in the millions, a 100,000 sat channel
+  is unlikely to be accepted. It appears after the next daily measurement
+  (or *Measure now* under *Fees*) in the list, in the card of *My network*
+  and under *Look at the node*.
 
 The list sits in the *My network* tab, below the picture. It shows only
 nodes with at least 10 channels, a median of one million sat or more per
@@ -932,14 +939,25 @@ to connect to.
 
 Under *Channels* there is ONE field for the peer and three buttons below it:
 
-- **Look at the peer** — queries only your own graph. Nobody learns that you
+- **Look at the node** — queries only your own graph. Nobody learns that you
   looked. You get: how long it has been silent, how thinly it is connected,
   whether it announces an address at all.
 - **Connect** — establishes a bare connection. No channel, no satoshi. Useful
   to see in advance whether a node is reachable. The connection is NOT
-  permanent: if it drops, LND will not rebuild it without a channel.
+  permanent: if it drops, LND will not rebuild it without a channel. Over Tor
+  this can take up to half a minute. If no connection comes about, the message
+  says so — your Lightning is still running, and a second try often works.
 - **Open channel** — connects by itself. You do not need the middle button for
   it.
+
+**When the peer says no.** Whether a node accepts your channel, you only learn
+by asking. If it refuses, the message says so — *the peer refused the
+channel* — with its reason: too small (with its minimum in sat, when it sends
+one, as LND does), too large, too many new channels waiting on its side, its
+operator's own rules, or an error on its side such as not being in sync yet.
+Any other reason is shown in the peer's own words. Nothing was sent in that
+case and your balance is unchanged: Lightning moves the funds only after the
+peer has agreed.
 
 **The pubkey alone is enough everywhere.** 66 characters, exactly as they
 appear in any explorer. The address behind it (`@host:9735`) you may send

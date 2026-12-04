@@ -3211,6 +3211,30 @@ def test_die_frist_fuer_geld_ist_laenger_als_das_zeitlimit_des_servers(js):
         "die Oberflaeche gibt auf, bevor der Server antworten kann")
 
 
+def test_verbinden_wartet_so_lange_wie_der_server_tor_zeit_laesst(js):
+    """Befund vom 04.12.2026: der Server laesst einer Leitung ueber Tor jetzt
+    die Zeit, die sie braucht. Die Oberflaeche mit ihren 25 Sekunden brach
+    vorher ab -- und der Befund kaeme als "Zeitlimit" zurueck."""
+    import re
+    from satcortex import lnd
+    grenze = (lnd.VERBINDEN_GESAMT_SEKUNDEN + lnd.VERBINDEN_LUFT_SEKUNDEN) * 1000
+    frist_ms = int(re.search(r"const FRIST_VERBINDEN_MS = (\d+)", js).group(1))
+    assert frist_ms > grenze
+    stelle = js.index('api("/lightning/verbinden"')
+    assert "FRIST_VERBINDEN_MS" in js[stelle:stelle + 200]
+
+
+def test_die_geldfrist_deckt_verbinden_und_oeffnen_zusammen(js):
+    """Das Oeffnen verbindet zuerst -- beide Fristen hintereinander muessen
+    in die der Oberflaeche passen, sonst wird "unklar" wieder unerreichbar."""
+    import re
+    from satcortex import lnd
+    grenze = (lnd.VERBINDEN_GESAMT_SEKUNDEN + lnd.VERBINDEN_LUFT_SEKUNDEN
+              + lnd.KANAL_OEFFNEN_ZEITLIMIT_SEKUNDEN) * 1000
+    frist_ms = int(re.search(r"const FRIST_GELD_MS = (\d+)", js).group(1))
+    assert frist_ms > grenze
+
+
 def test_die_geldwege_nehmen_die_laengere_frist(js):
     """Alle fuenf -- eine vergessene genuegt, um den Befund zurueckzuholen."""
     for pfad in ("/lightning/senden", "/lightning/rechnung/zahlen",
@@ -4742,3 +4766,80 @@ def test_namen_im_bild_kommen_als_text_nicht_als_html(js):
     block += js[stelle:js.index("\n}\n", stelle)]
     assert "innerHTML" not in block
     assert "textContent" in block
+
+
+# ── Was man VOR dem Oeffnen ueber die Mindestgroesse weiss (04.12.2026) ───
+#
+# Aus dem Betrieb: "woher weiss man, dass die meine Verbindung annehmen?"
+# Seine Grenze kuendigt kein Knoten an. Der kleinste Kanal, den er heute hat,
+# steht deshalb ueberall dort, wo man einen Partner aussucht.
+
+def _rumpf(js, name):
+    stelle = js.index(f"function {name}(")
+    return js[stelle:js.index("\n}\n", stelle)]
+
+
+def test_der_kleinste_kanal_steht_in_sat_und_fehlt_ohne_wert(js):
+    werte = _funktionen_ausfuehren(
+        js, ["zahl", "sats", "kleinsterKanal"],
+        "[kleinsterKanal({kap_min: 300000}), kleinsterKanal({kap_min: null}),"
+        " kleinsterKanal({}), kleinsterKanal(null)]",
+        vorspann='const LANG = "de";')
+    assert werte == ["300.000 sat", "", "", ""]
+
+
+@pytest.mark.parametrize("stelle", [
+    "kandidatenListe", "mnKarteVorschlag", "graphwerteZeigen"])
+def test_der_kleinste_kanal_steht_wo_man_partner_aussucht(js, stelle):
+    assert "kleinsterKanal(" in _rumpf(js, stelle)
+
+
+def test_betraege_in_meldungen_bekommen_tausenderpunkte(js):
+    """"Sie nimmt Kanaele erst ab 1.000.000 sat an" -- nicht 1000000."""
+    werte = _funktionen_ausfuehren(
+        js, ["zahl", "meldungsWerte"],
+        '[meldungsWerte({meldung: "m", mindest_sat: 1000000, wortlaut: "w"}),'
+        " meldungsWerte(undefined)]",
+        vorspann='const LANG = "de";')
+    assert werte == [{"meldung": "m", "mindest_sat": "1.000.000",
+                      "wortlaut": "w"}, {}]
+    assert _rumpf(js, "geldfehler").count("meldungsWerte(") == 2
+
+
+def test_ein_knopf_wird_von_seiner_meldung_nicht_gequetscht(html, css):
+    """Befund aus der Vorschau zu 1.8.0: die Absage einer Gegenstelle ist
+    ein langer Satz, und er drueckte "Kanal oeffnen" daneben auf zwei
+    Zeilen. Die Knoepfe behalten ihre Breite; die Meldung rutscht darunter."""
+    assert "display:flex;gap:12px;align-items:center;margin-top:14px" \
+        not in html
+    assert html.count('class="aktionszeile"') >= 12
+    zeile = _regelblock(css, ".aktionszeile")
+    assert "flex-wrap: wrap" in zeile
+    assert "flex-shrink: 0" in _regelblock(css, ".aktionszeile > .btn")
+    assert "min-width: 0" in _regelblock(css, ".aktionszeile > span")
+
+
+def test_zuletzt_gemeldet_sagt_heute_und_gestern(js):
+    """Befund aus der Vorschau zu 1.8.0: "Zuletzt gemeldet: vor 0 Tagen"."""
+    werte = _funktionen_ausfuehren(
+        js, ["zahl", "gemeldetVor"],
+        "[0, 1, 2, 1200].map(gemeldetVor)",
+        vorspann='const LANG = "de";\n'
+                 'const t = (k, v) => v ? k + ":" + v.n : k;')
+    assert werte == ["ko_b_heute", "ko_b_gestern", "ko_b_vor_tagen:2",
+                     "ko_b_vor_tagen:1.200"]
+    assert "gemeldetVor(d.still_seit_tagen)" in js
+
+
+def test_die_hilfe_nennt_die_knoepfe_so_wie_sie_heissen(js):
+    """Die Hilfe sprach von "Gegenstelle ansehen", der Knopf heisst
+    "Knoten ansehen" (und auf Englisch "Inspect peer" gegen "Look at the
+    node")."""
+    import re
+    teile = {"de": js[js.index("  de: {"):js.index("  en: {")],
+             "en": js[js.index("  en: {"):js.index("\n};\n")]}
+    for sprache, teil in teile.items():
+        werte = dict(re.findall(r'^\s+(ko_knoepfe_d|ko_ansehen|vb_knopf): "([^"]*)"',
+                                teil, flags=re.M))
+        for knopf in ("ko_ansehen", "vb_knopf"):
+            assert werte[knopf] in werte["ko_knoepfe_d"], (sprache, knopf)

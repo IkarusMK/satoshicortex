@@ -3105,6 +3105,219 @@ def test_eine_kennung_wird_geprueft_bevor_irgendwer_gefragt_wird(falsch):
     assert a.versuche == [] and a.graph_gefragt == 0
 
 
+# ── Verbinden ueber Tor braucht Zeit (Befund vom 04.12.2026) ──────────────
+#
+# Aus dem Betrieb: "Verbinden" zu einem vorgeschlagenen Knoten, der nur ueber
+# Tor zu erreichen ist, meldete "Lightning antwortet gerade nicht. Laeuft der
+# Dienst schon?" -- waehrend LND lief und Sekunden vorher den Graphen zu genau
+# diesem Knoten beantwortet hatte.
+#
+# Nachgelesen in LND v0.21.8 (rpcserver.go, server.go): ConnectPeer ohne perm
+# BLOCKIERT, bis die Leitung steht oder LNDs eigene Frist ablaeuft -- Vorgabe
+# 120 s (tor.DefaultConnTimeout). Wir warteten die ueblichen 5 s. Ueber Tor
+# dauert allein der Kreis regelmaessig laenger (siehe erreichbar.py), also lief
+# unser Zeitlimit ab, und aus "dauert" wurde "LND ist weg".
+#
+# Beim Kanaloeffnen war es schlimmer: dasselbe Zeitlimit kam als "kanal_unklar"
+# an -- "NICHT wiederholen" -- obwohl der Auftrag zum Oeffnen nie losging.
+
+def test_verbinden_laesst_tor_genug_zeit_und_sagt_es_lnd():
+    from satcortex import erreichbar
+    gewartet = []
+
+    class Uhr(Mitschrift):
+        def ruf(self, pfad, macaroon="readonly", daten=None, zeitlimit=None):
+            gewartet.append(zeitlimit)
+            return super().ruf(pfad, macaroon, daten, zeitlimit)
+
+    m = Uhr({})
+    lnd.verbinde(m, "02aabb@example.onion:9735")
+    # LND bekommt die Frist mitgeteilt; ohne sie gilt seine eigene von 120 s.
+    lnd_frist = int(m.daten["timeout"])
+    assert lnd_frist >= erreichbar.ZEITLIMIT_SEKUNDEN
+    # Und wir warten LAENGER als LND: dann kommt LNDs eigene Auskunft an
+    # ("dial timeout", "host unreachable") statt unseres Abbruchs.
+    assert gewartet[0] > lnd_frist
+
+
+class _Zaeh(Verbindungsattrappe):
+    """Eine Gegenstelle hinter Tor: jeder Versuch schoepft die Frist aus."""
+
+    def __init__(self, uhr, adressen, antwort="lnd"):
+        super().__init__(adressen=adressen)
+        self.uhr = uhr
+        self.antwort = antwort
+
+    def ruf(self, pfad, macaroon="readonly", daten=None, zeitlimit=None):
+        if pfad != "/v1/peers":
+            return super().ruf(pfad, macaroon, daten, zeitlimit)
+        self.versuche.append(daten["addr"]["host"])
+        if self.antwort == "lnd":
+            # LND gibt nach SEINER Frist auf und sagt es.
+            self.uhr[0] += float(daten["timeout"])
+            raise lnd.LndFehler("500: dial proxy failed: host unreachable")
+        # Oder es sagt gar nichts, und UNSERE Frist laeuft ab.
+        self.uhr[0] += float(zeitlimit)
+        raise lnd.Beschaeftigt("antwortet nicht innerhalb der Frist")
+
+
+def test_bleibt_die_antwort_aus_ist_das_keine_leitung_und_kein_ausfall(
+        monkeypatch):
+    uhr = [1000.0]
+    monkeypatch.setattr(lnd.time, "monotonic", lambda: uhr[0])
+    a = _Zaeh(uhr, ("nur-tor.onion:9735",), antwort="schweigen")
+    with pytest.raises(lnd.KeineLeitung) as fehler:
+        lnd.verbinde_gegenstelle(a, KENNUNG)
+    # Der Kern des Befunds: das ist KEIN "LND antwortet nicht".
+    assert not isinstance(fehler.value, lnd.NichtErreichbar)
+
+
+def test_lnds_eigene_absage_kommt_als_keine_leitung_mit_grund_an(monkeypatch):
+    uhr = [1000.0]
+    monkeypatch.setattr(lnd.time, "monotonic", lambda: uhr[0])
+    a = _Zaeh(uhr, ("nur-tor.onion:9735",))
+    with pytest.raises(lnd.KeineLeitung) as fehler:
+        lnd.verbinde_gegenstelle(a, KENNUNG)
+    assert "host unreachable" in str(fehler.value)
+
+
+@pytest.mark.parametrize("antwort", ["lnd", "schweigen"])
+def test_verbinden_bleibt_in_seiner_gesamtfrist(monkeypatch, antwort):
+    """Drei Adressen zu je einer vollen Tor-Frist waeren ein Aufruf, den
+    Browser und Reverse Proxy vorher abbrechen. Ein neuer Versuch beginnt nur,
+    solange noch eine ganze Frist hineinpasst."""
+    uhr = [1000.0]
+    monkeypatch.setattr(lnd.time, "monotonic", lambda: uhr[0])
+    a = _Zaeh(uhr, ("a.onion:9735", "b.onion:9735", "c.onion:9735"), antwort)
+    with pytest.raises(lnd.KeineLeitung):
+        lnd.verbinde_gegenstelle(a, KENNUNG)
+    assert uhr[0] - 1000.0 <= (lnd.VERBINDEN_GESAMT_SEKUNDEN
+                               + lnd.VERBINDEN_LUFT_SEKUNDEN)
+    assert a.versuche == ["a.onion:9735"]
+
+
+def test_eine_schnelle_absage_laesst_die_naechste_adresse_dran(monkeypatch):
+    """Die Gesamtfrist darf die bewaehrte Reihe nicht abschneiden: ist eine
+    Adresse sofort tot, kommt die naechste noch dran."""
+    uhr = [1000.0]
+    monkeypatch.setattr(lnd.time, "monotonic", lambda: uhr[0])
+    a = Verbindungsattrappe(adressen=("tot.onion:9735", "geht.onion:9735"),
+                            scheitern=("tot.onion:9735",))
+    assert lnd.verbinde_gegenstelle(a, KENNUNG) == "geht.onion:9735"
+
+
+def test_ohne_leitung_geht_kein_auftrag_zum_oeffnen_los():
+    """Und das Oeffnen sagt dann NICHT "unklar": es wurde nichts gesendet."""
+
+    class Schweigt(Kanalattrappe):
+        def ruf(self, pfad, macaroon="readonly", daten=None, zeitlimit=None):
+            if pfad == "/v1/peers":
+                self.gerufen.append((pfad, daten))
+                raise lnd.Beschaeftigt("antwortet nicht innerhalb der Frist")
+            return super().ruf(pfad, macaroon, daten, zeitlimit)
+
+    a = Schweigt()
+    with pytest.raises(lnd.KeineLeitung):
+        lnd.kanal_oeffnen(a, KENNUNG + "@nur-tor.onion:9735", 100_000, 5)
+    assert "/v1/channels" not in [p for p, _ in a.gerufen]
+
+
+# ── Wenn die GEGENSTELLE ablehnt (04.12.2026) ─────────────────────────────
+#
+# Aus dem Betrieb: "woher weiss man, dass die meine Verbindung annehmen?"
+# Vorher gar nicht -- die Mindestgroesse eines fremden Knotens steht in keiner
+# Ankuendigung. Man erfaehrt sie erst aus seiner Absage. Bisher stand die als
+# "Dein Knoten hat das abgelehnt: 500: received funding error from ..." da:
+# falscher Absender, unlesbarer Grund.
+#
+# Die Formen sind nachgelesen in LND v0.21.8: funding/manager.go
+# (handleErrorMsg, failFundingFlow), lnwire/error.go, lnwallet/errors.go,
+# chanacceptor. Was dort nicht steht, wird nicht gedeutet, sondern im
+# Wortlaut der Gegenstelle gezeigt.
+
+GEGEN = "03" + "cd" * 32
+
+
+def _absage(grund):
+    return (f"500: received funding error from {GEGEN}: "
+            f"chan_id={'ef' * 32}, err={grund}")
+
+
+@pytest.mark.parametrize("grund, erwartet", [
+    ("chan size of 0.0002 BTC is below min chan size of 0.01 BTC",
+     {"grund": "zu_klein", "mindest_sat": 1_000_000}),
+    # btcutil schreibt so kurz wie moeglich -- "1 BTC", nicht "1.00000000".
+    ("chan size of 0.5 BTC is below min chan size of 1 BTC",
+     {"grund": "zu_klein", "mindest_sat": 100_000_000}),
+    ("chan size of 0.2 BTC exceeds maximum chan size of 0.16777215 BTC",
+     {"grund": "zu_gross", "hoechst_sat": 16_777_215}),
+    ("channel too large", {"grund": "zu_gross_allgemein"}),
+    ("Number of pending channels exceed maximum",
+     {"grund": "zu_viele_offen"}),
+    # Die Vorgabe eines Kanalwaechters (chanacceptor), der keinen Grund nennt.
+    ("channel rejected", {"grund": "regel"}),
+    # Alles, was LND nicht ausdruecklich weitergibt -- etwa "Synchronizing
+    # blockchain" bei einer Gegenstelle, die noch abgleicht.
+    ("funding failed due to internal error", {"grund": "intern"}),
+    ("channel type required", {"grund": "kanaltyp"}),
+    ("channel type deprecated", {"grund": "kanaltyp"}),
+    ("non-ascii data", {"grund": "unlesbar"}),
+    ("Only channels above 5M sats, sorry",
+     {"grund": "eigene_worte",
+      "wortlaut": "Only channels above 5M sats, sorry"}),
+])
+def test_die_absage_der_gegenstelle_wird_gelesen(grund, erwartet):
+    assert lnd.ablehnung_lesen(_absage(grund)) == {"gegenstelle": GEGEN,
+                                                   **erwartet}
+
+
+@pytest.mark.parametrize("text", [
+    # Der EIGENE Knoten: zu wenig Geld -- keine Absage der Gegenstelle.
+    "500: not enough witness outputs to create funding transaction, "
+    "need 0.011 BTC only have 0.005 BTC available",
+    "Das ist keine Knotenkennung -- erwartet werden 66 Hexzeichen.",
+    "",
+    "500: received funding error from zz: chan_id=1, err=x",
+])
+def test_ein_eigener_fehler_ist_keine_absage(text):
+    assert lnd.ablehnung_lesen(text) is None
+
+
+def test_die_eigenen_worte_bleiben_kurz_und_ohne_steuerzeichen():
+    """Den Text schreibt der Betreiber der Gegenstelle -- also ein Fremder."""
+    d = lnd.ablehnung_lesen(_absage("nein\x07 danke\n" + "x" * 2000))
+    assert d["grund"] == "eigene_worte"
+    assert all(ord(z) >= 32 for z in d["wortlaut"])
+    assert len(d["wortlaut"]) <= lnd.WORTLAUT_HOECHSTENS
+
+
+def test_sagt_die_gegenstelle_nein_kommt_es_als_absage_an():
+    class Nein(Kanalattrappe):
+        def ruf(self, pfad, macaroon="readonly", daten=None, zeitlimit=None):
+            if pfad == "/v1/channels":
+                self.gerufen.append((pfad, daten))
+                raise lnd.LndFehler(_absage(
+                    "chan size of 0.001 BTC is below min chan size of 0.01 BTC"))
+            return super().ruf(pfad, macaroon, daten, zeitlimit)
+
+    with pytest.raises(lnd.GegenstelleLehntAb) as fehler:
+        lnd.kanal_oeffnen(Nein(), KENNUNG + "@1.2.3.4:9735", 100_000, 5)
+    assert fehler.value.absage == {"gegenstelle": GEGEN, "grund": "zu_klein",
+                                   "mindest_sat": 1_000_000}
+
+
+def test_ein_eigener_fehler_beim_oeffnen_bleibt_ein_eigener():
+    class Pleite(Kanalattrappe):
+        def ruf(self, pfad, macaroon="readonly", daten=None, zeitlimit=None):
+            if pfad == "/v1/channels":
+                raise lnd.LndFehler("500: not enough witness outputs")
+            return super().ruf(pfad, macaroon, daten, zeitlimit)
+
+    with pytest.raises(lnd.LndFehler) as fehler:
+        lnd.kanal_oeffnen(Pleite(), KENNUNG + "@1.2.3.4:9735", 100_000, 5)
+    assert not isinstance(fehler.value, lnd.GegenstelleLehntAb)
+
+
 # ── Die Gebuehr einer haengenden Ueberweisung erhoehen (22.09.2026) ────────
 
 
@@ -3804,3 +4017,15 @@ def test_ohne_eingehende_felder_ist_der_rabatt_unbekannt():
         == (None, None)
     assert bericht["cc:2"]["eingang_basis_msat"] is None
     assert bericht["cc:2"]["eingang_ppm"] == -5
+
+
+def test_die_frist_in_der_meldung_bricht_nicht_um(monkeypatch):
+    """"35 s)" stand in der Vorschau mit dem "s)" auf der naechsten Zeile.
+    Zahl und Einheit haengen mit einem festen Leerzeichen zusammen."""
+    uhr = [1000.0]
+    monkeypatch.setattr(lnd.time, "monotonic", lambda: uhr[0])
+    a = _Zaeh(uhr, ("nur-tor.onion:9735",), antwort="schweigen")
+    with pytest.raises(lnd.KeineLeitung) as fehler:
+        lnd.verbinde_gegenstelle(a, KENNUNG)
+    gewartet = lnd.VERBINDEN_FRIST_SEKUNDEN + lnd.VERBINDEN_LUFT_SEKUNDEN
+    assert f"{gewartet} s" in str(fehler.value)

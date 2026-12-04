@@ -2227,6 +2227,9 @@ class LndVollstaendig(FakeLnd):
         self.faellt_aus = set()
         self.gefragt = []
         self.geoeffnet = None
+        # Was LND beim Oeffnen meldet, statt zu oeffnen -- etwa die Absage
+        # einer Gegenstelle, so wie LND sie weiterreicht.
+        self.oeffnen_fehler = ""
         self.gezahlt = None
         # Was /v1/channels/pending liefert -- ohne Eintrag: nichts im Bau.
         self.ausstehend = {}
@@ -2300,6 +2303,9 @@ class LndVollstaendig(FakeLnd):
             # GET listet, POST oeffnet -- derselbe Pfad, zwei Vorgaenge.
             if daten is not None:
                 import base64 as b64
+                if self.oeffnen_fehler:
+                    from satcortex import lnd as lnd_modul
+                    raise lnd_modul.LndFehler(self.oeffnen_fehler)
                 self.geoeffnet = daten
                 roh = bytes.fromhex("ab" * 32)[::-1]
                 return {"funding_txid_bytes": b64.b64encode(roh).decode(),
@@ -4949,6 +4955,22 @@ def test_das_verbinden_oeffnet_keinen_kanal(client, lnd_voll, tmp_path):
     assert lnd_voll.geoeffnet is None
 
 
+def test_eine_langsame_tor_leitung_ist_kein_ausfall_von_lnd(client, lnd_da):
+    """Befund vom 04.12.2026: "Verbinden" zu einem Knoten nur ueber Tor
+    meldete "Lightning antwortet gerade nicht" -- LND lief, nur die Leitung
+    brauchte laenger als unser Zeitlimit. Das sind zwei verschiedene Dinge,
+    und der Unterschied gehoert in die Antwort."""
+    _richte_ein(client)
+    lnd_da.stand = "SERVER_ACTIVE"
+    lnd_da.beschaeftigt_auf = {"/v1/peers"}
+    r = client.post("/api/lightning/verbinden",
+                    json={"adresse": "02" + "aa" * 32 + "@nur-tor.onion:9735"})
+    d = r.json()["detail"]
+    assert d["meldung"] == "verbinden_keine_leitung", r.text
+    assert r.status_code == 400
+    assert d["grund"]
+
+
 def test_der_sicherungs_hinweis_laesst_sich_wegnehmen(client, lnd_da,
                                                       monkeypatch):
     """Aus dem Betrieb, 09.09.2026: der staendige Hinweis auf die
@@ -6456,6 +6478,50 @@ def test_ein_kanal_wird_wirklich_geoeffnet(client, lnd_voll, monkeypatch):
     # Und LND hat den Auftrag auch wirklich bekommen.
     assert lnd_voll.geoeffnet["local_funding_amount"] == "100000"
     assert lnd_voll.geoeffnet["private"] is False
+
+
+def test_lehnt_die_gegenstelle_ab_sagt_die_meldung_wer_und_warum(
+        client, lnd_voll, monkeypatch):
+    """Aus dem Betrieb, 04.12.2026: "woher weiss man, dass die meine
+    Verbindung annehmen?" Vorher stand hier "Dein Knoten hat das abgelehnt"
+    mit LNDs Rohtext -- falscher Absender, und die Grenze stand nur in BTC
+    irgendwo im Satz."""
+    _kanalbereit(client, monkeypatch)
+    lnd_voll.oeffnen_fehler = (
+        "500: received funding error from " + "03" + "cd" * 32
+        + ": chan_id=" + "ef" * 32 + ", err=chan size of 0.001 BTC is below "
+        "min chan size of 0.01 BTC")
+    a = client.post("/api/lightning/kanal/oeffnen", json={
+        "gegenstelle": KENNUNG66 + "@1.2.3.4:9735", "betrag": 100_000,
+        "pin": PIN})
+    assert a.status_code == 400, a.text
+    d = a.json()["detail"]
+    assert d["meldung"] == "kanal_gegenstelle_zu_klein"
+    assert d["mindest_sat"] == 1_000_000
+
+
+def test_mit_eigenen_worten_kommt_der_wortlaut_der_gegenstelle_mit(
+        client, lnd_voll, monkeypatch):
+    _kanalbereit(client, monkeypatch)
+    lnd_voll.oeffnen_fehler = (
+        "500: received funding error from " + "03" + "cd" * 32
+        + ": chan_id=" + "ef" * 32 + ", err=only known peers, sorry")
+    d = client.post("/api/lightning/kanal/oeffnen", json={
+        "gegenstelle": KENNUNG66 + "@1.2.3.4:9735", "betrag": 100_000,
+        "pin": PIN}).json()["detail"]
+    assert d["meldung"] == "kanal_gegenstelle_eigene_worte"
+    assert d["wortlaut"] == "only known peers, sorry"
+
+
+def test_ein_fehler_des_eigenen_knotens_bleibt_beim_eigenen_knoten(
+        client, lnd_voll, monkeypatch):
+    """Die Gegenprobe: zu wenig Geld ist keine Absage der Gegenstelle."""
+    _kanalbereit(client, monkeypatch)
+    lnd_voll.oeffnen_fehler = "500: not enough witness outputs"
+    d = client.post("/api/lightning/kanal/oeffnen", json={
+        "gegenstelle": KENNUNG66 + "@1.2.3.4:9735", "betrag": 100_000,
+        "pin": PIN}).json()["detail"]
+    assert d["meldung"] == "kanal_abgelehnt"
 
 
 def test_ein_neuer_kanal_zieht_die_sicherung_nach(client, lnd_voll,
@@ -8087,6 +8153,25 @@ def test_ein_zeitlimit_beim_kanal_oeffnen_heisst_nicht_dass_nichts_geschah(
                           "betrag": 1_000_000})
     assert a.status_code == 504, a.text
     assert a.json()["detail"]["meldung"] == "kanal_unklar"
+
+
+def test_ohne_leitung_zur_gegenstelle_ist_das_oeffnen_nicht_unklar(
+        client, lnd_da, monkeypatch):
+    """Die Gegenprobe zum Test darueber, Befund vom 04.12.2026.
+
+    "unklar -- NICHT wiederholen" ist richtig, wenn der Auftrag zum Oeffnen
+    an LND ging und die Antwort ausblieb. Bleibt sie schon beim VERBINDEN
+    aus, ging nichts los: kein Auftrag, kein Satoshi. Dann ist "unklar"
+    falsch und haelt jemanden davon ab, es einfach noch einmal zu versuchen.
+    """
+    _sendebereit(client, lnd_da, monkeypatch)
+    lnd_da.beschaeftigt_auf = {"/v1/peers"}
+    a = client.post("/api/lightning/kanal/oeffnen",
+                    json={"gegenstelle": "02" + "ab" * 32 + "@nur-tor.onion:9735",
+                          "betrag": 1_000_000})
+    assert a.status_code == 400, a.text
+    assert a.json()["detail"]["meldung"] == "kanal_keine_leitung"
+    assert "/v1/channels" not in lnd_da.gesendet_an
 
 
 def test_ein_wirklich_abwesendes_lnd_bleibt_unterscheidbar(client, lnd_da,

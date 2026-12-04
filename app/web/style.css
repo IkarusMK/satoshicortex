@@ -2547,3 +2547,18 @@ h5.el-weg { margin: 16px 0 2px; font-size: 13px; font-weight: 600; color: var(--
 .ausw-tabelle td.zahl + td, .ausw-tabelle th.zahl + th { padding-left: 16px; }
 .ausw-tabelle td.ok { color: var(--ok); }
 .ausw-tabelle td.bad { color: var(--danger); }
+
+/* Knoepfe und ihre Meldung in einer Zeile (04.12.2026). Vorher ein
+   Inline-Stil an zwoelf Stellen -- und eine lange Meldung, etwa die Absage
+   einer Gegenstelle, quetschte den Knopf daneben auf zwei Zeilen. Jetzt
+   behalten die Knoepfe ihre Breite, und ist kein Platz, rutscht die Meldung
+   darunter. */
+.aktionszeile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-top: 14px;
+}
+.aktionszeile > .btn { flex-shrink: 0; }
+.aktionszeile > span { flex: 1 1 16em; min-width: 0; }

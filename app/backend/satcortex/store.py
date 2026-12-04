@@ -235,7 +235,10 @@ CREATE TABLE IF NOT EXISTS graphknoten (
     rolle            TEXT NOT NULL,      -- senke | quelle | ausgeglichen | unklar
     neu_erreichbar   INTEGER NOT NULL,
     gemeinsame       INTEGER NOT NULL,
-    ist_gegenstelle  INTEGER NOT NULL
+    ist_gegenstelle  INTEGER NOT NULL,
+    -- Der kleinste Kanal des Knotens. Nachgereicht am 04.12.2026 -- siehe
+    -- NACHGEREICHT unten. NULL: vor der ersten Messung damit.
+    kap_min          INTEGER
 );
 
 -- Je Knoten: mit welchen EIGENEN Gegenstellen er einen Kanal hat. Fuer die
@@ -266,7 +269,7 @@ CREATE TABLE IF NOT EXISTS anker_verlauf (
 GRAPHKNOTEN_SPALTEN = (
     "kennung", "tag", "kanaele", "kapazitaet", "kap_median", "alter_tage",
     "raus_ppm", "raus_linien", "rein_ppm", "rein_linien", "rolle",
-    "neu_erreichbar", "gemeinsame", "ist_gegenstelle")
+    "neu_erreichbar", "gemeinsame", "ist_gegenstelle", "kap_min")
 
 # So viele Messtage bleiben im Ankerverlauf -- vier Wochen, wie beim Netz.
 ANKER_BEHALTEN_TAGE = 28
@@ -283,6 +286,7 @@ ANKER_BEHALTEN_TAGE = 28
 # eine Form: eine Spalte anhaengen, nie eine aendern oder entfernen.
 NACHGEREICHT = (
     ("netzgebuehren", "stufen", "TEXT"),
+    ("graphknoten", "kap_min", "INTEGER"),
 )
 
 
@@ -963,7 +967,8 @@ class Ablage:
                    int(k.get("rein_linien") or 0), str(k["rolle"]),
                    int(k.get("neu_erreichbar") or 0),
                    int(k.get("gemeinsame") or 0),
-                   1 if k.get("ist_gegenstelle") else 0) for k in knoten]
+                   1 if k.get("ist_gegenstelle") else 0,
+                   k.get("kap_min")) for k in knoten]
         paare = [(str(k["kennung"]), str(g)) for k in knoten
                  for g in (k.get("verbunden_mit") or ())]
         with self._schreibend() as v:

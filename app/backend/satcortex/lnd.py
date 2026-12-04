@@ -18,6 +18,7 @@ Zwei Dinge unterscheiden LND von bitcoind:
 from __future__ import annotations
 
 import base64
+import decimal
 import hashlib
 import shutil
 import json
@@ -100,6 +101,36 @@ class ZahlungUnterwegs(Beschaeftigt):
 
 class LndFehler(Exception):
     """LND antwortet, lehnt den Aufruf aber ab."""
+
+
+class KeineLeitung(LndFehler):
+    """Zur GEGENSTELLE kam keine Leitung zustande -- LND selbst laeuft.
+
+    DER BEFUND VOM 04.12.2026: ein Zeitlimit beim Verbinden kam als
+    "Lightning antwortet nicht" an, beim Kanaloeffnen sogar als "unklar,
+    NICHT wiederholen". Beides falsch: LND lief, nur die Leitung ueber Tor
+    brauchte laenger -- und zum Oeffnen ging kein Auftrag los. Als Unterklasse
+    von LndFehler behandeln alle bisherigen Aufrufer sie unveraendert.
+    """
+
+
+class GegenstelleLehntAb(LndFehler):
+    """Die GEGENSTELLE hat den Kanal abgelehnt -- nicht der eigene Knoten.
+
+    Aus dem Betrieb, 04.12.2026: "woher weiss man, dass die meine Verbindung
+    annehmen?" Die Mindestgroesse eines fremden Knotens kuendigt niemand an;
+    man erfaehrt sie aus seiner Absage. Bis dahin stand die als "Dein Knoten
+    hat das abgelehnt: 500: received funding error from ..." da -- falscher
+    Absender, und die Grenze in BTC mitten im Rohtext.
+
+    "absage" ist, was ablehnung_lesen() daraus gemacht hat. Geld ist dabei
+    keines geflossen: LND sendet die Finanzierung erst, wenn die Gegenstelle
+    unterschrieben hat, und eine Absage kommt vorher.
+    """
+
+    def __init__(self, text: str, absage: Dict[str, Any]) -> None:
+        super().__init__(text)
+        self.absage = absage
 
 
 # Die Zustaende aus lnrpc/stateservice.proto, in der Reihenfolge des
@@ -241,7 +272,7 @@ class Knoten:
                 # nicht, WELCHE Uhr abgelaufen ist.
                 raise Beschaeftigt(
                     "keine Meldung innerhalb von "
-                    + (f"{frist:.0f} s" if frist else "der Frist")) from fehler
+                    + (f"{frist:.0f}\u00a0s" if frist else "der Frist")) from fehler
             raise NichtErreichbar(str(fehler)) from fehler
 
     def ruf(self, pfad: str, macaroon: str = "readonly",
@@ -294,7 +325,7 @@ class Knoten:
             if isinstance(fehler, (socket.timeout, TimeoutError)) \
                or isinstance(grund, (socket.timeout, TimeoutError)):
                 raise Beschaeftigt(
-                    f"antwortet nicht innerhalb von {frist:.0f} s") from fehler
+                    f"antwortet nicht innerhalb von {frist:.0f}\u00a0s") from fehler
             raise NichtErreichbar(str(fehler)) from fehler
         except ValueError as fehler:
             raise LndFehler(f"unverstaendliche Antwort: {fehler}") from fehler
@@ -350,7 +381,7 @@ class Knoten:
                or isinstance(grund, (socket.timeout, TimeoutError)):
                 raise Beschaeftigt(
                     "keine Antwort innerhalb von "
-                    + (f"{frist:.0f} s" if frist else "der Frist")) from fehler
+                    + (f"{frist:.0f}\u00a0s" if frist else "der Frist")) from fehler
             raise NichtErreichbar(str(fehler)) from fehler
 
 
@@ -1837,13 +1868,30 @@ def verbinde(knoten: Knoten, zeile: str,
         raise LndFehler(
             "Erwartet wird Kennung@Adresse:Port, so wie im Graphen.")
     _pruefe_aeusseres_ziel(wirt, netz_praefix)
-    knoten.ruf("/v1/peers", macaroon=EIGENES_MACAROON, daten={
-        "addr": {"pubkey": kennung, "host": wirt},
-        # NICHT dauerhaft. perm=true liesse LND ewig nachverbinden, auch zu
-        # einer Gegenstelle, die jemand einmal versehentlich eingetippt hat.
-        # Verbindungen, an denen ein Kanal haengt, haelt LND ohnehin selbst.
-        "perm": False,
-    })
+    gewartet = VERBINDEN_FRIST_SEKUNDEN + VERBINDEN_LUFT_SEKUNDEN
+    try:
+        knoten.ruf("/v1/peers", macaroon=EIGENES_MACAROON, daten={
+            "addr": {"pubkey": kennung, "host": wirt},
+            # NICHT dauerhaft. perm=true liesse LND ewig nachverbinden, auch
+            # zu einer Gegenstelle, die jemand einmal versehentlich eingetippt
+            # hat. Verbindungen, an denen ein Kanal haengt, haelt LND ohnehin
+            # selbst.
+            "perm": False,
+            # LNDs eigene Frist fuer diesen einen Versuch. Ohne sie gelten
+            # seine 120 s -- laenger, als irgendein Browser wartet.
+            "timeout": str(VERBINDEN_FRIST_SEKUNDEN),
+        }, zeitlimit=gewartet)
+    except Beschaeftigt as fehler:
+        # Festes Leerzeichen (wie bei allen Fristen hier): die Meldung
+        # steht in der Oberflaeche, "35" und "s" gehoeren zusammen.
+        raise KeineLeitung(
+            f"keine Antwort innerhalb von {gewartet}\u00a0s") from fehler
+    except LndFehler as fehler:
+        # "already connected" ist kein Fehlschlag; das entscheidet der
+        # Aufrufer, und dafuer bleibt die Ausnahme, wie sie ist.
+        if "already connected" in str(fehler).lower():
+            raise
+        raise KeineLeitung(str(fehler)) from fehler
 
 
 def _pruefe_aeusseres_ziel(wirt: str, netz_praefix: str) -> None:
@@ -1865,6 +1913,25 @@ def _pruefe_aeusseres_ziel(wirt: str, netz_praefix: str) -> None:
 # durchprobiert. Ein Knoten darf beliebig viele ankuendigen; jede kostet im
 # schlechtesten Fall ein volles Verbindungs-Zeitlimit.
 VERBINDUNGSVERSUCHE = 3
+
+# Wie lange EIN Verbindungsversuch dauern darf -- und es ist dieselbe Zahl wie
+# bei der Erreichbarkeitsmessung, aus demselben Grund: ueber Tor dauert allein
+# der Aufbau des Kreises regelmaessig zehn bis zwanzig Sekunden.
+#
+# DER BEFUND VOM 04.12.2026: hier galten die ueblichen 5 s. LNDs ConnectPeer
+# blockiert aber, bis die Leitung steht (nachgelesen in v0.21.8, server.go) --
+# unser Zeitlimit lief ab, und die Oberflaeche meldete "Lightning antwortet
+# gerade nicht" ueber einen Knoten, der lief.
+#
+# LND bekommt die Frist mitgeteilt, und wir warten die LUFT laenger: so kommt
+# LNDs eigene Auskunft an ("host unreachable") statt unseres Abbruchs.
+VERBINDEN_FRIST_SEKUNDEN = 30
+VERBINDEN_LUFT_SEKUNDEN = 5
+
+# Alle Versuche zusammen. Ein neuer beginnt nur, solange noch eine ganze
+# Frist hineinpasst; der Aufruf endet damit spaetestens nach GESAMT + LUFT.
+# Eine sofort tote Adresse kostet fast nichts, dann kommt die naechste dran.
+VERBINDEN_GESAMT_SEKUNDEN = 40
 
 
 def _adressen_aus_graph(knoten: Knoten, kennung: str) -> List[str]:
@@ -1927,7 +1994,11 @@ def verbinde_gegenstelle(knoten: Knoten, zeile: str,
                       for a in adressen[:VERBINDUNGSVERSUCHE]]
 
     letzter: Optional[LndFehler] = None
+    ende = time.monotonic() + VERBINDEN_GESAMT_SEKUNDEN
     for kandidat in kandidaten:
+        if letzter is not None \
+           and ende - time.monotonic() < VERBINDEN_FRIST_SEKUNDEN:
+            break
         try:
             verbinde(knoten, kandidat, netz_praefix)
             return kandidat.partition("@")[2]
@@ -1955,6 +2026,75 @@ def verbinde_gegenstelle(knoten: Knoten, zeile: str,
 # Darunter lehnt es selbst ab; wir fangen es vorher ab, um einen lesbaren
 # Satz zu geben statt einer gRPC-Meldung.
 KANAL_MIN_SAT = 20_000
+
+# ── Die Absage einer Gegenstelle lesen (04.12.2026) ───────────────────────
+#
+# Nachgelesen in LND v0.21.8. Lehnt die Gegenstelle ab, schickt sie eine
+# lnwire.Error, und LND reicht sie so weiter (funding/manager.go,
+# handleErrorMsg; lnwire/error.go):
+#
+#   received funding error from <ihre Kennung>: chan_id=<hex>, err=<Grund>
+#
+# Den Grund schreibt bei LND einer von wenigen festen Texten (failFundingFlow
+# gibt nur ReservationError, FundingError und Kanalwaechter-Absagen im
+# Wortlaut weiter, alles andere als "internal error"). Ein anderer Knoten --
+# CLN, Eclair -- oder ein Kanalwaechter mit eigenem Text schreibt, was er
+# will: das wird nicht gedeutet, sondern im Wortlaut gezeigt.
+_ABSAGE = re.compile(r"received funding error from ([0-9a-f]{66}): "
+                     r"chan_id=[0-9a-f]*, err=(.*)\Z", re.DOTALL)
+# btcutil.Amount schreibt so kurz wie moeglich: "0.01 BTC", "1 BTC".
+_BTC = r"([0-9]+(?:\.[0-9]{1,8})?) BTC"
+_ZU_KLEIN = re.compile(r"chan size of .+ is below min chan size of "
+                       + _BTC + r"\Z")
+_ZU_GROSS = re.compile(r"chan size of .+ exceeds maximum chan size of "
+                       + _BTC + r"\Z")
+_ABSAGE_FEST = {
+    "channel too large": "zu_gross_allgemein",            # lnwire.FundingError
+    "Number of pending channels exceed maximum": "zu_viele_offen",
+    "channel type required": "kanaltyp",
+    "channel type deprecated": "kanaltyp",
+    "channel rejected": "regel",                          # Kanalwaechter
+    "funding failed due to internal error": "intern",     # alles uebrige
+    "non-ascii data": "unlesbar",                         # lnwire.Error
+}
+# Den Wortlaut schreibt ein Fremder. Er kommt gekuerzt und ohne
+# Steuerzeichen an -- angezeigt wird er ohnehin nur als Text.
+WORTLAUT_HOECHSTENS = 200
+
+
+def _sat_aus_btc(text: str) -> int:
+    return int(decimal.Decimal(text) * 100_000_000)
+
+
+def ablehnung_lesen(text: str) -> Optional[Dict[str, Any]]:
+    """Was die Gegenstelle gesagt hat -- oder None, wenn es keine Absage
+    einer Gegenstelle ist, sondern ein Fehler des eigenen Knotens."""
+    treffer = _ABSAGE.search(text or "")
+    if not treffer:
+        return None
+    grund = treffer.group(2).strip()
+    absage: Dict[str, Any] = {"gegenstelle": treffer.group(1)}
+    klein = _ZU_KLEIN.match(grund)
+    if klein:
+        return {**absage, "grund": "zu_klein",
+                "mindest_sat": _sat_aus_btc(klein.group(1))}
+    gross = _ZU_GROSS.match(grund)
+    if gross:
+        return {**absage, "grund": "zu_gross",
+                "hoechst_sat": _sat_aus_btc(gross.group(1))}
+    if grund in _ABSAGE_FEST:
+        return {**absage, "grund": _ABSAGE_FEST[grund]}
+    wortlaut = " ".join("".join(z if z.isprintable() else " "
+                                for z in grund).split())
+    if not wortlaut:
+        return {**absage, "grund": "unlesbar"}
+    return {**absage, "grund": "eigene_worte",
+            "wortlaut": wortlaut[:WORTLAUT_HOECHSTENS]}
+
+
+# Wie lange auf OpenChannelSync gewartet wird. Die Oberflaeche wartet
+# laenger: Verbinden und Oeffnen hintereinander (test_oberflaeche haelt das).
+KANAL_OEFFNEN_ZEITLIMIT_SEKUNDEN = 60
 
 # Ab wo ein Kanal nicht mehr KNAPP ist -- und das ist keine Geschmacksfrage.
 #
@@ -2021,25 +2161,41 @@ def kanal_oeffnen(knoten: Knoten, zeile: str, betrag_sat: int,
 
     # Erst verbinden -- ueber die angegebene Adresse oder ueber die aus dem
     # eigenen Graphen. Eine bestehende Verbindung stoert dabei nicht.
-    verbinde_gegenstelle(knoten, zeile, netz_praefix)
+    #
+    # Bleibt hier eine Antwort aus, ist NICHTS losgegangen: der Auftrag zum
+    # Oeffnen folgt erst danach. "Unklar, nicht wiederholen" waere falsch
+    # (Befund vom 04.12.2026) -- deshalb wird aus dem Zeitlimit hier eine
+    # fehlende Leitung, auch wenn schon das Nachschlagen im Graphen hing.
+    try:
+        verbinde_gegenstelle(knoten, zeile, netz_praefix)
+    except Beschaeftigt as fehler:
+        raise KeineLeitung(str(fehler)) from fehler
 
-    antwort = knoten.ruf("/v1/channels", macaroon=EIGENES_MACAROON, daten={
-        # REST nimmt die Kennung als base64 der rohen Bytes.
-        "node_pubkey": base64.b64encode(bytes.fromhex(kennung)).decode(),
-        "local_funding_amount": str(int(betrag_sat)),
-        "sat_per_vbyte": str(int(satz_sat_vb)),
-        # Ein oeffentlicher Kanal erscheint im Graphen -- genau darum geht es
-        # bei einem Knoten, der teilnehmen soll. Privat ist die Ausnahme.
-        "private": bool(privat),
-        # Kein Geld an die Gegenstelle verschenken. push_sat waere ein
-        # Geschenk ohne Gegenleistung, und niemand erwartet es.
-        "push_sat": "0",
-        # Nur bestaetigte Mittel. Unbestaetigte koennten noch verschwinden,
-        # und ein Kanal auf einer verschwundenen Ausgabe ist ein Problem,
-        # das man erst Stunden spaeter bemerkt.
-        "min_confs": 1,
-        "spend_unconfirmed": False,
-    }, zeitlimit=60.0) or {}
+    try:
+        antwort = knoten.ruf("/v1/channels", macaroon=EIGENES_MACAROON,
+                             daten={
+            # REST nimmt die Kennung als base64 der rohen Bytes.
+            "node_pubkey": base64.b64encode(bytes.fromhex(kennung)).decode(),
+            "local_funding_amount": str(int(betrag_sat)),
+            "sat_per_vbyte": str(int(satz_sat_vb)),
+            # Ein oeffentlicher Kanal erscheint im Graphen -- genau darum
+            # geht es bei einem Knoten, der teilnehmen soll. Privat ist die
+            # Ausnahme.
+            "private": bool(privat),
+            # Kein Geld an die Gegenstelle verschenken. push_sat waere ein
+            # Geschenk ohne Gegenleistung, und niemand erwartet es.
+            "push_sat": "0",
+            # Nur bestaetigte Mittel. Unbestaetigte koennten noch
+            # verschwinden, und ein Kanal auf einer verschwundenen Ausgabe
+            # ist ein Problem, das man erst Stunden spaeter bemerkt.
+            "min_confs": 1,
+            "spend_unconfirmed": False,
+        }, zeitlimit=KANAL_OEFFNEN_ZEITLIMIT_SEKUNDEN) or {}
+    except LndFehler as fehler:
+        absage = ablehnung_lesen(str(fehler))
+        if absage is None:
+            raise
+        raise GegenstelleLehntAb(str(fehler), absage) from fehler
 
     txid = _txid_lesbar(antwort.get("funding_txid_bytes") or "")
     return {

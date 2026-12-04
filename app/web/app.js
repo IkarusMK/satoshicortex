@@ -277,6 +277,7 @@ const I18N = {
     kd_stand: "Stand der Messung: {tag}",
     kd_z_neu: "{n} neu erreichbar",
     kd_z_kanaele: "{n} Kanäle, {btc}",
+    kd_z_kleinster: "kleinster Kanal {sat}",
     kd_z_ppm: "zu ihm {rein} ppm, von ihm {raus} ppm",
     kd_ppm_paar: "{rein} / {raus}",
     kd_rolle_senke: "Empfänger",
@@ -315,6 +316,7 @@ const I18N = {
     mn_r_netz: "Im Netz",
     mn_r_neu: "Neu erreichbar",
     mn_r_groesse: "Größe",
+    mn_r_kleinster: "Kleinster Kanal",
     mn_r_ppm: "Gebühr zu ihm / von ihm",
     mn_w_ppm: "{rein} / {raus} ppm",
     mn_r_adresse: "Erreichbar über",
@@ -537,6 +539,8 @@ const I18N = {
     unt_leer: "Da steht noch kein Text.",
     unt_nicht_bereit: "Lightning läuft noch nicht — ohne Wallet gibt es keinen Schlüssel zum Unterschreiben.",
     vb_knopf: "Verbinden",
+    vb_laeuft: "Verbinde … über Tor kann das bis zu einer halben Minute dauern.",
+    verbinden_keine_leitung: "Zu diesem Knoten kam keine Leitung zustande. Dein Lightning läuft — über Tor klappt es oft beim zweiten Versuch, oder der Knoten ist gerade nicht online. (LND: {grund})",
     vb_verbunden: "Verbunden — die Leitung steht jetzt in der Liste darunter. Sie ist nicht dauerhaft: reißt sie ab, baut LND sie ohne Kanal nicht von selbst wieder auf.",
     vb_hinweis: "Damit jemand einen Kanal zu DIR öffnet, musst du übrigens gar nichts tun — dein Knoten ist erreichbar und nimmt alles ab der eingestellten Mindestgröße an. Was hilft, ist ein Name, den man wiedererkennt.",
     lv_titel: "Deine Verbindungen",
@@ -1400,6 +1404,8 @@ const I18N = {
     ko_b_kapazitaet: "Kapazität",
     ko_b_gemeldet: "Zuletzt gemeldet",
     ko_b_vor_tagen: "vor {n} Tagen",
+    ko_b_heute: "heute",
+    ko_b_gestern: "gestern",
     ko_b_still: "Dieser Knoten hat sich seit Wochen nicht gemeldet. Das ist der teuerste Fall von allen: verschwindet die Gegenstelle, gibt es kein einvernehmliches Schließen mehr — nur noch das erzwungene, mit Gebühren und Wartezeit.",
     ko_b_ohne_adresse: "Dieser Knoten kündigt keine Adresse an. Dein Knoten kann ihn dann von sich aus nicht erreichen.",
     ko_b_wenig: "Wenige Kanäle — dieser Knoten ist kaum eingebunden. Über ihn führt fast kein Weg ins restliche Netz.",
@@ -1408,6 +1414,7 @@ const I18N = {
     ko_b_rolle: "Rolle im Netz",
     ko_b_ppm: "Andere zu ihm / er selbst (ppm)",
     ko_b_neu: "Neu erreichbar",
+    ko_b_kleinster: "Kleinster Kanal (Hinweis auf seine Mindestgröße)",
     ko_b_schon_partner: "schon deine Gegenstelle",
     ko_b_senke: "Ein Empfänger: Bei ihm kommen vor allem Zahlungen an. Ein Kanal zu ihm verdient, solange auf deiner Seite etwas liegt – Nachschub kommt über einen Kanal zu einem Zahler.",
     ko_b_quelle: "Ein Zahler: Von ihm gehen vor allem Zahlungen los. Ein Kanal zu ihm füllt deine Seite auf; verdient wird dann über deine anderen Kanäle.",
@@ -1561,7 +1568,7 @@ const I18N = {
     ko_warnung: "Das Geld ist danach GEBUNDEN. Nicht verloren, aber gebunden: es kommt erst wieder heraus, wenn der Kanal geschlossen wird, und das kostet ein zweites Mal Gebühren. Wähle eine Gegenstelle, die zuverlässig erreichbar ist — bei einer, die nicht mehr antwortet, wird das Schließen deutlich teurer.",
     ko_gegenstelle: "Mit welchem Knoten",
     ko_gegenstelle_d: "Die Kennung des Knotens, mit dem du den Kanal teilen willst — 66 Zeichen. Die Adresse dahinter („@host:9735“) darfst du mitschicken, musst du aber nicht: fehlt sie, holt dein Knoten sie aus seinem eigenen Graphen.",
-    ko_knoepfe_d: "Dreierlei mit derselben Kennung. „Gegenstelle ansehen“ fragt nur deinen eigenen Graphen — niemand erfährt davon. „Verbinden“ baut eine bloße Leitung auf: kein Kanal, kein Satoshi. Für einen Kanal brauchst du es nicht, das erledigt „Kanal öffnen“ von selbst.",
+    ko_knoepfe_d: "Dreierlei mit derselben Kennung. „Knoten ansehen“ fragt nur deinen eigenen Graphen — niemand erfährt davon. „Verbinden“ baut eine bloße Leitung auf: kein Kanal, kein Satoshi. Für einen Kanal brauchst du es nicht, das erledigt „Kanal öffnen“ von selbst.",
     ko_betrag: "Kanalgröße (sat)",
     ko_betrag_d: "Wie viel du in den Kanal legst. Ein großer Kanal zu einer gut vernetzten, stabilen Gegenstelle nützt mehr als viele kleine.",
     ko_knapp: "Dieser Kanal ist knapp bemessen. Empfohlen werden mindestens {n} sat — und der Grund ist kein wirtschaftlicher: Steigen die Gebühren auf der Kette, kostet das Schließen irgendwann mehr, als im Kanal liegt. Wer dann nicht schließen KANN, kann auch einen Betrugsversuch der Gegenstelle nicht mehr bestrafen — und genau davon lebt die Sicherheit eines Kanals. Zum Zahlen und Empfangen reicht er trotzdem; du solltest es nur wissen.",
@@ -1575,7 +1582,17 @@ const I18N = {
     ko_reicht: "Das reicht. Nach dem Öffnen dauert es ein paar Bestätigungen, bis der Kanal nutzbar ist.",
     ko_fehlt: "Es fehlen {n} sat. Zahl erst On-Chain ein — unter „Wallet“ steht deine Einzahladresse.",
     ko_erst_pruefen: "Erst nachrechnen. Der Knopf geht auf, wenn das Guthaben reicht.",
-    ko_laeuft: "Wird geöffnet — einen Moment.",
+    ko_laeuft: "Wird geöffnet — über Tor kann das eine halbe Minute dauern.",
+    kanal_gegenstelle_zu_klein: "Die Gegenstelle hat den Kanal abgelehnt: Er ist ihr zu klein. Sie nimmt Kanäle erst ab {mindest_sat} sat an. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_gegenstelle_zu_gross: "Die Gegenstelle hat den Kanal abgelehnt: Er ist ihr zu groß. Sie nimmt höchstens {hoechst_sat} sat an. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_gegenstelle_zu_gross_allgemein: "Die Gegenstelle hat den Kanal abgelehnt: Er ist ihr zu groß. Eine Grenze hat sie nicht genannt. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_gegenstelle_zu_viele_offen: "Die Gegenstelle hat den Kanal abgelehnt: Bei ihr warten gerade zu viele neue Kanäle auf ihre Bestätigung. Später noch einmal versuchen. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_gegenstelle_regel: "Die Gegenstelle hat den Kanal abgelehnt, ohne einen Grund zu nennen. So antwortet ein Knoten, dessen Betreiber eigene Regeln für neue Kanäle aufgestellt hat — etwa eine Mindestgröße oder nur bekannte Partner. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_gegenstelle_intern: "Die Gegenstelle hat den Kanal abgelehnt: ein Fehler auf ihrer Seite, den sie nicht näher nennt — zum Beispiel, weil sie gerade noch mit der Blockchain abgleicht. Später noch einmal versuchen. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_gegenstelle_kanaltyp: "Die Gegenstelle hat den Kanal abgelehnt: Sie verlangt eine andere Kanalart, als dein Knoten angeboten hat. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_gegenstelle_unlesbar: "Die Gegenstelle hat den Kanal abgelehnt; ihre Begründung kam nicht lesbar an. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_gegenstelle_eigene_worte: "Die Gegenstelle hat den Kanal abgelehnt. Ihre Begründung: „{wortlaut}“. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
+    kanal_keine_leitung: "Zu diesem Knoten kam keine Leitung zustande. Es wurde nichts gesendet, dein Guthaben ist unverändert — über Tor klappt es oft beim zweiten Versuch. (LND: {grund})",
     ko_fertig: "Der Kanal wird geöffnet. Finanzierung: {txid}. Sobald sie bestätigt ist, taucht er in der Liste auf.",
     kanal_zu_klein: "Ein Kanal braucht mindestens {einzelheit} sat.",
     kanal_abgelehnt: "Dein Knoten hat das abgelehnt: {einzelheit}",
@@ -1951,6 +1968,7 @@ const I18N = {
     kd_stand: "Measured on {tag}",
     kd_z_neu: "{n} newly reachable",
     kd_z_kanaele: "{n} channels, {btc}",
+    kd_z_kleinster: "smallest channel {sat}",
     kd_z_ppm: "to it {rein} ppm, from it {raus} ppm",
     kd_ppm_paar: "{rein} / {raus}",
     kd_rolle_senke: "Sink",
@@ -1989,6 +2007,7 @@ const I18N = {
     mn_r_netz: "In the network",
     mn_r_neu: "Newly reachable",
     mn_r_groesse: "Size",
+    mn_r_kleinster: "Smallest channel",
     mn_r_ppm: "Fee to it / from it",
     mn_w_ppm: "{rein} / {raus} ppm",
     mn_r_adresse: "Reachable via",
@@ -2211,6 +2230,8 @@ const I18N = {
     unt_leer: "There is no text yet.",
     unt_nicht_bereit: "Lightning is not running yet — without a wallet there is no key to sign with.",
     vb_knopf: "Connect",
+    vb_laeuft: "Connecting … over Tor this can take up to half a minute.",
+    verbinden_keine_leitung: "No connection to this node came about. Your Lightning is running — over Tor a second try often works, or the node is not online right now. (LND: {grund})",
     vb_verbunden: "Connected — the line now appears in the list below. It is not permanent: if it drops, LND will not rebuild it on its own without a channel.",
     vb_hinweis: "For someone to open a channel to YOU, by the way, you need do nothing at all — your node is reachable and accepts anything above the minimum size you set. What helps is a name people recognise.",
     lv_titel: "Your connections",
@@ -3072,6 +3093,8 @@ const I18N = {
     ko_b_kapazitaet: "Capacity",
     ko_b_gemeldet: "Last announced",
     ko_b_vor_tagen: "{n} days ago",
+    ko_b_heute: "today",
+    ko_b_gestern: "yesterday",
     ko_b_still: "This node has not announced itself for weeks. That is the most expensive case of all: if the peer disappears, there is no cooperative close any more — only the forced one, with fees and a waiting period.",
     ko_b_ohne_adresse: "This node announces no address. Your node cannot reach it on its own.",
     ko_b_wenig: "Few channels — this node is barely connected. Almost no path into the rest of the network runs through it.",
@@ -3080,6 +3103,7 @@ const I18N = {
     ko_b_rolle: "Role in the network",
     ko_b_ppm: "Others to it / itself (ppm)",
     ko_b_neu: "Newly reachable",
+    ko_b_kleinster: "Smallest channel (a hint at its minimum size)",
     ko_b_schon_partner: "already your peer",
     ko_b_senke: "A sink: money flows out towards it. A channel to it earns as long as there is something on your side – a channel to a source brings the refill.",
     ko_b_quelle: "A source: money comes in from it. A channel to it refills your side; the earning then happens over your other channels.",
@@ -3233,7 +3257,7 @@ const I18N = {
     ko_warnung: "The money is TIED UP afterwards. Not lost, but tied up: it only comes back out when the channel is closed, and that costs fees a second time. Pick a peer that is reliably reachable — with one that stops answering, closing gets substantially more expensive.",
     ko_gegenstelle: "With which node",
     ko_gegenstelle_d: "The pubkey of the node you want to share the channel with — 66 characters. You may add the address (“@host:9735”), but you need not: without it your node looks it up in its own graph.",
-    ko_knoepfe_d: "Three things with the same pubkey. “Inspect peer” only asks your own graph — nobody finds out. “Connect” opens a plain line: no channel, no satoshi. You do not need it for a channel; “Open a channel” does that by itself.",
+    ko_knoepfe_d: "Three things with the same pubkey. “Look at the node” only asks your own graph — nobody finds out. “Connect” opens a plain line: no channel, no satoshi. You do not need it for a channel; “Open a channel” does that by itself.",
     ko_betrag: "Channel size (sat)",
     ko_betrag_d: "How much you put into the channel. One big channel to a well connected, stable peer is worth more than many small ones.",
     ko_knapp: "This channel is on the small side. At least {n} sat is recommended — and the reason is not economic: if on-chain fees rise, closing eventually costs more than the channel holds. Whoever cannot close can no longer punish a cheating counterparty either, and that is exactly what a channel's security rests on. For paying and receiving it is still fine; you should just know.",
@@ -3247,7 +3271,17 @@ const I18N = {
     ko_reicht: "That is enough. After opening it takes a few confirmations until the channel is usable.",
     ko_fehlt: "{n} sat short. Deposit on-chain first — your deposit address is under “Wallet”.",
     ko_erst_pruefen: "Work it out first. The button opens once the balance is enough.",
-    ko_laeuft: "Opening — one moment.",
+    ko_laeuft: "Opening — over Tor this can take half a minute.",
+    kanal_gegenstelle_zu_klein: "The peer refused the channel: it is too small for them. They accept channels from {mindest_sat} sat. Nothing was sent, your balance is unchanged.",
+    kanal_gegenstelle_zu_gross: "The peer refused the channel: it is too large for them. They accept at most {hoechst_sat} sat. Nothing was sent, your balance is unchanged.",
+    kanal_gegenstelle_zu_gross_allgemein: "The peer refused the channel: it is too large for them. They did not name a limit. Nothing was sent, your balance is unchanged.",
+    kanal_gegenstelle_zu_viele_offen: "The peer refused the channel: too many new channels are waiting for confirmation on their side right now. Try again later. Nothing was sent, your balance is unchanged.",
+    kanal_gegenstelle_regel: "The peer refused the channel without giving a reason. That is how a node answers whose operator has set their own rules for new channels — such as a minimum size, or known partners only. Nothing was sent, your balance is unchanged.",
+    kanal_gegenstelle_intern: "The peer refused the channel: an error on their side that they do not specify — for example because they are still catching up with the blockchain. Try again later. Nothing was sent, your balance is unchanged.",
+    kanal_gegenstelle_kanaltyp: "The peer refused the channel: they require a different channel type than your node offered. Nothing was sent, your balance is unchanged.",
+    kanal_gegenstelle_unlesbar: "The peer refused the channel; their reason did not arrive in readable form. Nothing was sent, your balance is unchanged.",
+    kanal_gegenstelle_eigene_worte: "The peer refused the channel. Their reason: “{wortlaut}”. Nothing was sent, your balance is unchanged.",
+    kanal_keine_leitung: "No connection to this node came about. Nothing was sent, your balance is unchanged — over Tor a second try often works. (LND: {grund})",
     ko_fertig: "The channel is being opened. Funding: {txid}. Once it confirms it shows up in the list.",
     kanal_zu_klein: "A channel needs at least {einzelheit} sat.",
     kanal_abgelehnt: "Your node refused that: {einzelheit}",
@@ -3418,8 +3452,12 @@ const FRIST_MS = 25000;
    unterwegs sein."
 
    Die Wache dazu steht in test_oberflaeche.py und vergleicht diese Zahl mit
-   der des Servers. */
-const FRIST_GELD_MS = 95000;
+   der des Servers.
+
+   Seit dem 04.12.2026 hoeher: das Oeffnen eines Kanals verbindet zuerst,
+   und das darf ueber Tor bis zu 45 s dauern -- danach erst wartet der Server
+   bis zu 60 s auf LND. Beides hintereinander muss hier hineinpassen. */
+const FRIST_GELD_MS = 120000;
 
 /* Die Frist fuer die Kacheln -- den groessten Abruf der Anwendung.
 
@@ -3438,16 +3476,23 @@ const FRIST_KACHELN_MS = 120000;
    Gibt false zurueck, wenn NICHTS ENTSCHIEDEN ist: dann bleibt der Knopf zu.
    "Nicht wiederholen" im Text zu schreiben und das Wiederholen im selben
    Atemzug wieder anzubieten, waere eine halbe Warnung. */
+// Betraege, die der Server in einer Meldung mitschickt ("mindest_sat"), mit
+// Tausenderpunkten -- "ab 1.000.000 sat", nicht "ab 1000000 sat".
+function meldungsWerte(d) {
+  return Object.fromEntries(Object.entries(d || {}).map(([name, wert]) =>
+    [name, name.endsWith("_sat") && typeof wert === "number" ? zahl(wert) : wert]));
+}
+
 function geldfehler(e, meldung, unklar) {
   if (e && e.abgemeldet) return false;
   // Zwei Wege, auf denen kein Bescheid kommt: die Oberflaeche bricht ab
   // (netzfehler), oder der Server sagt selbst, dass er es nicht weiss (504).
   if (e && (e.netzfehler || e.status === 504)) {
-    const d = (e && e.detail) || {};
+    const d = meldungsWerte(e && e.detail);
     meldung.textContent = t(d.meldung || unklar, d);
     return false;
   }
-  const d = (e && e.detail) || {};
+  const d = meldungsWerte(e && e.detail);
   meldung.textContent = d.meldung ? t(d.meldung, d) : t("e_fehler");
   // Der Server verlangt eine PIN, die Oberflaeche wusste nichts davon --
   // etwa weil sie in einem anderen Reiter eingerichtet wurde. Dann den
@@ -3459,6 +3504,10 @@ function geldfehler(e, meldung, unklar) {
 // Die Erreichbarkeitsmessung baut echte Verbindungen ueber Tor auf: je
 // Adresse bis zu einer halben Minute, und es koennen mehrere sein.
 const FRIST_MESSUNG_MS = 180000;
+// Verbinden mit einer Gegenstelle: ueber Tor bis zu einer halben Minute je
+// Versuch, zusammen hoechstens 45 s (lnd.VERBINDEN_GESAMT_SEKUNDEN + Luft).
+// Mit der 25-Sekunden-Vorgabe gaebe die Oberflaeche vorher auf.
+const FRIST_VERBINDEN_MS = 60000;
 
 async function api(pfad, methode = "GET", koerper, frist = FRIST_MS) {
   let antwort;
@@ -6814,6 +6863,14 @@ function zeichneLnIch(k) {
 
 function sats(n) { return zahl(n) + " sat"; }
 
+// Der kleinste Kanal, den ein Knoten heute hat (04.12.2026) -- der beste
+// Hinweis auf seine Mindestgroesse. Eine Zusage ist es nicht: die Grenze
+// selbst kuendigt kein Knoten an, man erfaehrt sie erst aus seiner Absage.
+// Leer, solange die Tagesmessung den Wert noch nicht kennt.
+function kleinsterKanal(k) {
+  return k && k.kap_min > 0 ? sats(k.kap_min) : "";
+}
+
 function dauerGrob(sekunden) {
   // Grob genuegt: ob es zehn Minuten oder zwoelf sind, aendert nichts an dem,
   // was zu tun ist. Ob es Minuten oder Tage sind, sehr wohl.
@@ -8099,6 +8156,7 @@ function kandidatenListe(liste) {
     zahlen.textContent = [
       t("kd_z_neu", { n: zahl(k.neu_erreichbar) }),
       t("kd_z_kanaele", { n: zahl(k.kanaele), btc: btcKurz(k.kapazitaet) }),
+      kleinsterKanal(k) && t("kd_z_kleinster", { sat: kleinsterKanal(k) }),
       k.rein_ppm == null || k.raus_ppm == null ? ""
         : t("kd_z_ppm", { rein: zahl(k.rein_ppm), raus: zahl(k.raus_ppm) }),
       adressartText(k),
@@ -8685,6 +8743,7 @@ function mnKarteVorschlag(k, d) {
   karte.append(mnWerte([
     [t("mn_r_neu"), zahl(k.neu_erreichbar)],
     [t("mn_r_groesse"), t("kd_z_kanaele", { n: zahl(k.kanaele), btc: btcKurz(k.kapazitaet) })],
+    [t("mn_r_kleinster"), kleinsterKanal(k)],
     [t("mn_r_ppm"), k.rein_ppm == null || k.raus_ppm == null ? ""
       : t("mn_w_ppm", { rein: zahl(k.rein_ppm), raus: zahl(k.raus_ppm) })],
     [t("mn_r_adresse"), adresse === "—" ? "" : adresse],
@@ -12537,9 +12596,18 @@ function graphwerteZeigen(kasten, w) {
   }
   kasten.append(zeile(t("ko_b_neu"), w.ist_gegenstelle
     ? t("ko_b_schon_partner") : zahl(w.neu_erreichbar)));
+  if (kleinsterKanal(w)) kasten.append(zeile(t("ko_b_kleinster"), kleinsterKanal(w)));
   if (w.rolle === "senke" || w.rolle === "quelle") {
     kasten.append(hinweis(t(w.rolle === "senke" ? "ko_b_senke" : "ko_b_quelle"), ""));
   }
+}
+
+// Wann der Knoten zuletzt im Graphen gemeldet wurde (04.12.2026): vorher
+// stand dort "vor 0 Tagen".
+function gemeldetVor(tage) {
+  if (tage === 0) return t("ko_b_heute");
+  if (tage === 1) return t("ko_b_gestern");
+  return t("ko_b_vor_tagen", { n: zahl(tage) });
 }
 
 async function gegenstelleAnsehen() {
@@ -12563,7 +12631,7 @@ async function gegenstelleAnsehen() {
     kasten.append(zeile(t("ko_b_kapazitaet"), sats(d.kapazitaet)));
     if (d.still_seit_tagen !== null && d.still_seit_tagen !== undefined) {
       kasten.append(zeile(t("ko_b_gemeldet"),
-                          t("ko_b_vor_tagen", { n: d.still_seit_tagen })));
+                          gemeldetVor(d.still_seit_tagen)));
     }
     // Die Befunde. Der erste ist der teuerste Fall von allen.
     const befunde = [
@@ -14046,10 +14114,12 @@ async function gegenstelleVerbinden() {
   const knopf = $("#ko-verbinden");
   const meldung = $("#ko-verbindmeldung");
   knopf.disabled = true;
-  meldung.textContent = "";
+  // Ueber Tor dauert das gern eine halbe Minute -- ohne Hinweis sieht das
+  // aus wie ein Knopf, der nichts tut.
+  meldung.textContent = t("vb_laeuft");
   try {
     await api("/lightning/verbinden", "POST",
-              { adresse: $("#ko-gegenstelle").value });
+              { adresse: $("#ko-gegenstelle").value }, FRIST_VERBINDEN_MS);
     meldung.textContent = t("vb_verbunden");
     // Das Feld NICHT leeren: wer gerade verbunden hat, will meistens als
     // Naechstes den Kanal oeffnen -- und dafuer steht dieselbe Kennung

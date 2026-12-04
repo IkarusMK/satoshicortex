@@ -4,6 +4,47 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added: the smallest channel of every suggestion
+
+How large does a channel have to be for a node to accept it? No node
+announces its limit. The suggestions now show the smallest channel each node
+has today, from your own graph — in the list, in the card of *My network*
+and under *Look at the node*. It is a hint, not a promise. It appears after
+the next daily measurement, or right away with *Measure now* under *Fees*.
+
+### Added: a clear message when the peer refuses a channel
+
+Until now a refusal read "Your node refused that" followed by Lightning's raw
+text, although it was the other node that said no. The message now says the
+peer refused the channel and why: too small, with its minimum in sat; too
+large; too many new channels waiting on its side; its operator's own rules;
+or an error on its side, such as not being in sync yet. Any other reason is
+shown in the peer's own words. It also says that nothing was sent and your
+balance is unchanged.
+
+### Fixed: connecting to a node over Tor
+
+*Connect* — and *Open a channel*, which connects first — gave up after five
+seconds. Over Tor, building the line alone often takes longer, so a node that
+can only be reached over Tor showed "Lightning is not answering right now. Is
+the service running yet?" while Lightning was running fine. Opening a channel
+to such a node even said the outcome was unclear and not to repeat it,
+although nothing had been sent. Each attempt now gets half a minute (Lightning
+is given the same limit), all addresses of a node together at most 45 seconds,
+and the message says what happened: no connection to this node came about,
+your Lightning is running — and when opening a channel, that nothing was sent
+and your balance is unchanged, so trying again is fine.
+
+### Fixed: small things under *Open a channel*
+
+A long message next to a row of buttons, such as a refusal by the peer, no
+longer squeezes the buttons onto two lines; it moves below them instead.
+*Last announced* under *Look at the node* said "0 days ago" and now says today
+or yesterday. The help below the buttons called *Look at the node* by another
+name, and a time limit in a message could break between number and unit.
+
 ## [1.7.1] — 2026-12-04
 
 My network and the suggestions for new channels in one place, and a picture

@@ -4486,6 +4486,22 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         with einmalig("kanal_oeffnen"):
             return _kanal_oeffnen(wunsch)
 
+    # Je Grund einer Absage der GEGENSTELLE die Meldung (04.12.2026). Jede
+    # steht ausgeschrieben da, damit tools/i18n_pruefen.py sie einzeln
+    # findet; die Gruende selbst liest lnd.ablehnung_lesen.
+    KANAL_ABSAGEN = {
+        "zu_klein": {"meldung": "kanal_gegenstelle_zu_klein"},
+        "zu_gross": {"meldung": "kanal_gegenstelle_zu_gross"},
+        "zu_gross_allgemein": {
+            "meldung": "kanal_gegenstelle_zu_gross_allgemein"},
+        "zu_viele_offen": {"meldung": "kanal_gegenstelle_zu_viele_offen"},
+        "regel": {"meldung": "kanal_gegenstelle_regel"},
+        "intern": {"meldung": "kanal_gegenstelle_intern"},
+        "kanaltyp": {"meldung": "kanal_gegenstelle_kanaltyp"},
+        "unlesbar": {"meldung": "kanal_gegenstelle_unlesbar"},
+        "eigene_worte": {"meldung": "kanal_gegenstelle_eigene_worte"},
+    }
+
     def _kanal_oeffnen(wunsch: Kanalwunsch) -> Dict:
         # Die Mindestgroesse wurde bisher nur beim SCHAETZEN geprueft. Wer
         # den Endpunkt direkt ruft, ging daran vorbei und bekam statt der
@@ -4508,6 +4524,23 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             raise HTTPException(504, {"meldung": "kanal_unklar"})
         except lnd.NichtErreichbar:
             raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
+        except lnd.KeineLeitung as fehler:
+            # Vor dem Geld gescheitert: kein Auftrag, kein Satoshi. Ein
+            # zweiter Versuch ist hier ausdruecklich in Ordnung.
+            log.warning("Kanal oeffnen: keine Leitung zur Gegenstelle: %s",
+                        fehler)
+            raise HTTPException(400, {"meldung": "kanal_keine_leitung",
+                                      "grund": str(fehler)})
+        except lnd.GegenstelleLehntAb as fehler:
+            # Nicht der eigene Knoten hat abgelehnt, sondern die Gegenstelle
+            # -- und das sagt die Meldung jetzt auch, mit ihrem Grund.
+            log.warning("Kanal oeffnen: die Gegenstelle lehnt ab: %s", fehler)
+            werte = {k: v for k, v in fehler.absage.items() if k != "grund"}
+            meldung = KANAL_ABSAGEN.get(fehler.absage.get("grund"))
+            if meldung is None:
+                raise HTTPException(400, {"meldung": "kanal_abgelehnt",
+                                          "einzelheit": str(fehler)})
+            raise HTTPException(400, {**meldung, **werte})
         except lnd.LndFehler as fehler:
             log.warning("Kanal oeffnen abgelehnt: %s", fehler)
             raise HTTPException(400, {"meldung": "kanal_abgelehnt",
@@ -4670,7 +4703,7 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
     # der Kanalliste.
     MEINNETZ_VORSCHLAEGE = 12
     MEINNETZ_TAGE = 30
-    MEINNETZ_GRAPHFELDER = ("rolle", "kanaele", "kapazitaet",
+    MEINNETZ_GRAPHFELDER = ("rolle", "kanaele", "kapazitaet", "kap_min",
                             "neu_erreichbar", "rein_ppm", "raus_ppm")
 
     @api.get("/lightning/meinnetz", dependencies=geschuetzt)
@@ -6668,6 +6701,13 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             # Kante, und genau die ist gerade weggefallen.
             lnd.verbinde_gegenstelle(knoten, wahl.adresse,
                                      konf.netz_praefix)
+        except lnd.KeineLeitung as fehler:
+            # LND laeuft, nur zur Gegenstelle kam nichts zustande -- ueber
+            # Tor oft beim zweiten Versuch. Befund vom 04.12.2026: das hiess
+            # bis dahin "Lightning antwortet gerade nicht".
+            log.info("Verbinden: keine Leitung: %s", fehler)
+            raise HTTPException(400, {"meldung": "verbinden_keine_leitung",
+                                      "grund": str(fehler)})
         except lnd.LndFehler as fehler:
             # Eine unbrauchbare Eingabe ist etwas anderes als ein Ausfall --
             # und der Unterschied gehoert in die Antwort, sonst sucht der

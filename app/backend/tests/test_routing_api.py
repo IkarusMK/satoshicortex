@@ -178,6 +178,21 @@ def test_die_vorschlaege_kommen_aus_der_tagesmessung(client, lnd_routing):
     assert k["nur_tor"] is False
 
 
+def test_jeder_vorschlag_nennt_seinen_kleinsten_kanal(client, lnd_routing):
+    """Der Hinweis auf die Mindestgroesse (04.12.2026): in der Liste und in
+    "Mein Netz" derselbe Wert aus derselben Tagesmessung."""
+    lnd_routing.kanten.append(
+        _kante("%02x" % 33 * 33, KANDIDAT, 500, 100, kapazitaet=300_000))
+    _richte_ein(client)
+    assert _messen(client).status_code == 200
+    [k] = [k for k in client.get("/api/lightning/kandidaten").json()[
+        "kandidaten"] if k["kennung"] == KANDIDAT]
+    assert k["kap_min"] == 300_000
+    [v] = [v for v in _mein_netz(client).json()["vorschlaege"]
+           if v["kennung"] == KANDIDAT]
+    assert v["kap_min"] == 300_000
+
+
 def test_die_vorschlaege_lassen_sich_nach_rolle_sortieren(client, lnd_routing):
     _richte_ein(client)
     _messen(client)

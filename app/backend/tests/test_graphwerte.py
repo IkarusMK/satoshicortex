@@ -71,6 +71,26 @@ def test_kanaele_kapazitaet_und_alter_je_knoten():
     assert a["alter_tage"] == 300
 
 
+def test_der_kleinste_kanal_je_knoten():
+    """Aus dem Betrieb, 04.12.2026: wie gross muss ein Kanal sein, damit ein
+    Knoten ihn annimmt? Seine Grenze kuendigt kein Knoten an. Der kleinste
+    Kanal, den er HEUTE hat, ist der beste Hinweis aus dem eigenen Graphen --
+    ein Hinweis, keine Zusage."""
+    kanten = [_kante(A, B, 10, 10, 2_000_000, HOEHE - 144 * 100),
+              _kante(A, C, 10, 10, 400_000, HOEHE - 144 * 300),
+              _kante(A, D, 10, 10, 9_000_000, HOEHE - 144 * 500)]
+    je = _je(_sammle(kanten).knoten(HOEHE))
+    assert je[A]["kap_min"] == 400_000
+    assert je[D]["kap_min"] == 9_000_000
+
+
+def test_ein_kanal_ohne_groesse_ist_nicht_der_kleinste():
+    """Fehlt "capacity", steht dort 0. Das ist keine Grenze von null sat."""
+    kanten = [_kante(A, B, 10, 10, 2_000_000), _kante(A, C, 10, 10, 0)]
+    assert _je(_sammle(kanten).knoten(HOEHE))[A]["kap_min"] == 2_000_000
+    assert _je(_sammle(kanten).knoten(HOEHE))[C]["kap_min"] is None
+
+
 def test_ohne_blockhoehe_bleibt_das_alter_offen():
     """Ohne Hoehe ist das Alter unbekannt -- None, nicht 0. Eine 0 hiesse
     "brandneu" und wuerde jeden Kandidaten aussortieren (AGENTS.md:

@@ -25,7 +25,8 @@ def ablage(tmp_path):
 
 def _knoten(kennung, **werte):
     return {"kennung": kennung, "kanaele": 12, "kapazitaet": 50_000_000,
-            "kap_median": 2_000_000, "alter_tage": 400, "raus_ppm": 100,
+            "kap_median": 2_000_000, "kap_min": 500_000,
+            "alter_tage": 400, "raus_ppm": 100,
             "raus_linien": 12, "rein_ppm": 300, "rein_linien": 12,
             "rolle": "senke", "neu_erreichbar": 7, "gemeinsame": 1,
             "ist_gegenstelle": False, **werte}
@@ -39,6 +40,37 @@ def test_die_werte_je_knoten_kommen_zurueck_wie_gemerkt(ablage):
     assert a == {**_knoten(A), "tag": "2026-12-03"}
     assert ablage.graphknoten(B)["alter_tage"] is None
     assert ablage.graphknoten(C) is None
+
+
+def test_eine_bestehende_ablage_bekommt_den_kleinsten_kanal_nachgereicht(
+        tmp_path):
+    """Seit 1.8.0 (04.12.2026). Die Tabelle steht als CREATE TABLE IF NOT
+    EXISTS da -- auf einer Ablage, die es schon gibt, kaeme die Spalte nie
+    an, und die naechste Tagesmessung scheiterte beim Schreiben."""
+    pfad = str(tmp_path / "alt.db")
+    alt = store.Ablage(pfad)
+    alt.v.execute("DROP TABLE graphknoten")
+    alt.v.execute(
+        "CREATE TABLE graphknoten (kennung TEXT PRIMARY KEY, tag TEXT NOT "
+        "NULL, kanaele INTEGER NOT NULL, kapazitaet INTEGER NOT NULL, "
+        "kap_median INTEGER, alter_tage INTEGER, raus_ppm INTEGER, "
+        "raus_linien INTEGER NOT NULL, rein_ppm INTEGER, rein_linien INTEGER "
+        "NOT NULL, rolle TEXT NOT NULL, neu_erreichbar INTEGER NOT NULL, "
+        "gemeinsame INTEGER NOT NULL, ist_gegenstelle INTEGER NOT NULL)")
+    alt.v.execute(
+        "INSERT INTO graphknoten VALUES (?, '2026-12-03', 12, 50000000, "
+        "2000000, 400, 100, 12, 300, 12, 'senke', 7, 1, 0)", (A,))
+    alt.v.commit()
+    alt.schliesse()
+
+    neu = store.Ablage(pfad)
+    try:
+        # Die Zeile von vorher bleibt lesbar -- ohne Wert, nicht mit 0.
+        assert neu.graphknoten(A)["kap_min"] is None
+        neu.graphknoten_ersetzen("2026-12-04", [_knoten(B)])
+        assert neu.graphknoten(B)["kap_min"] == 500_000
+    finally:
+        neu.schliesse()
 
 
 def test_eine_neue_messung_ersetzt_die_alte_ganz(ablage):

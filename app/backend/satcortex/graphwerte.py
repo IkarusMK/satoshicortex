@@ -212,6 +212,11 @@ class Sammler:
                 "kanaele": len(kap),
                 "kapazitaet": sum(kap),
                 "kap_median": _median(kap),
+                # Der kleinste Kanal, den er HEUTE hat (04.12.2026): der beste
+                # Hinweis darauf, ab welcher Groesse er einen annimmt. Seine
+                # Grenze kuendigt kein Knoten an. Ein Kanal ohne Groesse im
+                # Graphen ist keine Grenze von null sat.
+                "kap_min": min((k for k in kap if k > 0), default=None),
                 "alter_tage": alter,
                 "raus_ppm": raus_ppm, "raus_linien": len(raus),
                 "rein_ppm": rein_ppm, "rein_linien": len(rein),
