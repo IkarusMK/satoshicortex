@@ -4,7 +4,11 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.7.1] — 2026-12-04
+
+My network and the suggestions for new channels in one place, and a picture
+that is easier to read. Only the interface changes: no new setting, nothing
+to do after the update.
 
 ### Changed: My network gets a tab of its own
 
