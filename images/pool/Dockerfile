@@ -61,9 +61,19 @@ ENV npm_config_nodedir=/usr/local \
     npm_config_sqlite=/usr \
     npm_config_update_notifier=false
 
+# npm fuehrt die Installationsskripte fremder Pakete nur noch aus, wenn sie
+# freigegeben sind (allowScripts, npm/rfcs#868). Gemessen in der CI am
+# 05.12.2026: ohne Freigabe wurden zeromq und sqlite3 gar nicht gebaut, und
+# erst die Pruefung unten fiel darueber. Freigegeben werden genau diese
+# beiden, auf die Version aus der package-lock.json festgenagelt -- alle
+# anderen (etwa das postinstall von @nestjs/core) bleiben gesperrt. Ueber die
+# .npmrc, weil npm "--allow-scripts" bei "npm ci" im Projekt ablehnt; und
+# angehaengt, weil public-pool dort schon "omit=optional" mitbringt.
+#
 # Ganz bauen (TypeScript braucht die Entwicklungspakete), dann nur das
 # behalten, was zur Laufzeit gebraucht wird.
-RUN npm ci --no-audit --no-fund \
+RUN printf '\nallow-scripts=sqlite3@5.1.7,zeromq@6.0.0-beta.19\n' >> .npmrc \
+    && npm ci --no-audit --no-fund \
     && npm run build \
     && npm prune --omit=dev --no-audit --no-fund \
     && test -f dist/main.js
