@@ -4,6 +4,93 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [1.9.0] — 2026-12-05
+
+Solo mining against your own node. A NerdMiner or a Bitaxe on your home
+network gets its work from your bitcoind and hands a found block back to it —
+no pool, no fee. A new, optional service in the stack, switched on in the
+interface. Take the new `docker-compose.yml` for it; see *Upgrading*.
+
+### Added: solo mining under *Mining*
+
+A new tab, *Mining*, under *Bitcoin*. One switch starts the mining service,
+[public-pool](https://github.com/benjamin-wilson/public-pool), a Stratum
+server built from a pinned commit of its source. It takes its block templates
+from your node, hears about every new block over ZMQ, and submits a found block
+to your node. The whole reward goes to the address set in the miner: the
+developer fee stays off, and nothing is reported to anyone else's server.
+
+- **What to type into the miner,** named exactly as the NerdMiner's setup
+  page names its fields — *Pool url*, *Pool port*, *Pool password*, *Your BTC
+  address* — each with a copy button, plus step-by-step help for a NerdMiner
+  and a line for a Bitaxe and other Stratum miners. The NAS's address is the
+  same one the Electrum card uses; enter it once, on either page.
+- **What your miners are doing:** the devices, their hash rate per kind of
+  device, the best share and the blocks found, refreshed while the tab is
+  open.
+- **The odds, honestly,** from your own node's difficulty: the chance per
+  block and the years a block takes on average at this hash rate. For a
+  NerdMiner that is a lottery ticket, not an income.
+
+### Security
+
+- **Its own RPC login, limited to four calls:** `getblocktemplate`,
+  `getmininginfo`, `getrpcinfo` and `submitblock`. Over RPC it cannot read a
+  wallet, send anything or change the node. Tested against a real Bitcoin
+  Core: a block mined with exactly these four, every other call tried refused.
+- **What the RPC limit does not cover:** like every service, it runs as your
+  user on the shared data volume. A hole in public-pool or one of its packages
+  would reach the other services' files — LND's included. That is why it
+  stays off until you switch it on and answers on your home network only.
+- **The Stratum port (3335) is on your home network only.** Stratum has no
+  sign-in, so never forward it in your router; `MINING_BIND=127.0.0.1` closes
+  it for the home network as well. Until you switch mining on, nothing answers
+  on it.
+- The service runs like the others: read-only root, no capabilities, as your
+  user. The image is built from a pinned commit; the npm packages come with
+  their checksums, and the native modules are built against Debian's
+  libraries instead of downloading anything unchecked.
+- **Tested end to end in CI:** the real image, with the configuration the
+  application writes, against a real Bitcoin Core on regtest. A miner speaking
+  Stratum like a NerdMiner finds a block, the block is in the chain, the whole
+  reward is at the miner's address, new work on the new block arrives over ZMQ
+  well before the one-minute refresh, and the page sees the device and the
+  block.
+
+### Licence
+
+public-pool is GPL-3.0. The source of the pinned commit ships inside the image
+`satcortex-pool` under `/usr/share/licenses/public-pool/`; the details are in
+`THIRD-PARTY-LICENSES.md`. SatoshiCortex itself stays Apache-2.0.
+
+### Upgrading
+
+Take the new `docker-compose.yml`. It adds the service `pool` (image
+`ghcr.io/ikarusmk/satcortex-pool`) and passes the mining port to `app`. Then:
+
+```
+docker compose pull
+docker compose up -d
+```
+
+Nothing to add to the `.env` — the compose file carries the defaults. Three
+lines in `example.env` show them, should you want other values:
+
+```
+MINING_VERSION=latest
+MINING_BIND=0.0.0.0
+MINING_PORT=3335
+```
+
+The new container starts and waits; nothing mines until you switch it on.
+**The first time you switch mining on, bitcoind restarts once** to take the
+mining service's login, and the first work for your miner comes with the next
+block — on average ten minutes. LND keeps running and reconnects to bitcoind
+by itself; channels stay open.
+
+With the old compose file everything works as before, and the *Mining* tab
+says the service is missing.
+
 ## [1.8.0] — 2026-12-04
 
 Connecting to a node that is only reachable over Tor no longer gives up after
