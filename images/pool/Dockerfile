@@ -11,14 +11,16 @@
 # bricht ab, wenn etwas anderes ankommt.
 #
 # Die npm-Pakete kommen ueber "npm ci" aus package-lock.json, jedes mit seiner
-# sha512-Pruefsumme. Die beiden nativen Module binden die Bibliotheken aus
-# Debian ein -- von apt gegen den Archivschluessel geprueft -- statt beim Bauen
-# Quellen oder fertige Binaerdateien von GitHub zu laden, die keine
-# Pruefsumme deckt:
-#   zeromq   laedt sonst libzmq als Quell-Archiv nach (script/build.js);
-#            npm_config_zmq_shared=true schaltet das ab (binding.gyp).
+# sha512-Pruefsumme -- und OHNE ein einziges fremdes Installationsskript
+# (--ignore-scripts). Die beiden nativen Module baut node-gyp hier
+# ausdruecklich, gegen die Bibliotheken aus Debian, von apt gegen den
+# Archivschluessel geprueft. Ihre eigenen Installationsskripte luden sonst
+# Quellen oder fertige Binaerdateien, die keine Pruefsumme deckt:
+#   zeromq   bringt fertige .node-Dateien mit (prebuilds/) und laedt sonst
+#            libzmq als Quell-Archiv nach (script/build.js); zmq_shared=true
+#            linkt stattdessen gegen libzmq (binding.gyp, v6.0.0-beta.19).
 #   sqlite3  laedt sonst eine fertige .node-Datei (prebuild-install);
-#            build_from_source und sqlite=/usr bauen gegen libsqlite3.
+#            sqlite=/usr baut gegen libsqlite3 (binding.gyp, v5.1.7).
 # Und node-gyp nimmt die Header aus dem Node-Abbild (nodedir), statt sie von
 # nodejs.org zu holen.
 
@@ -55,38 +57,44 @@ RUN git -C public-pool archive --format=tar.gz --prefix=public-pool/ \
     && echo "${PUBLIC_POOL_COMMIT}" > /bau/COMMIT
 
 WORKDIR /bau/public-pool
-ENV npm_config_nodedir=/usr/local \
-    npm_config_zmq_shared=true \
-    npm_config_build_from_source=true \
-    npm_config_sqlite=/usr \
-    npm_config_update_notifier=false
+ENV npm_config_update_notifier=false
 
-# npm fuehrt die Installationsskripte fremder Pakete nur noch aus, wenn sie
-# freigegeben sind (allowScripts, npm/rfcs#868). Gemessen in der CI am
-# 05.12.2026: ohne Freigabe wurden zeromq und sqlite3 gar nicht gebaut, und
-# erst die Pruefung unten fiel darueber. Freigegeben werden genau diese
-# beiden, auf die Version aus der package-lock.json festgenagelt -- alle
-# anderen (etwa das postinstall von @nestjs/core) bleiben gesperrt. Ueber die
-# .npmrc, weil npm "--allow-scripts" bei "npm ci" im Projekt ablehnt; und
-# angehaengt, weil public-pool dort schon "omit=optional" mitbringt.
-#
-# Ganz bauen (TypeScript braucht die Entwicklungspakete), dann nur das
-# behalten, was zur Laufzeit gebraucht wird.
-RUN printf '\nallow-scripts=sqlite3@5.1.7,zeromq@6.0.0-beta.19\n' >> .npmrc \
-    && npm ci --no-audit --no-fund \
+# Ganz installieren (TypeScript braucht die Entwicklungspakete) und bauen,
+# spaeter nur behalten, was zur Laufzeit gebraucht wird. Kein fremdes
+# Installationsskript laeuft: das postinstall von public-pool selbst ist
+# patch-package, und es gibt keine Patches ("No patch files found").
+RUN npm ci --ignore-scripts --no-audit --no-fund \
     && npm run build \
-    && npm prune --omit=dev --no-audit --no-fund \
     && test -f dist/main.js
 
-# Laden die nativen Module wirklich -- und sind sie gegen die Bibliotheken aus
-# Debian gebaut? zeromq bringt fuer amd64 auch eine fertige .node-Datei mit
-# (prebuilds/); geladen wird aber die selbst gebaute unter build/, und genau
-# die wird hier geprueft.
+# Die beiden nativen Module, gebaut mit dem node-gyp, das npm mitbringt.
+# Zuerst fliegen die fertigen .node-Dateien von zeromq raus -- geladen werden
+# kann danach nur, was hier entsteht.
+#
+# Warum nicht ueber npm: das npm im Node-24-Abbild fuehrt Installations-
+# skripte nur mit Freigabe aus (allowScripts), und auch freigegeben baute
+# zeromqs eigenes
+# Skript in der CI am 05.12.2026 nichts -- ohne eine Zeile Ausgabe. Hier steht
+# jeder Schritt im Bauprotokoll.
+RUN gyp=/usr/local/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js \
+    && test -f "${gyp}" \
+    && rm -rf node_modules/zeromq/prebuilds \
+    && node "${gyp}" rebuild --directory=node_modules/zeromq \
+         --nodedir=/usr/local --zmq_shared=true \
+    && node "${gyp}" rebuild --directory=node_modules/sqlite3 \
+         --nodedir=/usr/local --sqlite=/usr \
+    && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+
+# Laden die nativen Module wirklich -- und sind es die hier gebauten, gegen
+# die Bibliotheken aus Debian? Neben build/Release darf in beiden Paketen
+# keine einzige .node-Datei liegen.
 RUN node -e "require('zeromq'); require('sqlite3'); console.log('native Module laden')" \
     && for paar in zeromq:libzmq sqlite3:libsqlite3; do \
          modul="${paar%%:*}"; bibliothek="${paar##*:}"; \
-         datei="$(find "node_modules/${modul}/build" -name '*.node' | head -1)"; \
+         datei="$(find "node_modules/${modul}/build/Release" -maxdepth 1 -name '*.node' | head -1)"; \
          test -n "${datei}" || { echo "${modul}: nicht selbst gebaut" >&2; exit 1; }; \
+         fremd="$(find "node_modules/${modul}" -name '*.node' -not -path "node_modules/${modul}/build/Release/*")"; \
+         test -z "${fremd}" || { echo "${modul}: fremde .node-Datei: ${fremd}" >&2; exit 1; }; \
          ldd "${datei}" | grep -q "${bibliothek}\.so" \
            || { echo "${modul}: nicht gegen ${bibliothek} aus Debian gebaut" >&2; exit 1; }; \
          echo "${modul}: ${datei} -> $(ldd "${datei}" | grep "${bibliothek}\.so")"; \
