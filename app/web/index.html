@@ -287,6 +287,7 @@
         <button data-ansicht="netz"      data-i18n="nav_netz"></button>
         <button data-ansicht="mempool"   data-i18n="nav_mempool"></button>
         <button data-ansicht="bloecke"   data-i18n="nav_bloecke"></button>
+        <button data-ansicht="mining"    data-i18n="nav_mining"></button>
       </div>
       <div class="abschnitte">
         <h2 class="leiste-titel">Lightning</h2>
@@ -562,6 +563,80 @@
            getrennt nach on-chain und Lightning; die Einrichtung woanders.
            Also steht hier ab jetzt der Inhalt, und die Einrichtung hat einen
            eigenen Reiter. -->
+      <!-- Solo-Mining an der eigenen Node (seit 1.9.0). Ein Miner im
+           Heimnetz holt seine Arbeit beim Dienst "pool", und der fragt DIESE
+           Node (mining.py). Die Seite sagt, was man im Miner eintraegt, ob er
+           arbeitet -- und ehrlich, wie klein die Chance auf einen Block ist. -->
+      <section data-ansicht="mining" class="hidden">
+        <div class="panel" id="mi-panel">
+          <h3 data-i18n="mi_titel"></h3>
+          <p class="dim small" data-i18n="mi_lead"></p>
+          <div class="note warn hidden" id="mi-compose"
+               data-i18n="compose_ohne_mining"></div>
+          <div id="mi-schalter-zeile">
+            <label class="switch">
+              <input type="checkbox" id="mi-an">
+              <span><b data-i18n="mi_schalter"></b></span>
+            </label>
+            <span class="dim small" id="mi-schalter-meldung"></span>
+          </div>
+          <div class="note hidden" id="mi-neustart" data-i18n="mi_neustart"></div>
+          <div class="note warn hidden" id="mi-lokal" data-i18n="mi_nur_lokal"></div>
+          <div class="note hidden" id="mi-erstsync" data-i18n="mi_erstsync"></div>
+          <details class="erklaerung">
+            <summary data-i18n="mehr_dazu"></summary>
+            <p class="dim small" data-i18n="mi_erklaerung"></p>
+          </details>
+        </div>
+
+        <div class="panel hidden" id="mi-eintragen">
+          <h3 data-i18n="mi_eintragen_titel"></h3>
+          <p class="dim small" data-i18n="mi_eintragen_lead"></p>
+          <div class="note warn hidden" id="mi-host-fehlt"
+               data-i18n="mi_host_fehlt"></div>
+          <div class="note hidden" id="mi-host-name"
+               data-i18n="mi_host_name"></div>
+          <div id="mi-werte"></div>
+          <p class="dim small" data-i18n="mi_adresse_d"></p>
+          <!-- Die Adresse der NAS im Heimnetz -- dieselbe, die sich die
+               Electrum-Karte merkt. Offen, wenn sie fehlt. -->
+          <details class="erklaerung" id="mi-host-kasten">
+            <summary data-i18n="mi_host_aendern"></summary>
+            <label class="feld">
+              <b data-i18n="el_heim_host"></b>
+              <span class="dim small" data-i18n="el_heim_host_d"></span>
+              <input type="text" id="mi-host" maxlength="253"
+                     autocomplete="off" spellcheck="false"
+                     placeholder="192.168.1.20">
+            </label>
+            <div style="display:flex;gap:12px;align-items:center;margin-top:8px">
+              <button type="button" class="btn ghost" id="mi-host-speichern"
+                      data-i18n="el_heim_host_uebernehmen"></button>
+              <span class="dim small" id="mi-host-meldung"></span>
+            </div>
+          </details>
+          <details class="erklaerung">
+            <summary data-i18n="mi_nerdminer_titel"></summary>
+            <ol class="dim small anleitung">
+              <li data-i18n="mi_nerdminer_1"></li>
+              <li data-i18n="mi_nerdminer_2"></li>
+              <li data-i18n="mi_nerdminer_3"></li>
+              <li data-i18n="mi_nerdminer_4"></li>
+            </ol>
+          </details>
+          <details class="erklaerung">
+            <summary data-i18n="mi_andere_titel"></summary>
+            <p class="dim small" data-i18n="mi_andere_d"></p>
+          </details>
+        </div>
+
+        <div class="panel hidden" id="mi-stand-panel">
+          <h3 data-i18n="mi_stand_titel"></h3>
+          <div id="mi-stand"></div>
+          <p class="dim small" id="mi-aussicht"></p>
+        </div>
+      </section>
+
       <section data-ansicht="ln-wallet" class="hidden">
         <div class="ln-kopf">
           <div class="ln-kopf-punkt">

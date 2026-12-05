@@ -24,7 +24,10 @@ log = logging.getLogger(__name__)
 # Was unter den beiden Mountpunkten entsteht. Getrennte Verzeichnisse je Dienst,
 # damit man einzelne spaeter verschieben kann, ohne den Rest anzufassen.
 BULK_UNTERORDNER = ("blocks", "coreindex")
-FAST_UNTERORDNER = ("config", "bitcoind", "lnd", "tor", "app")
+# "pool" seit 1.9.0: die Datenbank des Mining-Dienstes (public-pool, SQLite).
+# Er laeuft unter derselben Kennung wie alle anderen und legt sich den Ordner
+# nicht selbst an -- sein Abbild verweist nur dorthin.
+FAST_UNTERORDNER = ("config", "bitcoind", "lnd", "tor", "app", "pool")
 
 # Bitcoin Core kennt -datadir und -blocksdir, aber KEINE Option fuer die
 # Indizes: txindex und die Blockfilter liegen zwingend unter

@@ -93,6 +93,13 @@ class Einstellungen:
     # Port im Heimnetz, und unter welcher Nummer?
     electrum_bind: Optional[str] = os.environ.get("ELECTRUM_BIND")
     electrum_lan_port: Optional[str] = os.environ.get("ELECTRUM_LAN_PORT")
+    # Solo-Mining (seit 1.9.0): unter welchem Port der Mining-Dienst im
+    # Heimnetz steht. None heisst wie bei LND: die Compose reicht es nicht
+    # durch -- sie ist aelter und kennt den Dienst "pool" nicht. Dann gibt es
+    # nichts einzuschalten, und die Oberflaeche sagt das, statt einen
+    # Schalter zu zeigen, der ins Leere geht.
+    mining_port: Optional[str] = os.environ.get("MINING_PORT")
+    mining_bind: Optional[str] = os.environ.get("MINING_BIND")
     # Verschluesselung ist FREIWILLIG und ausdruecklich nicht die Vorgabe.
     # Ein selbstsigniertes Zertifikat wuerde beim ersten Aufruf eine
     # Sicherheitswarnung erzeugen -- ausgerechnet auf der Seite, auf der man

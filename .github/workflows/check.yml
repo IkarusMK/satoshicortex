@@ -115,7 +115,8 @@ jobs:
           ALL='{"name":"satcortex","dockerfile":"app/Dockerfile"},
                 {"name":"satcortex-bitcoind","dockerfile":"images/bitcoind/Dockerfile"},
                 {"name":"satcortex-tor","dockerfile":"images/tor/Dockerfile"},
-                {"name":"satcortex-lnd","dockerfile":"images/lnd/Dockerfile"}'
+                {"name":"satcortex-lnd","dockerfile":"images/lnd/Dockerfile"},
+                {"name":"satcortex-pool","dockerfile":"images/pool/Dockerfile"}'
           # Images that compile from source take considerably longer. They are
           # built on publish, not on every push.
 
@@ -150,11 +151,15 @@ jobs:
           mark satcortex-bitcoind '^images/(bitcoind|common)/'  images/bitcoind/Dockerfile
           mark satcortex-tor      '^images/(tor|common)/'       images/tor/Dockerfile
           mark satcortex-lnd      '^images/(lnd|common)/'       images/lnd/Dockerfile
+          # The pool image also carries the end-to-end mining test, and that
+          # test drives code from app/backend (mining.py, nodeconfig.py) and
+          # the Core download script. Those belong to its pattern.
+          mark satcortex-pool     '^images/(pool|common)/|^app/backend/satcortex/(mining|nodeconfig|rpcauth)\.py$|^app/backend/tests/(mining_hilfe|test_mining_stapel|test_mining_core)\.py$|^tools/core_fuer_tests\.sh$'  images/pool/Dockerfile
           echo "list=[${list%,}]" >> "$GITHUB_OUTPUT"
 
           # The stack test brings app, bitcoind and tor up together. It is only
           # worth running if one of those or the Compose file is affected.
-          if matches "$APP|^images/(bitcoind|tor|common)/|^docker-compose\.yml$|^example\.env$|^tools/onion_stapeltest\.sh$" \
+          if matches "$APP|^images/(bitcoind|tor|pool|common)/|^docker-compose\.yml$|^example\.env$|^tools/onion_stapeltest\.sh$" \
              || matches "$COMMON"; then
             echo "stack=true" >> "$GITHUB_OUTPUT"; echo "stack: run"
           else
@@ -377,6 +382,70 @@ jobs:
             echo "ok: LND licence enclosed"
           '
 
+      - name: Is public-pool inside, without npm, with its licence and source?
+        if: matrix.name == 'satcortex-pool'
+        run: |
+          docker run --rm --entrypoint node check/satcortex-pool:test --version
+          # The native modules were checked in the build stage. Here they are
+          # LOADED in the finished image, as an arbitrary uid: that catches a
+          # runtime library missing from the final stage, and a file only
+          # root may read.
+          docker run --rm --user 9999:9999 --workdir /opt/public-pool \
+            --entrypoint node check/satcortex-pool:test -e "
+              require('zeromq'); require('sqlite3');
+              require('fs').accessSync('dist/main.js');
+              console.log('ok: native modules load, dist/main.js readable')"
+          # public-pool is GPL-3.0. Whoever passes the image on passes the
+          # source on with it -- so the source of the pinned commit is inside,
+          # next to the licence text.
+          docker run --rm --entrypoint sh check/satcortex-pool:test -c '
+            set -e
+            d=/usr/share/licenses/public-pool
+            ls -l "$d"/ || { echo "The licence directory is missing."; exit 1; }
+            grep -q "GNU GENERAL PUBLIC LICENSE" "$d/LICENSE.txt" || {
+              echo "The licence text does not look like the GPL."; exit 1; }
+            commit=$(cat "$d/COMMIT")
+            tar -tzf "$d/public-pool-$commit.tar.gz" | grep -q "^public-pool/src/main.ts$" || {
+              echo "The source archive does not hold the source."; exit 1; }
+            if command -v npm >/dev/null 2>&1; then echo "npm is still inside"; exit 1; fi
+            test "$(readlink /opt/public-pool/.env)" = /fast/config/pool.conf
+            test "$(readlink /opt/public-pool/DB)" = /fast/pool
+            echo "ok: licence and source of $commit enclosed, no npm"
+          '
+
+      # The measurement that matters: the REAL service from this image, with
+      # exactly the pool.conf the application writes, against a real bitcoind
+      # with exactly the mining access from nodeconfig -- and in front of it a
+      # miner that speaks Stratum like a NerdMiner. It has to find a block,
+      # the whole reward has to go to the miner's address, and the service
+      # has to hear about the new block over ZMQ. See
+      # app/backend/tests/test_mining_stapel.py.
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        if: matrix.name == 'satcortex-pool'
+        with:
+          python-version: "3.14"
+      - name: Does the service mine a real block on regtest?
+        if: matrix.name == 'satcortex-pool'
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SATCORTEX_POOL_ABBILD: check/satcortex-pool:test
+        run: |
+          # Without pipefail the step would only see tee's exit code, and a
+          # failed test would pass.
+          set -o pipefail
+          pip install -r app/backend/requirements-dev.txt
+          SATCORTEX_BITCOIND=$(tools/core_fuer_tests.sh "$RUNNER_TEMP/core")
+          export SATCORTEX_BITCOIND
+          cd app/backend
+          # Skipped would be green as well -- so the run is kept and read.
+          pytest -rs -p no:cacheprovider tests/test_mining_stapel.py \
+            | tee "$RUNNER_TEMP/mining.txt"
+          if grep -qi "skipped" "$RUNNER_TEMP/mining.txt" \
+             || ! grep -qE "[0-9]+ passed" "$RUNNER_TEMP/mining.txt"; then
+            echo "The mining test did not run."; exit 1
+          fi
+
   stack:
     name: Stack comes up
     runs-on: ubuntu-latest
@@ -446,6 +515,23 @@ jobs:
           tags: ghcr.io/ikarusmk/satcortex-tor:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: pool
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6
+        with:
+          # No BuildKit provenance. In a public repository the action defaults
+          # to mode=max, which embeds the complete GitHub event -- for a push
+          # that includes the pusher's email address -- in the image's
+          # attestation, the build metadata in the log and the build record.
+          # The provenance people verify comes from actions/attest and holds
+          # no such data.
+          provenance: false
+          context: .
+          file: images/pool/Dockerfile
+          push: false
+          load: true
+          tags: ghcr.io/ikarusmk/satcortex-pool:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       # The starting point of a new user: there are EXACTLY the two folders
       # they name in the .env -- and nothing else. Everything further has to be
@@ -485,7 +571,7 @@ jobs:
         run: |
           sleep 10
           docker compose ps
-          for d in app bitcoind tor; do
+          for d in app bitcoind tor pool; do
             state=$(docker inspect -f '{{.State.Status}}' "satcortex-$d")
             echo "$d: $state"
             [ "$state" = "running" ] || { echo "ERROR: $d is $state"; exit 1; }
@@ -493,7 +579,8 @@ jobs:
 
       - name: Are the services waiting for their configuration?
         run: |
-          for d in bitcoind tor; do
+          # The mining service as well: it waits until mining is switched on.
+          for d in bitcoind tor pool; do
             docker compose logs "$d" | grep -q "Waiting for setup" \
               || { echo "ERROR: $d does not report that it is waiting"; docker compose logs "$d"; exit 1; }
             echo "$d is waiting as intended."
@@ -528,7 +615,7 @@ jobs:
           for d in blocks coreindex; do
             test -d "$RUNNER_TEMP/bulk/$d" || { echo "MISSING: bulk/$d"; missing=1; }
           done
-          for d in config bitcoind tor lnd app; do
+          for d in config bitcoind tor lnd app pool; do
             test -d "$RUNNER_TEMP/fast/$d" || { echo "MISSING: fast/$d"; missing=1; }
           done
           # The symlink moves the roughly 75 GB of indexes onto the big disk.

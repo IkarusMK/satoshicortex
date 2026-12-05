@@ -8,9 +8,9 @@ If you change something here, read this first. It is short on purpose.
 
 ## What this is
 
-A Bitcoin and Lightning node appliance: four containers (`app`, `bitcoind`,
-`lnd`, `tor`), a setup wizard, and a web interface that explains what it does.
-It holds a Lightning wallet with real money in it. That shapes every rule
+A Bitcoin and Lightning node appliance: five containers (`app`, `bitcoind`,
+`lnd`, `tor`, and `pool` for solo mining), a setup wizard, and a web
+interface that explains what it does. It holds a Lightning wallet with real money in it. That shapes every rule
 below.
 
 ## Conventions that look like mistakes and are not

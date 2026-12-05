@@ -85,6 +85,11 @@ services:
       # BitBoxApp and Trezor Suite) -- read, never opened by the application.
       ELECTRUM_BIND: ${ELECTRUM_BIND:-127.0.0.1}
       ELECTRUM_LAN_PORT: ${ELECTRUM_LAN_PORT:-}
+      # And for the mining service below: the port your miners enter. Same
+      # values and defaults as the port line of the pool service. Read and
+      # shown by the application, never opened by it.
+      MINING_PORT: ${MINING_PORT:-3335}
+      MINING_BIND: ${MINING_BIND:-0.0.0.0}
     ports:
       # LAN_BIND controls which interface the web interface listens on.
       # 0.0.0.0 means: reachable from the whole home network — that is
@@ -371,6 +376,73 @@ services:
           cpus: "${TOR_CPUS:-0.25}"
           memory: ${TOR_MEM:-64M}
           pids: 512
+    # "latest" is a moving pointer: without this, deploying leaves an old
+    # image in place instead of checking for a new one.
+    pull_policy: always
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+
+  pool:
+    # SOLO MINING ON YOUR OWN NODE (since 1.9.0). A miner on your home network
+    # -- a NerdMiner, a Bitaxe -- gets its work here, and this service gets it
+    # from YOUR bitcoind: no pool in between, no fee. It is public-pool, built
+    # from a pinned commit (images/pool/Dockerfile).
+    #
+    # Like every service here it waits for its configuration, and that only
+    # comes when you switch mining on in the web interface. Until then nothing
+    # runs in this container but a script looking for two files every two
+    # seconds.
+    image: ghcr.io/ikarusmk/satcortex-pool:${MINING_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: images/pool/Dockerfile
+    container_name: satcortex-pool
+    # As with LND: on shutdown the pool stops first, then bitcoind.
+    depends_on:
+      bitcoind:
+        condition: service_started
+    volumes:
+      # Below it live
+      #   /fast/config  the configuration the application writes
+      #   /fast/pool    the service's database (devices, best shares)
+      - ${DATA_FAST}:/fast
+    environment:
+      TZ: ${TZ:-UTC}
+      CONFIG_DIR: /fast/config
+      WEBUI_PORT: ${WEBUI_PORT:-3333}
+    ports:
+      # Stratum for the miners on your home network. 3333 is the usual
+      # stratum port, but here the web interface has it -- hence 3335. A miner
+      # enters your server's address and this number.
+      #
+      # NEVER forward this port in your router: solo mining does not need it,
+      # and nobody outside should get work from your node. MINING_BIND=127.0.0.1
+      # closes it for the home network as well.
+      # dclint disable-line require-quotes-in-ports
+      - '${MINING_BIND:-0.0.0.0}:${MINING_PORT:-3335}:3333'
+    networks:
+      satcortex:
+        # Fixed, like the others: the application asks this address for the
+        # pool's state (netz.py).
+        ipv4_address: ${NETWORK_PREFIX:-10.83.33}.14
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    user: "${PUID:-1000}:${PGID:-1000}"
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "${POOL_CPUS:-0.5}"
+          memory: ${POOL_MEM:-384M}
+          pids: 256
     # "latest" is a moving pointer: without this, deploying leaves an old
     # image in place instead of checking for a new one.
     pull_policy: always

@@ -43,7 +43,12 @@ PRAEFIX_VORGABE = "10.83.33"
 # Compose; ein Test haelt beide beieinander. Der Rest des /24 (ab .128)
 # bleibt Docker fuer alles, was jemand von Hand dazuhaengt -- so kann ein
 # fremder Container keinem Dienst die Adresse wegnehmen.
-HOSTTEIL = {"app": 10, "bitcoind": 11, "lnd": 12, "tor": 13}
+HOSTTEIL = {"app": 10, "bitcoind": 11, "lnd": 12, "tor": 13,
+            # Seit 1.9.0: der Mining-Dienst. Die Anwendung fragt dort seinen
+            # Stand ab; eine feste Adresse aus demselben Grund wie bei den
+            # anderen -- ein Name taugt in einer Konfiguration nur, solange
+            # er auf dasselbe zeigt.
+            "pool": 14}
 
 _PRIVAT = tuple(ipaddress.ip_network(n) for n in
                 ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))

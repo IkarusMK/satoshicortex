@@ -491,6 +491,26 @@ WALLET_BEFEHLE = (
 _WALLET_SCHLUESSEL = (f"rpcauth={WALLET_BENUTZER}:", "rpcwhitelist=",
                       "rpcwhitelistdefault=")
 
+# SOLO-MINING AN DER EIGENEN NODE (seit 1.9.0, 05.12.2026). Ein Miner im
+# Heimnetz -- ein NerdMiner, eine Bitaxe -- holt seine Arbeit beim Dienst
+# "pool" (public-pool, images/pool), und der fragt bitcoind. Er bekommt einen
+# EIGENEN Zugang wie Sparrow, und rpcwhitelist laesst ihn genau die Befehle
+# schicken, die public-pool schickt: die vier Aufrufe von callRpc in
+# src/services/bitcoin-rpc.service.ts (benjamin-wilson/public-pool, Commit
+# 96a9202c11de, gelesen am 05.12.2026). Blockvorlage holen, Block
+# einreichen, Hoehe und Schwierigkeit lesen, Verbindung pruefen -- anhalten,
+# umstellen oder Bloecke verwerfen kann er nicht, und Geld bewegen auch nicht:
+# im Knoten liegen keine privaten Schluessel.
+#
+# Der Zugang kommt mit dem ERSTEN Einschalten in die Datei und bleibt danach
+# stehen, auch wenn Mining wieder aus ist. Jede Aenderung an der Datei startet
+# bitcoind neu; wer Mining ein- und ausschaltet, soll das nur einmal erleben.
+MINING_BENUTZER = "mining"
+MINING_GEHEIMNIS = "bitcoind-rpc-mining"
+MINING_BEFEHLE = ("getblocktemplate", "getmininginfo", "getrpcinfo",
+                  "submitblock")
+_MINING_SCHLUESSEL = (f"rpcauth={MINING_BENUTZER}:",)
+
 _RPC_FREIGABE_ANFANG = "# ─ Wer die RPC-Schnittstelle benutzen darf"
 
 # Das Netz der Compose. Ohne diese Freigabe spraeche die Anwendung nicht mehr
@@ -508,7 +528,8 @@ FRUEHERE_COMPOSE_NETZE = ("172.16.0.0/12",)
 
 def rpc_freigabe_block(heimnetz: str = "",
                        compose_netz: str = RPC_COMPOSE_NETZ,
-                       wallet_rpcauth: str = "") -> str:
+                       wallet_rpcauth: str = "",
+                       mining_rpcauth: str = "") -> str:
     """Alle rpcallowip-Zeilen an EINER Stelle -- und der Walletzugang.
 
     Beide Zeilen gehoeren in denselben Block, und zwar aus einem handfesten
@@ -523,6 +544,12 @@ def rpc_freigabe_block(heimnetz: str = "",
     abgeschalteter Freigabe da -- ohne Weg ins Heimnetz erreicht ihn niemand,
     und die Zugangsdaten in der Oberflaeche gelten, sobald man sie
     einschaltet.
+
+    Der Zugang des Mining-Dienstes steht hier aus demselben Grund. Er kommt
+    aus dem Compose-Netz, braucht also keine Heimnetz-Freigabe. Ohne ihn
+    bleibt der Block Zeichen fuer Zeichen, wie er vor 1.9.0 war: eine
+    geaenderte Datei hiesse einen Neustart von bitcoind fuer alle, die nie
+    minen.
     """
     zeilen = [
         _RPC_FREIGABE_ANFANG,
@@ -547,8 +574,21 @@ def rpc_freigabe_block(heimnetz: str = "",
             "# nicht.",
             f"rpcauth={wallet_rpcauth}",
             f"rpcwhitelist={WALLET_BENUTZER}:{','.join(WALLET_BEFEHLE)}",
+        ]
+    if mining_rpcauth:
+        zeilen += [
+            "# Der Mining-Dienst (public-pool) hat ebenfalls einen eigenen",
+            "# Zugang: Blockvorlage holen, Block einreichen, Hoehe und",
+            "# Schwierigkeit lesen. Mehr kann er nicht.",
+            f"rpcauth={mining_rpcauth}",
+            f"rpcwhitelist={MINING_BENUTZER}:{','.join(MINING_BEFEHLE)}",
+        ]
+    if wallet_rpcauth or mining_rpcauth:
+        zeilen += [
             "# Ohne diese Zeile bekaemen alle anderen Zugaenge -- die",
-            "# Anwendung, LND ueber das Cookie -- mit der Zeile darueber eine",
+            ("# Anwendung, LND ueber das Cookie -- mit den Zeilen darueber eine"
+             if mining_rpcauth else
+             "# Anwendung, LND ueber das Cookie -- mit der Zeile darueber eine"),
             "# LEERE Liste.",
             "rpcwhitelistdefault=0",
         ]
@@ -565,9 +605,20 @@ def lies_wallet_rpcauth(conf: str) -> str:
     return ""
 
 
+def lies_mining_rpcauth(conf: str) -> str:
+    """Die rpcauth-Zeile des Mining-Dienstes (ohne "rpcauth=") -- "" wenn
+    Mining auf dieser Anlage nie eingeschaltet wurde."""
+    for zeile in conf.split("\n"):
+        nackt = zeile.strip()
+        if nackt.startswith(_MINING_SCHLUESSEL[0]):
+            return nackt.split("=", 1)[1]
+    return ""
+
+
 def setze_rpc_freigabe(conf: str, heimnetz: str,
                        compose_netz: str = RPC_COMPOSE_NETZ,
-                       wallet_rpcauth: Optional[str] = None) -> str:
+                       wallet_rpcauth: Optional[str] = None,
+                       mining_rpcauth: Optional[str] = None) -> str:
     """Die RPC-Freigabe in einer BESTEHENDEN Konfiguration setzen.
 
     Setzt auch das Compose-Netz neu -- bei einer Datei von vor 0.63.0 steht
@@ -576,14 +627,18 @@ def setze_rpc_freigabe(conf: str, heimnetz: str,
 
     wallet_rpcauth None heisst: den Walletzugang behalten, der in der Datei
     steht. Wer die Freigabe umschaltet, soll Sparrow nicht nebenbei
-    aussperren.
+    aussperren. Fuer mining_rpcauth gilt dasselbe -- sonst stuende der Miner
+    nach dem Umschalten ohne Arbeit da.
     """
     if wallet_rpcauth is None:
         wallet_rpcauth = lies_wallet_rpcauth(conf)
+    if mining_rpcauth is None:
+        mining_rpcauth = lies_mining_rpcauth(conf)
     zeilen = _ohne_block(conf, _RPC_FREIGABE_ANFANG,
-                         ("rpcallowip=", *_WALLET_SCHLUESSEL))
-    block = rpc_freigabe_block(heimnetz, compose_netz,
-                               wallet_rpcauth).splitlines()
+                         ("rpcallowip=", *_WALLET_SCHLUESSEL,
+                          *_MINING_SCHLUESSEL))
+    block = rpc_freigabe_block(heimnetz, compose_netz, wallet_rpcauth,
+                               mining_rpcauth).splitlines()
     for i, zeile in enumerate(zeilen):
         if zeile.strip().startswith("rpcbind="):
             zeilen[i + 1:i + 1] = ["", *block]
@@ -601,7 +656,7 @@ def setze_app_rpcauth(conf: str, wert: str) -> str:
     Walletzugang. Steht keine da, kommt sie hinter die RPC-Zeilen.
     """
     benutzer = wert.split(":", 1)[0]
-    if not benutzer or benutzer == WALLET_BENUTZER:
+    if not benutzer or benutzer in (WALLET_BENUTZER, MINING_BENUTZER):
         raise ValueError("keine rpcauth-Zeile der Anwendung")
     eigene = f"rpcauth={benutzer}:"
     zeilen: list = []
@@ -889,6 +944,8 @@ class Knoteneinstellungen:
     zugang: rpcauth.RpcZugang = field(default=None)
     # Der eigene, beschraenkte Zugang fuer Wallet-Software (Sparrow).
     wallet_zugang: rpcauth.RpcZugang = field(default=None)
+    # Der des Mining-Dienstes -- leer, solange Mining nie eingeschaltet war.
+    mining_rpcauth: str = ""
 
     def __post_init__(self) -> None:
         if self.zugang is None:
@@ -950,6 +1007,25 @@ def hole_oder_erzeuge_wallet_zugang(ablage) -> rpcauth.RpcZugang:
     return hole_oder_erzeuge_zugang(ablage, WALLET_GEHEIMNIS, WALLET_BENUTZER)
 
 
+def hole_mining_zugang(ablage) -> Optional[rpcauth.RpcZugang]:
+    """Der Zugang des Mining-Dienstes, wenn es ihn gibt -- legt NICHTS an.
+
+    Fuer den Waechter: er soll den Zugang in der Datei halten, aber keinen
+    erfinden, solange niemand Mining eingeschaltet hat.
+    """
+    gespeichert = ablage.lies_geheim(MINING_GEHEIMNIS)
+    if not gespeichert:
+        return None
+    return rpcauth.RpcZugang(benutzer=gespeichert["benutzer"],
+                             passwort=gespeichert["passwort"],
+                             rpcauth=gespeichert["rpcauth"])
+
+
+def hole_oder_erzeuge_mining_zugang(ablage) -> rpcauth.RpcZugang:
+    """Der Zugang des Mining-Dienstes -- beim ersten Einschalten angelegt."""
+    return hole_oder_erzeuge_zugang(ablage, MINING_GEHEIMNIS, MINING_BENUTZER)
+
+
 def erneuere_zugang(ablage) -> rpcauth.RpcZugang:
     """Neue Zugangsdaten fuer die Anwendung, derselbe Benutzer.
 
@@ -972,7 +1048,8 @@ def baue_bitcoind(einstellungen: Knoteneinstellungen) -> str:
         "RPCAUTH": einstellungen.zugang.rpcauth,
         "RPC_FREIGABE": rpc_freigabe_block(einstellungen.rpc_heimnetz,
                                            einstellungen.rpc_netz,
-                                           einstellungen.wallet_zugang.rpcauth),
+                                           einstellungen.wallet_zugang.rpcauth,
+                                           einstellungen.mining_rpcauth),
         "MAXCONNECTIONS": str(einstellungen.verbindungen),
         "MAXUPLOADTARGET": str(
             profiles.upload_gb_pro_monat_zu_mib_pro_tag(einstellungen.upload_gb_pro_monat)

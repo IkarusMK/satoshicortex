@@ -2,7 +2,9 @@
 
 This repository contains **no third-party source code**. The Dockerfiles
 download the official releases at build time and verify their signatures
-before anything enters an image.
+before anything enters an image. The one exception is the mining service,
+public-pool, which publishes no releases: it is built from a pinned commit of
+its source — see below.
 
 It does contain **third-party DATA**: the country outlines of the world map
 (`app/web/welt.svg`, generated from Natural Earth). See below.
@@ -17,6 +19,9 @@ are inside the images under `/usr/share/licenses/`.
 | LND | MIT | https://github.com/lightningnetwork/lnd |
 | Lightning Terminal (litd) | MIT | https://github.com/lightninglabs/lightning-terminal |
 | Tor | BSD-3-Clause | https://gitlab.torproject.org/tpo/core/tor |
+| public-pool (the mining service) | GPL-3.0 | https://github.com/benjamin-wilson/public-pool |
+| Node.js (runs public-pool) | MIT | https://nodejs.org |
+| npm packages of public-pool | see its `package-lock.json` | — |
 | `pools-v2.json` (mining pool identifiers) | MIT | https://github.com/mempool/mining-pools |
 | Country outlines of the world map | public domain | https://www.naturalearthdata.com |
 | Region outlines (states, cantons, provinces) | public domain | https://www.naturalearthdata.com |
@@ -24,13 +29,37 @@ are inside the images under `/usr/share/licenses/`.
 | Debian base images and packages | various (free) | https://www.debian.org |
 | Python dependencies of the application | see `app/backend/requirements.txt` | — |
 
-Of these, what is currently shipped is **Bitcoin Core, LND and Tor**. The
-licence text sits inside the respective image under `/usr/share/licenses/`, and
-CI verifies on every build that it really is there and readable.
+Of these, what is currently shipped is **Bitcoin Core, LND, Tor and
+public-pool**. The licence text sits inside the respective image under
+`/usr/share/licenses/`, and CI verifies on every build that it really is there
+and readable.
 
 The web interface brings **no** third-party libraries with it: no npm, no
 bundler, no loading from a CDN. Everything the browser loads lives under
 `app/web/` — the price chart is hand-drawn SVG, so is the world map.
+
+## public-pool (the mining service)
+
+The image `satcortex-pool` (since 1.9.0) runs
+[public-pool](https://github.com/benjamin-wilson/public-pool), a Stratum
+server, licensed **GPL-3.0**. It is built from commit
+`96a9202c11de2c6fc8d41155e2e779912a476dc7`, pinned in
+`images/pool/Dockerfile`; git checks while fetching that content and hash
+belong together.
+
+Whoever passes on a GPL program has to pass on its source as well. So the
+source of exactly that commit ships **inside the image**, as
+`/usr/share/licenses/public-pool/public-pool-<commit>.tar.gz`, next to the
+licence text and a file naming the commit — independent of whether the commit
+stays on GitHub. How the image is built from it is the Dockerfile in this
+repository. CI checks on every build that the archive is there and contains
+the source.
+
+public-pool runs as a program of its own in a container of its own and talks
+to the rest only over the network (Stratum, its own HTTP interface, Bitcoin
+Core's RPC). SatoshiCortex itself stays Apache-2.0; the image `satcortex-pool`
+is labelled `GPL-3.0-only AND Apache-2.0`, because it also carries our start
+scripts.
 
 ## Mining pool identifiers
 
@@ -102,7 +131,8 @@ a rule came from is part of it.
 ## Disclaimer
 
 SatoshiCortex is not affiliated with, endorsed by or supported by the Bitcoin
-Core project, Lightning Labs, the Tor Project or Mempool Holdings. All
+Core project, Lightning Labs, the Tor Project, Mempool Holdings or the
+public-pool project. All
 trademarks mentioned belong to their respective owners.
 
 In particular: SatoshiCortex uses **no code** from the mempool application

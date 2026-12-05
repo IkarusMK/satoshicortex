@@ -416,6 +416,42 @@ const I18N = {
     el_heim_host_gemerkt: "Gemerkt.",
     el_heim_host_fehlt: "Trag oben die Adresse deiner NAS im Heimnetz ein, dann stehen hier die Zeilen für die Apps.",
     el_heim_host_ungueltig: "Das nimmt keine App an. Bitte nur die IP-Adresse oder den Namen im Heimnetz – ohne http:// und ohne Port.",
+    mi_titel: "Solo-Mining an deiner Node",
+    mi_lead: "Ein Miner in deinem Heimnetz – ein NerdMiner, eine Bitaxe – holt seine Arbeit direkt bei deiner Node. Kein Pool dazwischen, keine Gebühr: Findet er einen Block, geht die ganze Belohnung an die Adresse, die im Miner steht.",
+    compose_ohne_mining: "Deine docker-compose.yml kennt den Mining-Dienst noch nicht. Hol dir die neue Fassung aus dem Repository und starte den Stapel neu. Dann steht hier der Schalter.",
+    mi_schalter: "Mining einschalten",
+    mi_neustart: "Beim ersten Einschalten bekommt der Mining-Dienst einen eigenen Zugang zu bitcoind – nur für die vier Befehle, die er braucht. Dafür startet bitcoind einmal neu.",
+    mi_neustart_laeuft: "Eingeschaltet. bitcoind startet jetzt einmal neu, für den eigenen Zugang des Mining-Dienstes. Seine erste Arbeit bekommt der Miner mit dem nächsten Block – im Mittel in zehn Minuten.",
+    mi_eingeschaltet: "Eingeschaltet. Der Mining-Dienst startet.",
+    mi_ausgeschaltet: "Ausgeschaltet. Der Mining-Dienst fährt herunter.",
+    mi_nur_lokal: "In deiner .env steht MINING_BIND=127.0.0.1 – so erreicht kein Gerät im Heimnetz den Dienst. Setz MINING_BIND=0.0.0.0 und starte den Stapel neu.",
+    mi_erstsync: "Deine Node holt noch die Blockchain nach. Bis sie aufgeholt hat, bekommt ein Miner keine Arbeit.",
+    mi_erklaerung: "Der Dienst ist public-pool, ein Stratum-Server, gebaut aus einem festgenagelten Stand seines Quelltexts. Er holt seine Blockvorlagen bei deiner Node – mit einem eigenen Zugang, der nur getblocktemplate, getmininginfo, getrpcinfo und submitblock darf – und reicht einen gefundenen Block auch dort ein. Nichts verlässt dein Heimnetz: keine Gebühr, keine Meldung an fremde Server. Öffne den Port nie in deinem Router – Solo-Mining braucht das nicht.",
+    mi_eintragen_titel: "Im Miner eintragen",
+    mi_eintragen_lead: "Diese Werte gehören in die Einrichtung deines Miners. Die Feldnamen stehen so da, wie der NerdMiner sie zeigt.",
+    mi_host_fehlt: "Für „Pool url“ fehlt die Adresse deiner NAS im Heimnetz. Trag sie unten ein – etwa 192.168.1.20.",
+    mi_host_name: "Ein NerdMiner findet die NAS am sichersten über ihre IP-Adresse – Namen im Heimnetz löst er nicht immer auf. Trag unten lieber die IP ein.",
+    mi_adresse_d: "Bei „Your BTC address“ steht deine eigene Bitcoin-Adresse – aus einer Wallet, deren Schlüssel du hast, am besten deiner Hardware-Wallet. Dorthin geht die Belohnung, wenn dein Miner einen Block findet; ausgeben lässt sie sich nach 100 Bestätigungen.",
+    mi_host_aendern: "Adresse der NAS im Heimnetz",
+    mi_nerdminer_titel: "So richtest du einen NerdMiner ein",
+    mi_nerdminer_1: "Ist der NerdMiner noch nicht eingerichtet oder zurückgesetzt, öffnet er ein eigenes WLAN namens „NerdMinerAP“. Verbinde dein Telefon oder deinen Rechner damit.",
+    mi_nerdminer_2: "Die Einrichtungsseite öffnet sich meist von selbst, sonst unter 192.168.4.1. Wähle dort dein WLAN und gib sein Passwort ein.",
+    mi_nerdminer_3: "Trag darunter die Werte von oben ein: „Pool url“, „Pool port“, „Pool password“ und deine Adresse bei „Your BTC address“.",
+    mi_nerdminer_4: "Speichern. Der NerdMiner startet neu, verbindet sich mit deinem WLAN und erscheint hier unten, sobald er seinen ersten Share abgegeben hat – der Dienst gibt seine Auskunft einmal pro Minute, also meist nach ein bis zwei Minuten.",
+    mi_andere_titel: "Bitaxe und andere Miner",
+    mi_andere_d: "Jeder Miner, der Stratum spricht, geht genauso: als Server oder Stratum-Host die Adresse deiner NAS, dazu der Port von oben, als Benutzer deine Bitcoin-Adresse und als Passwort x. Manche Miner wollen alles in einer Zeile: stratum+tcp://Adresse:Port.",
+    mi_stand_titel: "Was dein Miner tut",
+    mi_wert_adresse: "deine eigene Bitcoin-Adresse",
+    mi_keine_auskunft: "Der Mining-Dienst gibt noch keine Auskunft – er startet gerade. Nach dem ersten Einschalten startet auch bitcoind einmal neu; dann kann es ein paar Minuten dauern.",
+    mi_kein_geraet: "Noch kein Miner verbunden. Ein Miner erscheint hier, sobald er seinen ersten Share abgegeben hat.",
+    mi_geraete: "Geräte",
+    mi_leistung: "Leistung zusammen",
+    mi_art_zeile: "{anzahl}× · {leistung} · bester Share {beste}",
+    mi_beste: "Bester Share bisher",
+    mi_bloecke: "Gefundene Blöcke",
+    mi_keine_bloecke: "noch keiner",
+    mi_aussicht: "Bei dieser Leistung steht die Chance je Block 1 zu {eins_zu} – im Mittel fändest du alle {jahre} Jahre einen. Ein Lotterielos, kein Einkommen: Trifft ein Share doch, gehört der ganze Block dir.",
+    mi_aussicht_spaeter: "Die Chance rechnet die Seite aus, sobald der Dienst eine Leistung gemessen hat – das dauert ein paar Minuten.",
     el_heimnetz_aus: "Aus. Zum Einschalten in der .env ELECTRUM_BIND=0.0.0.0 und ELECTRUM_LAN_PORT=50001 setzen und neu ausrollen.",
     el_heimnetz_compose_alt: "Deine docker-compose.yml ist älter und kennt diesen Weg noch nicht. Übernimm die aktuelle Fassung, dann erscheint er hier.",
     el_tor_aus: "Tor ist in diesem Knoten abgeschaltet.",
@@ -861,6 +897,7 @@ const I18N = {
     nav_netz: "Netz",
     nav_mempool: "Mempool",
     nav_bloecke: "Blöcke",
+    nav_mining: "Mining",
     nav_kanaele: "Kanäle",
     nav_meinnetz: "Mein Netz",
     nav_knoten: "Knoten",
@@ -2107,6 +2144,42 @@ const I18N = {
     el_heim_host_gemerkt: "Saved.",
     el_heim_host_fehlt: "Enter your NAS's home network address above, and the lines for the apps appear here.",
     el_heim_host_ungueltig: "No app accepts that. Just the IP address or the name on your home network, please – no http:// and no port.",
+    mi_titel: "Solo mining on your node",
+    mi_lead: "A miner on your home network – a NerdMiner, a Bitaxe – gets its work straight from your node. No pool in between, no fee: if it finds a block, the whole reward goes to the address set in the miner.",
+    compose_ohne_mining: "Your docker-compose.yml does not know the mining service yet. Get the new version from the repository and restart the stack. Then the switch appears here.",
+    mi_schalter: "Switch mining on",
+    mi_neustart: "The first time you switch it on, the mining service gets its own access to bitcoind – limited to the four commands it needs. bitcoind restarts once for that.",
+    mi_neustart_laeuft: "Switched on. bitcoind is restarting once now, for the mining service's own access. The miner gets its first work with the next block – ten minutes on average.",
+    mi_eingeschaltet: "Switched on. The mining service is starting.",
+    mi_ausgeschaltet: "Switched off. The mining service is shutting down.",
+    mi_nur_lokal: "Your .env says MINING_BIND=127.0.0.1 – that way no device on your home network can reach the service. Set MINING_BIND=0.0.0.0 and restart the stack.",
+    mi_erstsync: "Your node is still catching up with the blockchain. Until it has, a miner gets no work.",
+    mi_erklaerung: "The service is public-pool, a Stratum server built from a pinned version of its source. It takes its block templates from your node – with its own access that may only use getblocktemplate, getmininginfo, getrpcinfo and submitblock – and hands a found block back to it. Nothing leaves your home network: no fee, no reports to anyone else's server. Never open the port in your router – solo mining does not need it.",
+    mi_eintragen_titel: "Enter in your miner",
+    mi_eintragen_lead: "These values go into your miner's setup. The field names are written as the NerdMiner shows them.",
+    mi_host_fehlt: "For “Pool url” your NAS's home network address is missing. Enter it below – such as 192.168.1.20.",
+    mi_host_name: "A NerdMiner finds the NAS most reliably by its IP address – it does not always resolve names on the home network. Better enter the IP below.",
+    mi_adresse_d: "“Your BTC address” is your own bitcoin address – from a wallet whose keys you hold, ideally your hardware wallet. That is where the reward goes if your miner finds a block; it can be spent after 100 confirmations.",
+    mi_host_aendern: "Your NAS's address on the home network",
+    mi_nerdminer_titel: "How to set up a NerdMiner",
+    mi_nerdminer_1: "When the NerdMiner is not set up yet, or has been reset, it opens its own Wi-Fi called “NerdMinerAP”. Connect your phone or computer to it.",
+    mi_nerdminer_2: "The setup page usually opens by itself, otherwise at 192.168.4.1. Choose your Wi-Fi there and enter its password.",
+    mi_nerdminer_3: "Below that, enter the values from above: “Pool url”, “Pool port”, “Pool password” and your address under “Your BTC address”.",
+    mi_nerdminer_4: "Save. The NerdMiner restarts, joins your Wi-Fi and shows up down here as soon as it has submitted its first share – the service reports once a minute, so usually within a minute or two.",
+    mi_andere_titel: "Bitaxe and other miners",
+    mi_andere_d: "Any miner that speaks Stratum works the same way: your NAS's address as the server or stratum host, the port from above, your bitcoin address as the user and x as the password. Some miners want it all in one line: stratum+tcp://address:port.",
+    mi_stand_titel: "What your miner is doing",
+    mi_wert_adresse: "your own bitcoin address",
+    mi_keine_auskunft: "The mining service is not answering yet – it is starting. After the first switch-on bitcoind restarts once too; then it can take a few minutes.",
+    mi_kein_geraet: "No miner connected yet. A miner shows up here as soon as it has submitted its first share.",
+    mi_geraete: "Devices",
+    mi_leistung: "Combined hash rate",
+    mi_art_zeile: "{anzahl}× · {leistung} · best share {beste}",
+    mi_beste: "Best share so far",
+    mi_bloecke: "Blocks found",
+    mi_keine_bloecke: "none yet",
+    mi_aussicht: "At this hash rate the chance per block is 1 in {eins_zu} – on average you would find one every {jahre} years. A lottery ticket, not an income: if a share does hit, the whole block is yours.",
+    mi_aussicht_spaeter: "The page works out the chance as soon as the service has measured a hash rate – that takes a few minutes.",
     el_heimnetz_aus: "Off. To switch it on, set ELECTRUM_BIND=0.0.0.0 and ELECTRUM_LAN_PORT=50001 in the .env and redeploy.",
     el_heimnetz_compose_alt: "Your docker-compose.yml is older and does not know this route yet. Take the current version and it appears here.",
     el_tor_aus: "Tor is switched off on this node.",
@@ -2550,6 +2623,7 @@ const I18N = {
     nav_netz: "Network",
     nav_mempool: "Mempool",
     nav_bloecke: "Blocks",
+    nav_mining: "Mining",
     nav_kanaele: "Channels",
     nav_meinnetz: "My network",
     nav_knoten: "Nodes",
@@ -6467,6 +6541,9 @@ function zeigeAnsicht(name) {
   // sonst sieht man erst einmal die Zahlen von vorhin.
   if (name === "mempool" || name === "bloecke") ladeAuswertung(true);
   if (name === "bloecke") { ladePoolAnteile(); adresseStandLaden(); }
+  if (name === "mining") miningLaden();
+  // Der Takt der Mining-Seite gilt nur, solange sie offen ist.
+  else clearTimeout(MI_TAKT);
   if (name === "netz") ladeKarte(true);
   if (name === "einstellungen") {
     ladeEinstellungen(); knotennameLaden(); pinLaden();
@@ -12262,6 +12339,199 @@ async function speichereAdresse() {
   }
 }
 
+/* ── Mining: solo an der eigenen Node (seit 1.9.0) ─────────────────────────
+   Ein Miner im Heimnetz holt seine Arbeit beim Dienst "pool", und der fragt
+   DIESE Node (mining.py). Hier stehen der Schalter, die Werte fuer den Miner
+   und was er tut. Die Chance auf einen Block steht dabei -- ehrlich, aus der
+   Schwierigkeit dieser Node: fuer einen NerdMiner ein Lotterielos, kein
+   Einkommen. */
+
+let MI_DATEN = null;
+let MI_TAKT = null;
+// Wie bei Electrum: die Zeilen zum Kopieren nur neu bauen, wenn sie sich
+// aendern -- sonst nimmt der naechste Takt die "Kopiert"-Meldung weg.
+let MI_WERTE_STAND = "";
+// public-pool haelt seine Auskunft eine Minute (/api/info); oefter zu
+// fragen zeigte nichts Neues.
+const MI_TAKT_MS = 30000;
+// So heissen die Felder im Einrichtungsportal des NerdMiners -- englisch,
+// in jeder Sprache (src/wManager.cpp, NerdMiner v1.8.3). Die Seite nennt
+// sie so, wie man sie dort sieht.
+const MI_FELD_POOL = "Pool url";
+const MI_FELD_PORT = "Pool port";
+const MI_FELD_PASSWORT = "Pool password";
+const MI_FELD_ADRESSE = "Your BTC address";
+
+function miOrt() {
+  return LANG === "de" ? "de-DE" : "en-US";
+}
+
+// 78000 -> "78 kH/s". Drei Stellen genuegen, die Leistung schwankt ohnehin.
+function miLeistung(h) {
+  const einheiten = ["H/s", "kH/s", "MH/s", "GH/s", "TH/s", "PH/s"];
+  let wert = Number(h) || 0;
+  let stufe = 0;
+  while (wert >= 1000 && stufe < einheiten.length - 1) {
+    wert /= 1000;
+    stufe += 1;
+  }
+  return wert.toLocaleString(miOrt(), { maximumSignificantDigits: 3 })
+    + " " + einheiten[stufe];
+}
+
+// Von 0,0005 (ein Share eines NerdMiners) bis zu Billionen (Jahre bis zum
+// Block) -- in beiden Faellen kurz und lesbar.
+function miZahl(n) {
+  const wert = Number(n) || 0;
+  if (wert < 10000) {
+    return wert.toLocaleString(miOrt(), { maximumSignificantDigits: 3 });
+  }
+  return wert.toLocaleString(miOrt(), {
+    notation: "compact", maximumSignificantDigits: 3 });
+}
+
+// Ein NerdMiner findet die NAS am sichersten ueber ihre IP-Adresse: Namen
+// im Heimnetz loest er nicht immer auf (ein ".local" etwa gar nicht).
+function miIstIp(host) {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
+}
+
+async function miningLaden() {
+  clearTimeout(MI_TAKT);
+  let d;
+  try {
+    d = await api("/mining");
+  } catch (e) {
+    if (e && e.abgemeldet) return;
+    log_fehler("Mining", e);
+    return;
+  }
+  MI_DATEN = d;
+  zeichneMining();
+  // Nachsehen, solange Mining an ist -- aber nur, solange der Reiter offen
+  // ist.
+  if (d.an && ANSICHT === "mining") {
+    MI_TAKT = setTimeout(miningLaden, MI_TAKT_MS);
+  }
+}
+
+function zeichneMining() {
+  const d = MI_DATEN;
+  if (!d || !d.eingerichtet) return;
+  const an = !!d.an;
+  $("#mi-compose").classList.toggle("hidden", !!d.verfuegbar);
+  // Ohne Dienst in der Compose ginge der Schalter ins Leere. Ist Mining
+  // trotzdem an (eine aeltere Compose zurueckgespielt), bleibt er zum
+  // Ausschalten.
+  $("#mi-schalter-zeile").classList.toggle("hidden", !d.verfuegbar && !an);
+  $("#mi-an").checked = an;
+  $("#mi-neustart").classList.toggle(
+    "hidden", an || !d.verfuegbar || !d.bitcoind_neustart);
+  $("#mi-lokal").classList.toggle("hidden", !an || !d.nur_lokal);
+  $("#mi-erstsync").classList.toggle("hidden", !an || !d.im_erstsync);
+  $("#mi-eintragen").classList.toggle("hidden", !an);
+  $("#mi-stand-panel").classList.toggle("hidden", !an);
+  if (!an) return;
+  miWerte(d);
+  miStand(d);
+}
+
+function miWerte(d) {
+  const heim = elHeimHost(d.heimnetz_host, location.hostname);
+  const fehlt = heim.quelle === "fehlt";
+  const name = !fehlt && !miIstIp(heim.host);
+  $("#mi-host-fehlt").classList.toggle("hidden", !fehlt);
+  $("#mi-host-name").classList.toggle("hidden", !name);
+  if (fehlt || name) $("#mi-host-kasten").open = true;
+  const feld = $("#mi-host");
+  if (document.activeElement !== feld) feld.value = heim.host;
+
+  const stand = JSON.stringify([heim.host, d.port, LANG]);
+  if (stand === MI_WERTE_STAND) return;
+  MI_WERTE_STAND = stand;
+  const werte = $("#mi-werte");
+  werte.textContent = "";
+  if (heim.host) werte.append(elKopierzeile(MI_FELD_POOL, heim.host));
+  werte.append(elKopierzeile(MI_FELD_PORT, String(d.port || "")));
+  werte.append(elKopierzeile(MI_FELD_PASSWORT, "x"));
+  // Kein Wert zum Kopieren, sondern was dorthin gehoert -- darum nicht in
+  // der Schrift der Werte.
+  werte.append(zeile(MI_FELD_ADRESSE, t("mi_wert_adresse"), "platzhalter"));
+}
+
+function miStand(d) {
+  const kasten = $("#mi-stand");
+  const aussicht = $("#mi-aussicht");
+  kasten.textContent = "";
+  aussicht.textContent = "";
+  const s = d.stand;
+  if (!s) {
+    kasten.append(hinweis(t("mi_keine_auskunft"), ""));
+    return;
+  }
+  if (!s.geraete) {
+    kasten.append(hinweis(t("mi_kein_geraet"), ""));
+  } else {
+    kasten.append(zeile(t("mi_geraete"), zahl(s.geraete)));
+    kasten.append(zeile(t("mi_leistung"), miLeistung(s.hashrate)));
+    // Der Name kommt vom Geraet -- als Text gesetzt, nie als HTML.
+    for (const a of s.arten || []) {
+      kasten.append(zeile(a.name, t("mi_art_zeile", {
+        anzahl: zahl(a.anzahl), leistung: miLeistung(a.hashrate),
+        beste: miZahl(a.beste) })));
+    }
+  }
+  kasten.append(zeile(t("mi_beste"), s.beste_je ? miZahl(s.beste_je) : "—"));
+  const bloecke = s.bloecke || [];
+  kasten.append(zeile(t("mi_bloecke"), bloecke.length
+    ? bloecke.map(zahl).join(", ") : t("mi_keine_bloecke")));
+  if (d.aussicht) {
+    aussicht.textContent = t("mi_aussicht", {
+      jahre: miZahl(d.aussicht.jahre), eins_zu: miZahl(d.aussicht.eins_zu) });
+  } else if (s.geraete) {
+    aussicht.textContent = t("mi_aussicht_spaeter");
+  }
+}
+
+async function miningSchalten() {
+  const knopf = $("#mi-an");
+  const meldung = $("#mi-schalter-meldung");
+  knopf.disabled = true;
+  meldung.textContent = "";
+  try {
+    const r = await api("/mining", "POST", { an: knopf.checked });
+    meldung.textContent = !r.an ? t("mi_ausgeschaltet")
+      : r.bitcoind_neustart ? t("mi_neustart_laeuft") : t("mi_eingeschaltet");
+    await miningLaden();
+  } catch (e) {
+    if (e && e.abgemeldet) return;
+    const d = e.detail || {};
+    meldung.textContent = t(d.meldung || "e_fehler");
+    knopf.checked = !knopf.checked;
+  } finally {
+    knopf.disabled = false;
+  }
+}
+
+// Dieselbe Adresse wie bei Electrum, derselbe Weg zum Server.
+async function miningHostSpeichern() {
+  const knopf = $("#mi-host-speichern");
+  const meldung = $("#mi-host-meldung");
+  knopf.disabled = true;
+  meldung.textContent = "";
+  try {
+    await api("/electrum/heimnetz", "POST", { host: $("#mi-host").value });
+    meldung.textContent = t("el_heim_host_gemerkt");
+    await miningLaden();
+  } catch (e) {
+    if (e && e.abgemeldet) return;
+    const d = e.detail || {};
+    meldung.textContent = t(d.meldung || "e_fehler");
+  } finally {
+    knopf.disabled = false;
+  }
+}
+
 /* ── Senden ───────────────────────────────────────────────────────────────
 
    Die Bedingung aus dem Betrieb vom 30.08.2026: eingezahlt wird erst, wenn
@@ -15353,6 +15623,8 @@ async function start() {
   $("#el-anmelden").addEventListener("click", electrumKontoAnmelden);
   $("#el-schluessel").addEventListener("input", elFormularFolgen);
   $("#el-heim-host-speichern").addEventListener("click", electrumHeimHostSpeichern);
+  $("#mi-an").addEventListener("change", miningSchalten);
+  $("#mi-host-speichern").addEventListener("click", miningHostSpeichern);
   $("#el-pem-kopieren").addEventListener("click", () => kopiere(
     $("#el-pem"), $("#el-pem-meldung"), "lgi_kopiert"));
   $("#fz-fertig").addEventListener("click", fzErgebnisWeg);

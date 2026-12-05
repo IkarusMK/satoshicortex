@@ -57,10 +57,13 @@ listenonion=1"""
 
 
 @pytest.fixture
-def knoten(tmp_path, monkeypatch):
+def knoten(tmp_path, monkeypatch, request):
     """Ein eingerichteter Knoten mit fertiger Kette und Lightning -- und eine
     Attrappe fuer Tor, die tut, was Tor beim Start tut: die Adressen der
-    Dienste hinterlegen, die in seiner torrc stehen."""
+    Dienste hinterlegen, die in seiner torrc stehen.
+
+    Weitere Einstellungen kommen ueber indirect=True herein, etwa
+    {"mining_port": "3335"} -- so, wie die Compose sie der Anwendung gibt."""
     from satcortex import dyndns as dyndns_modul, rpc as rpc_modul
     monkeypatch.setattr(shutil, "disk_usage",
                         lambda _p: Nutzung(8000 * 1024 ** 3, 1, 4000 * 1024 ** 3))
@@ -76,7 +79,8 @@ def knoten(tmp_path, monkeypatch):
     (tmp_path / "bulk").mkdir()
     fast.mkdir()
     konf = settings.Einstellungen(bulk=str(tmp_path / "bulk"), fast=str(fast),
-                                  config_dir=str(tmp_path / "config"))
+                                  config_dir=str(tmp_path / "config"),
+                                  **getattr(request, "param", {}))
     tor = {"laeuft": True}
 
     def tor_startet():

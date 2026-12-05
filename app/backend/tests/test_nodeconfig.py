@@ -975,7 +975,8 @@ def _dienstblock(name: str) -> str:
     anfang = text.index(f"\n  {name}:\n")
     rest = text[anfang + 1:]
     naechster = [rest.index(f"\n  {d}:\n") for d in
-                 ("app", "bitcoind", "lnd", "tor") if f"\n  {d}:\n" in rest]
+                 ("app", "bitcoind", "lnd", "tor", "pool")
+                 if f"\n  {d}:\n" in rest]
     return rest[:min(naechster)] if naechster else rest
 
 
@@ -1288,7 +1289,8 @@ def test_jeder_dienst_laeuft_mit_schreibgeschuetzter_wurzel():
             continue
         gefunden[m.group(1)] = ("read_only: true" in b, "tmpfs:" in b)
 
-    assert set(gefunden) == {"app", "bitcoind", "lnd", "tor"}, gefunden
+    # pool seit 1.9.0 (Mining) -- er bekommt dieselbe Haertung.
+    assert set(gefunden) == {"app", "bitcoind", "lnd", "tor", "pool"}, gefunden
     ohne = [n for n, (ro, tm) in gefunden.items() if not (ro and tm)]
     assert not ohne, ohne
 

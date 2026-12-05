@@ -51,6 +51,7 @@ on:
           - satcortex-bitcoind
           - satcortex-lnd
           - satcortex-tor
+          - satcortex-pool
       version:
         description: "Version (empty = the one from example.env or the last tag)"
         required: false
@@ -182,6 +183,7 @@ jobs:
               satcortex-bitcoind)  D=images/bitcoind/Dockerfile ;;
               satcortex-lnd)       D=images/lnd/Dockerfile ;;
               satcortex-tor)       D=images/tor/Dockerfile ;;
+              satcortex-pool)      D=images/pool/Dockerfile ;;
               *) echo "Unknown image"; exit 1 ;;
             esac
             echo "On demand: ${{ inputs.image }}"
@@ -260,7 +262,8 @@ jobs:
           ALL='{"name":"satcortex","dockerfile":"app/Dockerfile","platforms":"'$A'"},
                 {"name":"satcortex-bitcoind","dockerfile":"images/bitcoind/Dockerfile","platforms":"'$A'"},
                 {"name":"satcortex-tor","dockerfile":"images/tor/Dockerfile","platforms":"'$A'"},
-                {"name":"satcortex-lnd","dockerfile":"images/lnd/Dockerfile","platforms":"'$A'"}'
+                {"name":"satcortex-lnd","dockerfile":"images/lnd/Dockerfile","platforms":"'$A'"},
+                {"name":"satcortex-pool","dockerfile":"images/pool/Dockerfile","platforms":"'$A'"}'
 
           # The predecessor in the ANCESTRY, not the highest number: whoever
           # rebuilds an older release would otherwise get a newer one as the
@@ -296,6 +299,9 @@ jobs:
           mark satcortex-bitcoind '^images/(bitcoind|common)/|^example\.env$'  images/bitcoind/Dockerfile
           mark satcortex-tor      '^images/(tor|common)/'                      images/tor/Dockerfile
           mark satcortex-lnd      '^images/(lnd|common)/|^example\.env$'       images/lnd/Dockerfile
+          # public-pool is pinned to a commit INSIDE the Dockerfile -- a new
+          # commit there is a change under images/pool/.
+          mark satcortex-pool     '^images/(pool|common)/'                     images/pool/Dockerfile
           echo "list=[${list%,}]" >> "$GITHUB_OUTPUT"
 
   images:
@@ -414,7 +420,7 @@ jobs:
           # The images of Core and LND carry THEIR number and build from the
           # Dockerfile on main, as before.
           case "$NAME" in
-            satcortex|satcortex-tor)
+            satcortex|satcortex-tor|satcortex-pool)
               TAG="${TAG#v}"
               QUELLE="refs/tags/v$TAG"
               git rev-parse --quiet --verify "$QUELLE^{commit}" >/dev/null \
@@ -440,6 +446,15 @@ jobs:
             satcortex-lnd)      echo "buildarg=LND_VERSION=$TAG"       >> "$GITHUB_OUTPUT" ;;
             satcortex)          echo "buildarg=SATCORTEX_VERSION=$TAG" >> "$GITHUB_OUTPUT" ;;
             *)                  echo "buildarg="                       >> "$GITHUB_OUTPUT" ;;
+          esac
+
+          # The licence of what is INSIDE. Our own code is Apache-2.0; the
+          # pool image is mostly public-pool, which is GPL-3.0. A blanket
+          # Apache-2.0 here would override the Dockerfile's own label and
+          # state something false about someone else's work.
+          case "$NAME" in
+            satcortex-pool) echo "licenses=GPL-3.0-only AND Apache-2.0" >> "$GITHUB_OUTPUT" ;;
+            *)              echo "licenses=Apache-2.0"                  >> "$GITHUB_OUTPUT" ;;
           esac
 
           # "latest" only when it really is the newest. A manual run with an
@@ -486,7 +501,8 @@ jobs:
           elif [ "$EREIGNIS" = "workflow_dispatch" ]; then
             echo "also_latest=" >> "$GITHUB_OUTPUT"
             echo "On demand from a branch: latest stays where it is."
-          elif [ "$NAME" = "satcortex" ] || [ "$NAME" = "satcortex-tor" ]; then
+          elif [ "$NAME" = "satcortex" ] || [ "$NAME" = "satcortex-tor" ] \
+               || [ "$NAME" = "satcortex-pool" ]; then
             latest_wenn_neueste "$TAG"
           else
             echo "also_latest=ghcr.io/$OWNER/$NAME:latest" >> "$GITHUB_OUTPUT"
@@ -522,7 +538,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.ver.outputs.revision }}
-            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.licenses=${{ steps.ver.outputs.licenses }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       # Signed build provenance: "this image was built by this workflow, from

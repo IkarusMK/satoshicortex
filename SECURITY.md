@@ -69,6 +69,7 @@ reach the services' interfaces? Measured against the shipped
 | bitcoind RPC 8332 | `RPC_BIND`, default **`127.0.0.1`** | the server itself only |
 | LND REST 8080 | `LND_REST_BIND`, default **`127.0.0.1`**, and **no fixed port** unless `LND_REST_LAN_PORT` is set | nobody by default — Docker picks a random port on the server itself. Set both for the VPN route to external wallets; then your home network |
 | Electrum service 50001 | `ELECTRUM_BIND`, default **`127.0.0.1`**, and **no fixed port** unless `ELECTRUM_LAN_PORT` is set | nobody by default. Set both for hardware-wallet apps at home; then your home network, and over Tor whoever knows its onion address. The Electrum protocol has **no sign-in**: whoever reaches the port can ask about addresses — and so can test whether one belongs to an account registered here |
+| Stratum for miners 3335 | `MINING_BIND`, default `0.0.0.0` | your home network — and nothing answers on it until you switch mining on. Stratum has **no sign-in**: whoever reaches the port can mine against your node, to their own address. It hands out block templates and takes shares, nothing else. `MINING_BIND=127.0.0.1` closes it; **never forward it** |
 
 **Not published** — and this is the more important half of the answer:
 
@@ -84,6 +85,8 @@ reach the services' interfaces? Measured against the shipped
   siblings) take no macaroon. They reveal whether the wallet is locked and
   accept unlock attempts, which only succeed with the wallet password.
 - **All ZMQ ports (28332, 28333, 28334).**
+- **The mining service's own interface (3334 inside its container)** — the
+  application asks it for the list of devices; nothing else reaches it.
 - **Tor's SOCKS ports (9050, and 9052 for the reachability check) and HTTP
   tunnel (9080).** Tor has **no control port** at all — see below.
 
@@ -161,6 +164,15 @@ Until the review of 2026-12-02 the page showed the application's own
 credentials, which allow every call — `stop`, `invalidateblock`, `setban`,
 `addnode`. The update to the following release therefore replaces them once.
 
+The mining service gets a third user of its own when you switch mining on
+(since 1.9.0). `rpcwhitelist` limits it to four calls — `getblocktemplate`,
+`getmininginfo`, `getrpcinfo` and `submitblock` (`MINING_BEFEHLE` in
+`nodeconfig.py`) — and its password is known only to the application and
+the mining service. A test runs
+these four against a real Bitcoin Core and mines a block with them, and checks
+that other calls — `invalidateblock`, `setban`, `sendrawtransaction` and the
+wallet calls among them — are refused.
+
 `rpcallowip=0.0.0.0/0` is never produced; there is a dedicated test against it.
 
 ### The one gap that remains
@@ -173,6 +185,24 @@ takes a container you attach yourself.
 
 Anyone running untrusted containers on the same machine should not give them
 this network.
+
+### One user, one data volume
+
+All five services run as the same user (`PUID`/`PGID`) and mount the same
+`DATA_FAST`. File permissions therefore separate nothing between them: code
+running inside any one container can read the files of the others — LND's
+macaroons and wallet, Tor's onion keys, the RPC credentials under `config`.
+The limits on each service's RPC login and macaroon hold against what it may
+*ask*, not against what it could *read* after a takeover.
+
+For Tor, which talks to the internet, this has been so from the start. The
+mining service (since 1.9.0) adds code from npm that takes unauthenticated
+Stratum connections from your home network. That is why it is off until you
+switch it on, reachable from the home network only (`MINING_BIND`), and built
+from a pinned commit with every npm package checked against its checksum.
+Splitting the volume per service is possible, but a bind mount Docker has to
+create itself belongs to root, and the application could no longer write into
+it — so it needs its own, tested change.
 
 ## Audit of 2026-08-23
 

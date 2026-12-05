@@ -48,6 +48,11 @@ Two ideas carry the whole project:
 - **Tor bridge** — clearnet stays on, so Tor-only nodes reach the rest
 - **Lightning routing** with public channels, and a **watchtower** that
   protects channels belonging to people you will never meet
+- **Solo mining against your own node** — a NerdMiner or a Bitaxe on your home
+  network gets its work straight from *your* bitcoind and hands a found block
+  back to it. No pool in between, no fee: the whole reward goes to the address
+  in the miner. One switch under *Mining*, and the page says honestly what the
+  odds are — for a NerdMiner, a lottery ticket
 
 **🔭 What only your own node knows**
 - **Your mempool, not "the" mempool** — real policy, so you see the actual
@@ -225,11 +230,24 @@ Two ideas carry the whole project:
              writes the config of every service
                      ▲
                      └── Electrum (LAN · .onion) ◄── BitBoxApp · Trezor Suite
+
+ NerdMiner · Bitaxe ── Stratum (LAN, :3335) ──► pool ── RPC/ZMQ ──► bitcoind
 ```
 
-**Four containers**: `app`, `bitcoind`, `lnd`, `tor`. That is all — the news
-feed, the price ticker, the map and the analysis all run as background tasks
-**inside** the application, not as extra services.
+**Five containers**: `app`, `bitcoind`, `lnd`, `tor` — and `pool`, which
+stays idle until you switch mining on. That is all — the news feed, the price
+ticker, the map and the analysis all run as background tasks **inside** the
+application, not as extra services.
+
+**Solo mining** runs through `pool`: [public-pool](https://github.com/benjamin-wilson/public-pool),
+a Stratum server, built from a pinned commit. It takes its block templates
+from your node with an RPC login of its own that may use exactly four
+commands — `getblocktemplate`, `getmininginfo`, `getrpcinfo` and
+`submitblock` — hears about every new block over ZMQ, and hands a found block
+back to your node. No developer fee, nothing reported to anyone else's
+server. Tested end to end in CI: a miner speaking Stratum like a NerdMiner
+finds a block on regtest through the real image, and the whole reward lands at
+its address.
 
 Sparrow connects straight to Bitcoin Core (Settings → Server → Bitcoin Core),
 and with `txindex` it gains functions that would otherwise need an Electrum
@@ -262,11 +280,12 @@ key that may move money may move all of it.
 
 Open to the internet: **8333** and **9735** — the two ports that are *supposed*
 to be open, because they are how you take part. On the LAN: **3333** for the
-web interface, and **3334** for the same interface over HTTPS. Three more only
-if you switch them on: bitcoind's RPC for
-Sparrow, the Electrum port for BitBoxApp and Trezor Suite, and LND's REST port
-for the VPN route to Zeus. The Tor routes need no open port — Tor gives Zeus
-and the Electrum service onion addresses of their own. ZMQ and gRPC never leave
+web interface, and **3334** for the same interface over HTTPS. Four more only
+if you switch them on: bitcoind's RPC for Sparrow, the Electrum port for
+BitBoxApp and Trezor Suite, LND's REST port for the VPN route to Zeus, and
+**3335** for your miners, which answers once you switch mining on. Never
+forward any of them in your router. The Tor routes need no open port — Tor
+gives Zeus and the Electrum service onion addresses of their own. ZMQ and gRPC never leave
 the compose network.
 
 **Tor holds the onion services itself.** Three of them — Bitcoin, Lightning and
@@ -313,6 +332,15 @@ you.
        alt="Mempool: the next blocks and every waiting transaction as a tile, one column per block">
   <img src="assets/screenshots/20-blocks.png" width="49%"
        alt="Blocks: pool, message, transactions already seen and dwell time per block">
+</p>
+
+**Solo mining.** One switch, then the values to type into your miner, named
+exactly as the NerdMiner's setup page names them. Below, what your devices are
+doing — and the odds, worked out from your own node's difficulty.
+
+<p align="center">
+  <img src="assets/screenshots/31-mining.png" width="90%"
+       alt="Mining: the switch, the values for the miner with copy buttons, and the devices with hash rate, best share and the chance of a block">
 </p>
 
 **The world map.** Where the peers you are talking to actually sit, and where
@@ -574,7 +602,7 @@ on your machine already uses that range; pick any other free private /24.
 
 ### Phase 3 — Start
 
-**9.** `docker compose up -d`. All four containers start immediately — and
+**9.** `docker compose up -d`. All five containers start immediately — and
 **wait**. Their configuration does not exist yet; it is written by the wizard.
 Each service waits until `/config/<name>.conf` *and* `/config/<name>.ready`
 exist. That detour exists on purpose: the obvious alternative is handing the

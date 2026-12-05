@@ -66,7 +66,7 @@ container network*.
 
 ### Phase 3 — Start
 
-**9.** `docker compose up -d`. All four containers start immediately — and
+**9.** `docker compose up -d`. All five containers start immediately — and
 **wait** for their configuration. How that works is described under *How the
 services are started*.
 
@@ -291,6 +291,7 @@ needs the new details from that page once.
 | `bitcoind.conf` | from `app/templates/bitcoin.conf.tmpl`, with generated `rpcauth`, performance and network values |
 | `tor.conf` | from `torrc.tmpl`, with the onion services your visibility choice calls for |
 | `lnd.conf` | alias, colour, announced addresses, fees |
+| `pool.conf` | only when you switch mining on: where bitcoind is, the mining service's own RPC login, no fee address |
 | `<name>.ready` | the release — only with it does a service start |
 
 The application generates its RPC password itself and puts only the hash into
@@ -301,9 +302,14 @@ sends (see above). Its password is shown in exactly one place: under
 **External wallets → Wallet software**, when you allow your own machine to
 use the node. Without that release it is shown nowhere.
 
+The mining service gets a third user when you switch mining on, limited to the
+four commands it needs (see *Solo mining*). Its password is generated like
+the others, kept in a secret file of the application and written into
+`pool.conf`; it is never shown.
+
 ## The container network
 
-The four containers live in their own network with **fixed addresses**:
+The five containers live in their own network with **fixed addresses**:
 
 | Service | Address (default) |
 |---|---|
@@ -311,6 +317,7 @@ The four containers live in their own network with **fixed addresses**:
 | bitcoind | `10.83.33.11` |
 | lnd | `10.83.33.12` |
 | tor | `10.83.33.13` |
+| pool | `10.83.33.14` |
 
 **Why fixed.** Tor runs in its own container and forwards connections arriving
 at your .onion addresses to bitcoind and LND. For that it needs a target that
@@ -353,7 +360,7 @@ Two mount points are enough, the application creates the substructure:
 | | What | Size |
 |---|---|---|
 | `DATA_BULK` | blocks and core indexes | ~840 GB |
-| `DATA_FAST` | chainstate, `blocks/index`, SQLite, LND, Tor | ~25 GB |
+| `DATA_FAST` | chainstate, `blocks/index`, SQLite, LND, Tor, the mining service | ~25 GB |
 
 Bitcoin Core's data directory is split three ways for this. One detail makes it
 possible: `blocks/index/` stays in the data directory even with `-blocksdir` —
@@ -369,6 +376,13 @@ All built ourselves, no third-party images, no `:latest` tags:
 - **lnd** — GitHub release, `manifest-*.sig` against the pinned Lightning Labs
   key.
 - **tor** — Debian package, verified by apt against the Debian archive key.
+- **pool** — public-pool, which publishes no releases. It is built from a
+  pinned commit: git checks that content and commit hash match, the npm
+  packages come from `package-lock.json` with their checksums, and the two
+  native modules are built against Debian's libraries instead of downloading
+  anything no checksum covers. public-pool is GPL-3.0, so the source of
+  exactly that commit ships inside the image, under
+  `/usr/share/licenses/public-pool/`.
 
 ### Building yourself instead of pulling
 
@@ -398,6 +412,7 @@ offline for this all the time? No. It depends on WHAT is being updated.
 |---|---|---|
 | **SatoshiCortex** (`SATCORTEX_VERSION`) | only `app` | **Nothing.** LND and bitcoind keep running, channels stay online, forwards keep going. The web interface is away for a few seconds. |
 | **Bitcoin Core** (`BITCOIN_VERSION`) | `bitcoind` | LND briefly loses its chain source and reconnects. Channels stay open. The stop gets a 10-minute grace period so Core closes its database cleanly. |
+| **Mining service** (`MINING_VERSION`) | only `pool` | **Nothing.** A miner reconnects by itself. |
 | **LND** (`LND_VERSION`) | `lnd` | The only case with a real outage: during the restart your node is offline for its peers and forwards nothing. One to two minutes is usual, longer with a database migration. |
 
 This follows from the compose: `app` depends on no other service. A
@@ -1290,6 +1305,98 @@ of it is lying around.
 - **Protocol 1.4 only** — the version both apps and electrs speak. A daily
   check (`tools/electrum_waechter.py`) reads both apps' sources and fails the
   moment either asks for something this service does not answer.
+
+## Solo mining with a NerdMiner or a Bitaxe
+
+A miner on your home network can take its work straight from your node. No
+pool in between and no fee: if it finds a block, the whole reward goes to the
+address set in the miner. The service behind it is
+[public-pool](https://github.com/benjamin-wilson/public-pool), a Stratum
+server, built from a pinned commit of its source (see *The images*).
+
+### Switching it on
+
+Open **Mining** in the sidebar and switch it on.
+
+- **The first time, bitcoind restarts once.** The mining service gets an RPC
+  login of its own, and that line has to go into Bitcoin Core's configuration.
+  Switching off and on again later does not restart it.
+- **The first work comes with the next block** — on average ten minutes.
+  The service asks your node for work when it starts and whenever a new block
+  arrives, and on the first start bitcoind is still restarting.
+- **While your node is still catching up with the chain,** a miner gets no
+  work. The page says so.
+
+A compose file from before 1.9.0 has no mining service; the page then says
+so instead of showing the switch. Take the current `docker-compose.yml` and
+redeploy. The three lines in `example.env` (`MINING_VERSION`, `MINING_BIND`,
+`MINING_PORT`) carry the defaults and need not be in your `.env`.
+
+### Setting up a NerdMiner
+
+The page shows the values to enter, named exactly as the NerdMiner's setup
+page names them, each with a copy button:
+
+| Field in the NerdMiner | What goes there |
+|---|---|
+| **Pool url** | your NAS's IP address on the home network, such as `192.168.1.20` |
+| **Pool port** | `3335` (or your `MINING_PORT`) |
+| **Pool password** | `x` |
+| **Your BTC address** | your own bitcoin address |
+
+1. When the NerdMiner is new or has been reset, it opens its own Wi-Fi
+   called **NerdMinerAP**. Connect your phone or computer to it.
+2. The setup page usually opens by itself, otherwise at `192.168.4.1`. Choose
+   your Wi-Fi there and enter its password.
+3. Below, enter the four values from the table.
+4. Save. The NerdMiner restarts, joins your Wi-Fi and shows up on the page
+   once it has submitted its first share. The service reports once a minute,
+   so allow a minute or two.
+
+**Your NAS's address** is the same one the Electrum card uses — enter it once,
+on either page. Use the IP address, not a name: a NerdMiner does not always
+resolve names on the home network, and `.local` names not at all.
+
+**Your BTC address** belongs to a wallet whose keys you hold — ideally your
+hardware wallet. That is where the reward goes. A block reward can be spent
+after 100 confirmations.
+
+### Bitaxe and other miners
+
+Any miner that speaks Stratum works the same way: the NAS's IP address as the
+server or stratum host, the port from the page, your bitcoin address as the
+user and `x` as the password. Some miners want it in one line:
+`stratum+tcp://192.168.1.20:3335`.
+
+### What the page shows
+
+The number of devices and their combined hash rate, one line per kind of
+device (the name the device sends, such as *NerdMiner* or *bitaxe*) with its
+best share, the best share so far, and the blocks found.
+
+Below that, **the odds**, worked out from your own node's difficulty: the
+chance per block and how many years a block takes on average at this hash
+rate. For a NerdMiner (around 78 kH/s) that is hundreds of billions of years.
+It is a lottery ticket, not an income — and if a share does hit, the whole
+block is yours.
+
+### What it can and cannot do
+
+- **Its RPC login may use four commands and nothing else:**
+  `getblocktemplate`, `getmininginfo`, `getrpcinfo` and `submitblock`. It
+  cannot read a wallet, send anything or change the node over RPC.
+- **Nothing leaves your home network.** The developer fee of public-pool stays
+  off (`DEV_FEE_ADDRESS` is empty), and so does everything that would report
+  to another server — reporting high shares to its website, Telegram, Discord.
+- **The Stratum port has no sign-in** — Stratum has none. Whoever reaches it
+  can mine against your node, to their own address. That is why it exists only
+  on your home network: **never forward it in your router.** Solo mining does
+  not need it. `MINING_BIND=127.0.0.1` in the `.env` closes it for the home
+  network as well.
+- **Switching off** stops the service. Its login stays in Bitcoin Core's
+  configuration, so switching on again does not restart bitcoind.
+- The service keeps a small database of devices and best shares under
+  `DATA_FAST/pool`. It is not needed for a restore.
 
 ## What needs backing up — and what does not
 
