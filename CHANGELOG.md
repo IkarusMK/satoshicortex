@@ -4,6 +4,36 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added: a fixed discount on the way back, per channel
+
+A channel's row has a new choice, *Return-route discount*: *automatic by fill
+level*, as before, or *fixed*, with the discount in ppm. A fixed discount is
+set at once, even without a network measurement, as a negative inbound fee
+with an inbound base fee of 0. It replaces one set outside the application.
+The automation then leaves it alone, also when the switch is turned off, and
+the fee panel's *Set fees* for that channel keeps it. A fixed 0 keeps the
+channel free of any discount. Back on *automatic*, the automation takes the
+fixed discount over as its own and keeps, changes or removes it like its own;
+one changed outside the application in the meantime stays. If LND turns a
+fixed discount down, the choice is not kept. A node older than LND 0.18 gets
+a clear refusal instead.
+
+### Changed
+
+- The channel row shows the discount on the way back as a plain number, the
+  way you enter it, instead of LND's negative value. It now has its own block
+  under *Steering*, between the fee and the maximum per payment. A surcharge
+  set outside the application is shown as one, and an inbound base fee is
+  named.
+
+### Fixed
+
+- The input fields in a channel's *Steering* — rate, base fee, maximum per
+  payment — were the browser's white boxes on the dark page. They now look
+  like every other field.
+
 ## [1.9.0] — 2026-12-05
 
 Solo mining against your own node. A NerdMiner or a Bitaxe on your home

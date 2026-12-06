@@ -557,6 +557,262 @@ def test_die_automatik_laeuft_auch_wenn_die_werte_je_knoten_nicht_passen(
     assert client.get("/api/lightning/netzgebuehren").json()["fehler"] == ""
 
 
+# ── Der Rabatt fuer den Rueckweg von Hand (06.12.2026) ──────────────────────
+#
+# Aus dem Betrieb: den Rabatt fuer den Rueckweg je Kanal selbst festlegen,
+# nicht nur die Automatik (Stufe 4, halbe Mitte) machen lassen. "fest" setzt
+# ihn sofort; die Automatik laesst ihn danach stehen, beim Ausschalten auch.
+# Zurueck auf Automatik uebernimmt sie ihn -- sonst stuende er fuer immer als
+# fremder Rabatt da, den sie nie anfasst.
+
+def _rueckweg(client, rueckweg, rabatt=None, gebuehr="automatik", satz=None,
+              hoechstbetrag="fuellstand", **weiter):
+    wunsch = {"punkt": ROUTING_KANAL["channel_point"], "gebuehr": gebuehr,
+              "hoechstbetrag": hoechstbetrag, "rueckweg": rueckweg, **weiter}
+    if satz is not None:
+        wunsch["satz_ppm"] = satz
+    if rabatt is not None:
+        wunsch["rueckweg_rabatt_ppm"] = rabatt
+    return client.post("/api/lightning/kanal/steuerung", json=wunsch)
+
+
+def test_ein_fester_rabatt_wird_sofort_gesetzt(client, lnd_routing):
+    """Auch ohne Netzmessung: wer eine Zahl eintraegt, sieht sie bei LND."""
+    _richte_ein(client)
+    r = _rueckweg(client, "fest", 80)
+    assert r.status_code == 200, r.text
+    [gesetzt] = _gesetzt(lnd_routing, ROUTING_KANAL["channel_point"])
+    assert gesetzt["inbound_fee"] == {"base_fee_msat": 0, "fee_rate_ppm": -80}
+    # Satz und Grundgebuehr gehen mit dem, was gilt -- die Gebuehr bleibt
+    # bei der Automatik.
+    assert gesetzt["fee_rate_ppm"] == 150
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["eingang_ppm"] == -80
+    assert kanal["steuerung"]["rueckweg"] == "fest"
+    assert kanal["steuerung"]["rueckweg_ppm"] == -80
+
+
+def test_ohne_wahl_bleibt_der_rueckweg_bei_der_automatik(client, lnd_routing):
+    _richte_ein(client)
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["steuerung"]["rueckweg"] == "automatik"
+    assert kanal["steuerung"]["rueckweg_ppm"] is None
+
+
+def test_die_automatik_laesst_einen_festen_rabatt_stehen(client, lnd_routing):
+    """Stufe 4: die Automatik setzte -62. Mit festem Rueckweg setzt sie nur
+    den Satz, und der feste Rabatt bleibt, auch bei jedem Lauf danach."""
+    _stufe_vier(client, "1001")
+    r = _rueckweg(client, "fest", 30)
+    assert r.status_code == 200, r.text
+    von_hand, *automatik = _gesetzt(lnd_routing, ROUTING_KANAL["channel_point"])
+    assert von_hand["inbound_fee"] == {"base_fee_msat": 0, "fee_rate_ppm": -30}
+    assert automatik and automatik[-1]["fee_rate_ppm"] == 375
+    assert all("inbound_fee" not in p for p in automatik)
+    lnd_routing.politiken.clear()
+    client.post("/api/lightning/gebuehrenautomatik", json={"automatik": True})
+    assert all("inbound_fee" not in p for p in lnd_routing.politiken)
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["eingang_ppm"] == -30
+
+
+def test_ein_fester_rabatt_von_null_haelt_die_automatik_heraus(
+        client, lnd_routing):
+    """0 heisst: kein Rabatt -- auch keiner der Automatik in Stufe 4."""
+    _rabatt_der_automatik(client, lnd_routing)
+    r = _rueckweg(client, "fest", 0)
+    assert r.status_code == 200, r.text
+    von_hand, *automatik = _gesetzt(lnd_routing, ROUTING_KANAL["channel_point"])
+    assert von_hand["inbound_fee"] == {"base_fee_msat": 0, "fee_rate_ppm": 0}
+    assert all("inbound_fee" not in p for p in automatik)
+    lnd_routing.politiken.clear()
+    client.post("/api/lightning/gebuehrenautomatik", json={"automatik": True})
+    assert all("inbound_fee" not in p for p in lnd_routing.politiken)
+
+
+def test_ausschalten_laesst_einen_festen_rabatt_stehen(client, lnd_routing):
+    """Die Automatik nimmt beim Ausschalten nur ihren eigenen Rabatt mit.
+    Einer, den jemand fest eingetragen hat, gehoert ihr nicht mehr."""
+    _rabatt_der_automatik(client, lnd_routing)
+    r = _rueckweg(client, "fest", 40, gebuehr="fest", satz=200)
+    assert r.status_code == 200, r.text
+    [von_hand, *_rest] = _gesetzt(lnd_routing, ROUTING_KANAL["channel_point"])
+    assert von_hand["fee_rate_ppm"] == 200
+    assert von_hand["inbound_fee"] == {"base_fee_msat": 0, "fee_rate_ppm": -40}
+    lnd_routing.politiken.clear()
+    client.post("/api/lightning/gebuehrenautomatik", json={"automatik": False})
+    assert all("inbound_fee" not in p for p in lnd_routing.politiken)
+
+
+def test_ein_fester_rabatt_ersetzt_auch_einen_fremden(client, lnd_routing):
+    """Einen fremden Rabatt laesst die Automatik stehen. Wer hier selbst eine
+    Zahl eintraegt, will genau diese -- auch die eingehende Grundgebuehr
+    geht dann auf 0."""
+    lnd_routing.geltend[ROUTING_KANAL["channel_point"]] = {
+        "inbound_fee_per_mil": -40, "inbound_base_fee_msat": -1000}
+    _richte_ein(client)
+    r = _rueckweg(client, "fest", 25)
+    assert r.status_code == 200, r.text
+    [gesetzt] = _gesetzt(lnd_routing, ROUTING_KANAL["channel_point"])
+    assert gesetzt["inbound_fee"] == {"base_fee_msat": 0, "fee_rate_ppm": -25}
+
+
+def test_zurueck_auf_automatik_uebernimmt_sie_den_rabatt(client, lnd_routing):
+    """Stufe 2: die Automatik gibt keinen Rabatt. Wer von "fest" zurueck auf
+    Automatik stellt, bekommt den festen nicht fuer immer -- sie nimmt ihn
+    als ihren eigenen und nimmt ihn weg."""
+    _richte_ein(client)
+    _messreihe(client, NETZ)
+    _fuellstaende(client, anteil=0.6, verfuegbar=3_000_000)
+    _messen(client)
+    _rueckweg(client, "fest", 40)
+    lnd_routing.politiken.clear()
+    r = _rueckweg(client, "automatik")
+    assert r.status_code == 200, r.text
+    gesetzt = _gesetzt(lnd_routing, ROUTING_KANAL["channel_point"])
+    assert gesetzt and gesetzt[-1]["inbound_fee"] == {"base_fee_msat": 0,
+                                                      "fee_rate_ppm": 0}
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["steuerung"]["rueckweg"] == "automatik"
+    assert kanal["steuerung"]["rueckweg_ppm"] is None
+
+
+def test_zurueck_auf_automatik_bei_fester_gebuehr_nimmt_ihn_weg(
+        client, lnd_routing):
+    """Der Rabatt der Automatik gehoert zu ihrer Gebuehr. Steht die Gebuehr
+    auf fest, gibt sie keinen -- auch keinen uebernommenen."""
+    _richte_ein(client)
+    _rueckweg(client, "fest", 40, gebuehr="fest", satz=200)
+    lnd_routing.politiken.clear()
+    r = _rueckweg(client, "automatik", gebuehr="fest", satz=200)
+    assert r.status_code == 200, r.text
+    [gesetzt] = _gesetzt(lnd_routing, ROUTING_KANAL["channel_point"])
+    assert gesetzt["fee_rate_ppm"] == 200
+    assert gesetzt["inbound_fee"] == {"base_fee_msat": 0, "fee_rate_ppm": 0}
+
+
+def test_zurueck_auf_automatik_laesst_einen_inzwischen_fremden_stehen(
+        client, lnd_routing):
+    """Hat jemand den Rabatt seither anders gesetzt (lncli), gehoert er
+    niemandem hier -- und bleibt."""
+    _richte_ein(client)
+    _rueckweg(client, "fest", 40, gebuehr="fest", satz=200)
+    lnd_routing.geltend[ROUTING_KANAL["channel_point"]].update(
+        inbound_fee_per_mil=-55)
+    lnd_routing.politiken.clear()
+    r = _rueckweg(client, "automatik", gebuehr="fest", satz=200)
+    assert r.status_code == 200, r.text
+    assert lnd_routing.politiken
+    assert all("inbound_fee" not in p for p in lnd_routing.politiken)
+
+
+def test_die_gebuehr_von_hand_laesst_einen_festen_rabatt_stehen(
+        client, lnd_routing):
+    """Das Gebuehrenfeld fuer einen Kanal setzt den Satz -- den festen
+    Rueckweg nimmt es nicht mit, und die Wahl bleibt."""
+    _richte_ein(client)
+    _rueckweg(client, "fest", 40)
+    lnd_routing.politiken.clear()
+    r = client.post("/api/lightning/gebuehren", json={
+        "basis_msat": 0, "satz_ppm": 200, "zeitsperre": 80,
+        "kanalpunkt": ROUTING_KANAL["channel_point"]})
+    assert r.status_code == 200, r.text
+    assert all("inbound_fee" not in p for p in lnd_routing.politiken)
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["steuerung"]["rueckweg"] == "fest"
+    assert kanal["eingang_ppm"] == -40
+
+
+def test_die_vorschau_zeigt_beim_festen_rabatt_was_die_automatik_taete(
+        client, lnd_routing):
+    """Wie bei der Gebuehr: man soll sehen, was die Automatik taete, bevor
+    man zurueckstellt."""
+    _stufe_vier(client, "1001")
+    _rueckweg(client, "fest", 30)
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["steuerung"]["wuerde_eingang_ppm"] == -62
+
+
+def test_ein_fester_rabatt_braucht_eine_zahl(client, lnd_routing):
+    _richte_ein(client)
+    r = _rueckweg(client, "fest")
+    assert r.status_code == 400
+    assert r.json()["detail"]["meldung"] == "kz_rabatt_fehlt"
+    assert lnd_routing.politiken == []
+
+
+@pytest.mark.parametrize("abweichung", [
+    {"rueckweg": "weg"},
+    {"rueckweg": "fest", "rueckweg_rabatt_ppm": -5},
+    {"rueckweg": "fest", "rueckweg_rabatt_ppm": 10_001},
+])
+def test_ein_unsinniger_rueckweg_wird_abgelehnt(client, lnd_routing, abweichung):
+    """Ein Rabatt ist eine Zahl ab 0 -- ein Aufschlag ist hier nicht
+    vorgesehen (lnd.setze_gebuehren)."""
+    _richte_ein(client)
+    r = client.post("/api/lightning/kanal/steuerung", json={
+        "punkt": ROUTING_KANAL["channel_point"], "gebuehr": "automatik",
+        "hoechstbetrag": "fuellstand", **abweichung})
+    assert r.status_code == 422
+    assert lnd_routing.politiken == []
+
+
+# Aus dem Review vom 06.12.2026: "fest" galt schon, bevor LND es hatte.
+
+def test_lehnt_lnd_den_festen_rabatt_ab_bleibt_alles_wie_es_war(
+        client, lnd_routing):
+    """Die Automatik hatte -62 gesetzt und sich gemerkt. Scheitert der feste
+    Rabatt bei LND, darf sie das nicht vergessen haben -- sonst stuende ihr
+    Rabatt fuer immer als fremder da. Hier zeigt es das Ausschalten: es
+    nimmt ihn wie vorher mit."""
+    _rabatt_der_automatik(client, lnd_routing)
+    punkt = ROUTING_KANAL["channel_point"]
+    lnd_routing.abgelehnt = {punkt}
+    r = _rueckweg(client, "fest", 30, gebuehr="fest", satz=200)
+    assert r.status_code == 400
+    assert r.json()["detail"]["meldung"] == "gebuehren_abgelehnt"
+    lnd_routing.abgelehnt = set()
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["steuerung"]["rueckweg"] == "automatik"
+    lnd_routing.politiken.clear()
+    client.post("/api/lightning/gebuehrenautomatik", json={"automatik": False})
+    [zurueck] = _gesetzt(lnd_routing, punkt)
+    assert zurueck["inbound_fee"] == {"base_fee_msat": 0, "fee_rate_ppm": 0}
+
+
+def test_ein_lnd_vor_0_18_bekommt_keinen_festen_rabatt(client, lnd_routing):
+    """Er kennt keine eingehenden Gebuehren. Statt einer Absage von LND, nach
+    der "fest" trotzdem dastuende, sagt die Anwendung es vorher."""
+    lnd_routing.vor_018 = True
+    _richte_ein(client)
+    r = _rueckweg(client, "fest", 40)
+    assert r.status_code == 409
+    assert r.json()["detail"]["meldung"] == "kz_rueckweg_alt"
+    assert lnd_routing.politiken == []
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["steuerung"]["rueckweg"] == "automatik"
+
+
+def test_ohne_rueckweg_in_der_anfrage_bleibt_ein_fester_rabatt(
+        client, lnd_routing):
+    """Eine Seite von vor dieser Fassung (aus dem Zwischenspeicher des
+    Browsers) schickt das Feld nicht. Das heisst: unveraendert -- nicht
+    zurueck auf Automatik."""
+    _richte_ein(client)
+    _rueckweg(client, "fest", 40)
+    lnd_routing.politiken.clear()
+    r = client.post("/api/lightning/kanal/steuerung", json={
+        "punkt": ROUTING_KANAL["channel_point"], "gebuehr": "fest",
+        "satz_ppm": 200, "hoechstbetrag": "fuellstand"})
+    assert r.status_code == 200, r.text
+    assert lnd_routing.politiken
+    assert all("inbound_fee" not in p for p in lnd_routing.politiken)
+    [kanal] = client.get("/api/lightning/kanaele").json()["kanaele"]
+    assert kanal["steuerung"]["rueckweg"] == "fest"
+    assert kanal["steuerung"]["rueckweg_ppm"] == -40
+    assert kanal["eingang_ppm"] == -40
+
+
 # ── F4: verpasste Weiterleitungen ──────────────────────────────────────────
 
 def _htlc(**zeile):

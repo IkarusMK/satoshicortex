@@ -90,7 +90,8 @@ Two ideas carry the whole project:
 - **A discount on the way back** — when a channel runs nearly empty on your
   side, the automation makes payments *into* it cheaper with a negative
   inbound fee (LND 0.18 and later). Routes through it get picked more often,
-  and every one of them refills it. A discount you set yourself is left alone
+  and every one of them refills it. You can also fix the discount per
+  channel; a fixed one, or one set outside the application, is left alone
 - **A maximum per payment for each channel** (max HTLC), fixed by hand or
   following the fill level, checked against what LND allows for that channel
 - **Earnings per channel** — fees earned against what the channel cost to open,

@@ -63,6 +63,8 @@ const I18N = {
     gb_a_misst: "Eingeschaltet. Kanäle ohne ausreichende Messreihe warten, bis ihr Füllstand mindestens den halben Zeitraum gemessen ist – nach dem Augenblick wird nie entschieden.",
     kz_kanal_unbekannt: "Diesen Kanal kennt LND nicht mehr – lade die Seite neu.",
     kz_satz_fehlt: "Für „fest“ fehlt der Satz in ppm.",
+    kz_rabatt_fehlt: "Für einen festen Rabatt fehlt die Zahl in ppm.",
+    kz_rueckweg_alt: "Dieser LND kennt keine eingehenden Gebühren – die gibt es erst ab LND 0.18. Nichts wurde geändert.",
     kz_hb_fehlt: "Für einen festen Höchstbetrag fehlt der Betrag.",
     kz_hb_zu_hoch: "Höchstens {grenze} sat – mehr nimmt LND für diesen Kanal nicht an.",
     gb_automatik_d: "Je Kanal nach Füllstand. Die Mitte ist, was andere für den Weg zur jeweiligen Gegenstelle nehmen – bis dafür drei Messtage da sind, der Netz-Median der letzten vier Wochen. Liegt viel auf deiner Seite, wird es günstiger, ist er fast leer, teurer – und dann wird zusätzlich der Rückweg über diesen Kanal billiger, damit er sich wieder füllt. Entschieden wird über den Durchschnitt, nie über den Augenblick. Kanäle, die du in ihrer Zeile auf „fest“ stellst, fasst sie nicht an – und nie die Grundgebühr.",
@@ -326,8 +328,13 @@ const I18N = {
     meinnetz_nicht_lesbar: "Die Kanäle ließen sich gerade nicht aus LND lesen. Beim nächsten Laden noch einmal.",
     kz_anker_gegenstelle: "Mitte {ppm} ppm – was andere für den Weg zu dieser Gegenstelle nehmen",
     kz_anker_netz: "Mitte {ppm} ppm – Netz-Median",
-    kz_eingang_jetzt: "Rabatt für den Rückweg jetzt {ppm} ppm",
-    kz_eingang_wuerde: "Automatik: Rückweg {ppm} ppm",
+    kz_eingang_wuerde: "Automatik: {ppm} ppm",
+    kz_rueckweg: "Rabatt für den Rückweg",
+    kz_rw_auto: "Automatik nach Füllstand",
+    kz_rw_fest: "fest",
+    kz_rw_rabatt: "Rabatt (ppm)",
+    kz_eingang_aufschlag: "jetzt {ppm} ppm Aufschlag",
+    kz_eingang_basis: "eingehende Grundgebühr {msat} msat",
     zeitraum_unbekannt: "Diesen Zeitraum gibt es hier nicht.",
     lk_weiter_keine: "Noch nichts weitergeleitet. Das kommt nicht am ersten Tag: LND wählt Wege nach vergangenen Erfolgen, und dein Knoten ist dort noch ein unbeschriebenes Blatt. Was hilft, sind Betriebszeit und Liquidität auf der richtigen Seite.",
     lg_titel: "Das Netz",
@@ -1791,6 +1798,8 @@ const I18N = {
     gb_a_misst: "On. Channels without enough measurements wait until their fill level has been measured for at least half the period – it never decides on the moment.",
     kz_kanal_unbekannt: "LND no longer knows this channel – reload the page.",
     kz_satz_fehlt: "For “fixed” the rate in ppm is missing.",
+    kz_rabatt_fehlt: "For a fixed discount the number in ppm is missing.",
+    kz_rueckweg_alt: "This LND does not know inbound fees – they arrived with LND 0.18. Nothing was changed.",
     kz_hb_fehlt: "For a fixed maximum the amount is missing.",
     kz_hb_zu_hoch: "At most {grenze} sat – LND does not accept more for this channel.",
     gb_automatik_d: "Per channel by fill level. The centre is what others charge to reach that channel's peer – until there are three days of measurements for it, the network median of the last four weeks. Plenty on your side makes it cheaper, nearly empty makes it dearer – and then the return route over that channel also gets cheaper so it fills up again. It decides on the average, never on the moment. Channels you set to “fixed” in their row are left alone – and the base fee always is.",
@@ -2054,8 +2063,13 @@ const I18N = {
     meinnetz_nicht_lesbar: "The channels could not be read from LND just now. It tries again on the next load.",
     kz_anker_gegenstelle: "centre {ppm} ppm – what others charge to reach this peer",
     kz_anker_netz: "centre {ppm} ppm – network median",
-    kz_eingang_jetzt: "return-route discount now {ppm} ppm",
-    kz_eingang_wuerde: "Automatic: return route {ppm} ppm",
+    kz_eingang_wuerde: "Automatic: {ppm} ppm",
+    kz_rueckweg: "Return-route discount",
+    kz_rw_auto: "Automatic by fill level",
+    kz_rw_fest: "fixed",
+    kz_rw_rabatt: "Discount (ppm)",
+    kz_eingang_aufschlag: "now a {ppm} ppm surcharge",
+    kz_eingang_basis: "inbound base fee {msat} msat",
     zeitraum_unbekannt: "That period isn't offered here.",
     lk_weiter_keine: "Nothing forwarded yet. That does not come on day one: LND picks routes by past successes, and your node is still a blank page there. What helps is uptime and liquidity on the right side.",
     lg_titel: "The network",
@@ -7759,21 +7773,46 @@ function kzSteuerung(k) {
       ppm: zahl(steuer.wuerde_ppm), stufe: t("kz_stufe_" + steuer.stufe) }),
     misst ? t("kz_misst_noch") : "",
   ].filter(Boolean).join(" · ");
-  // Woran sich die Automatik fuer DIESEN Kanal ausrichtet, und der Rabatt
-  // fuer den Rueckweg (03.12.2026).
+  // Woran sich die Automatik fuer DIESEN Kanal ausrichtet (03.12.2026).
   const gbAnker = document.createElement("p");
   gbAnker.className = "dim small";
-  gbAnker.textContent = [
-    steuer.anker_ppm == null ? "" : t(steuer.anker_quelle === "gegenstelle"
-      ? "kz_anker_gegenstelle" : "kz_anker_netz", { ppm: zahl(steuer.anker_ppm) }),
-    k.eingang_ppm ? t("kz_eingang_jetzt", { ppm: zahl(k.eingang_ppm) }) : "",
-    steuer.wuerde_eingang_ppm ? t("kz_eingang_wuerde", { ppm: zahl(steuer.wuerde_eingang_ppm) }) : "",
-  ].filter(Boolean).join(" · ");
+  gbAnker.textContent = steuer.anker_ppm == null ? "" : t(
+    steuer.anker_quelle === "gegenstelle" ? "kz_anker_gegenstelle" : "kz_anker_netz",
+    { ppm: zahl(steuer.anker_ppm) });
   const satz = kzFeld(t("kz_satz"), "number", k.satz_ppm ?? "", { min: 0, max: 10000 });
   const basis = kzFeld(t("kz_basis"), "number", k.basis_msat ?? 0, { min: 0, max: 100000, step: 100 });
   const gbFest = document.createElement("div");
   gbFest.className = "kz-felder";
   gbFest.append(satz.label, basis.label);
+
+  // Rabatt fuer den Rueckweg: Automatik oder fest (06.12.2026). Eingetragen
+  // und gezeigt wird er als Rabatt ab 0 -- bei LND steht er negativ, und
+  // ein Minus hier laese sich wie ein Aufschlag.
+  const rw = kzWahl("kz-rw-" + k.nummer, t("kz_rueckweg"),
+                    [["automatik", t("kz_rw_auto")], ["fest", t("kz_rw_fest")]],
+                    steuer.rueckweg === "fest" ? "fest" : "automatik");
+  const rwStand = document.createElement("p");
+  rwStand.className = "dim small";
+  // Ueber null ist es ein Aufschlag, kein Rabatt -- den setzt nur jemand
+  // ausserhalb (accept-positive-inbound-fees). Und eine eingehende
+  // Grundgebuehr steht dabei, wenn es eine gibt: "fest" setzt sie auf 0
+  // (beides aus dem Review vom 06.12.2026).
+  const rwJetzt = k.eingang_ppm == null ? ""
+    : k.eingang_ppm > 0 ? t("kz_eingang_aufschlag", { ppm: zahl(k.eingang_ppm) })
+    : t("kz_jetzt", { ppm: zahl(Math.abs(k.eingang_ppm)) });
+  rwStand.textContent = [
+    rwJetzt,
+    k.eingang_basis_msat ? t("kz_eingang_basis", { msat: zahl(k.eingang_basis_msat) }) : "",
+    steuer.wuerde_eingang_ppm == null ? "" :
+      t("kz_eingang_wuerde", { ppm: zahl(Math.abs(steuer.wuerde_eingang_ppm)) }),
+  ].filter(Boolean).join(" · ");
+  const rwBisher = steuer.rueckweg === "fest" ? steuer.rueckweg_ppm : k.eingang_ppm;
+  const rabatt = kzFeld(t("kz_rw_rabatt"), "number",
+                        rwBisher == null || rwBisher > 0 ? "" : Math.abs(rwBisher),
+                        { min: 0, max: 10000 });
+  const rwFest = document.createElement("div");
+  rwFest.className = "kz-felder";
+  rwFest.append(rabatt.label);
 
   // Hoechstbetrag: folgt dem Fuellstand oder fest.
   const hb = kzWahl("kz-hb-" + k.nummer, t("kz_hoechst"),
@@ -7795,9 +7834,11 @@ function kzSteuerung(k) {
 
   const sichtbar = () => {
     gbFest.classList.toggle("hidden", gb.wert() !== "fest");
+    rwFest.classList.toggle("hidden", rw.wert() !== "fest");
     hbFest.classList.toggle("hidden", hb.wert() !== "fest");
   };
   gb.gruppe.addEventListener("change", sichtbar);
+  rw.gruppe.addEventListener("change", sichtbar);
   hb.gruppe.addEventListener("change", sichtbar);
   sichtbar();
 
@@ -7813,12 +7854,23 @@ function kzSteuerung(k) {
   knopf.addEventListener("click", () => kanalSteuern(k, {
     gebuehr: gb.wert(), satz_ppm: Number(satz.feld.value),
     basis_msat: Number(basis.feld.value), hoechstbetrag: hb.wert(),
-    hoechstbetrag_sat: Number(betrag.feld.value) }, knopf, meldung));
+    hoechstbetrag_sat: Number(betrag.feld.value),
+    rueckweg: rw.wert(), rueckweg_rabatt_ppm: kzRabatt(rw.wert(), rabatt.feld.value) },
+  knopf, meldung));
   leiste.append(knopf, meldung);
 
-  formular.append(gb.gruppe, gbStand, gbAnker, gbFest, hb.gruppe, hbStand, hbFest, leiste);
+  formular.append(gb.gruppe, gbStand, gbAnker, gbFest, rw.gruppe, rwStand, rwFest,
+                  hb.gruppe, hbStand, hbFest, leiste);
   gruppe.append(formular);
   return gruppe;
+}
+
+// Der feste Rabatt aus dem Feld. Leer heisst "fehlt", nicht 0 -- das Backend
+// sagt es dann (kz_rabatt_fehlt), statt still keinen Rabatt zu setzen. Auf
+// Automatik geht keine Zahl mit: das versteckte Feld gilt dann nicht.
+function kzRabatt(wahl, eingabe) {
+  const text = String(eingabe ?? "").trim();
+  return wahl === "fest" && text !== "" ? Number(text) : null;
 }
 
 // Zwei Moeglichkeiten als Umschalter, mit echten Radioknoepfen darunter --
