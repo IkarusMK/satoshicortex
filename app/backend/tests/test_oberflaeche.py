@@ -419,6 +419,21 @@ def test_mehrzeilige_felder_sehen_aus_wie_einzeilige(css):
     assert "var(--mono)" in block
 
 
+def test_die_felder_der_kanalsteuerung_sehen_aus_wie_alle_anderen(css):
+    """Gesehen am 06.12.2026 mit Beispieldaten: Satz, Grundgebuehr,
+    Hoechstbetrag und Rabatt in der Kanalzeile standen als weisse Kaesten
+    des Browsers im dunklen Bild. Die Regel fuer ".kz-feld input" setzte nur
+    die Breite."""
+    block = _regelblock(css, ".kz-feld input")
+    allgemein = css[css.index(".feld > input,\n.feld > textarea {"):]
+    allgemein = allgemein[:allgemein.index("}")]
+    for angabe in ("background: rgba(10, 8, 5, .55)", "color: var(--text)",
+                   "border: 1px solid var(--border)", "font-family: var(--mono)"):
+        assert angabe in allgemein, angabe
+        assert angabe in block, angabe
+    assert ".kz-feld input:focus-visible {" in css
+
+
 # ── Erreichbarkeit: was man zusagt, muss man nachhalten koennen ─────────────
 #
 # Aus dem Betrieb, 05.09.2026, nach einem Blick auf die Swap-Bindungen bei
@@ -4400,6 +4415,105 @@ def test_eine_kanalzeile_sagt_wenn_sie_noch_misst(js):
     assert "kz_misst_noch" not in ergebnis[1]
     # Ein fester Kanal wartet auf nichts -- die Automatik fasst ihn nicht an.
     assert "kz_misst_noch" not in ergebnis[2]
+
+
+# ── Der Rabatt fuer den Rueckweg von Hand (06.12.2026) ──────────────────────
+
+_RUECKWEG_DOM = (
+    _ELEMENT_DOM
+    .replace("const t = (k, w) => k;",
+             "const t = (k, w) => (w ? k + JSON.stringify(w) : k);")
+    .replace("addEventListener() {}", "addEventListener(art, f) { this.auf = f; }")
+    + "let GESCHICKT = null;\n"
+    + "async function kanalSteuern(k, wunsch) { GESCHICKT = wunsch; }\n")
+
+
+def _rueckweg_ansicht(js, steuerung, eingang_ppm, eingang_basis_msat=0):
+    import json
+    funktionen = [n for n in _KANAL_FUNKTIONEN if n != "kanalSteuern"] + ["kzRabatt"]
+    return _ausfuehren_async(js, funktionen, _RUECKWEG_DOM, f"""(async () => {{
+  const basis = {_KANAL};
+  const k = {{ ...basis, eingang_ppm: {json.dumps(eingang_ppm)},
+              eingang_basis_msat: {json.dumps(eingang_basis_msat)},
+              steuerung: {{ ...basis.steuerung, ...{json.dumps(steuerung)} }} }};
+  const g = kzSteuerung(k);
+  const formular = g.kinder[g.kinder.length - 1];
+  const [gb, gbStand, gbAnker, gbFest, rw, rwStand, rwFest] = formular.kinder;
+  const radios = rw.kinder.filter((e) => e.tag === "label")
+    .map((l) => l.kinder[0]).map((f) => [f.name.startsWith("kz-rw-"), f.value, f.checked]);
+  const leiste = formular.kinder[formular.kinder.length - 1];
+  await leiste.kinder[0].auf();
+  return {{ titel: text(rw.kinder[0]), radios, stand: text(rwStand),
+           anker: text(gbAnker), fest_sichtbar: !rwFest.classList.contains("hidden"),
+           feld: rwFest.kinder[0].kinder[1].value,
+           geschickt: {{ rueckweg: GESCHICKT.rueckweg,
+                         rabatt: GESCHICKT.rueckweg_rabatt_ppm }} }};
+}})()""")
+
+
+def test_der_rueckweg_hat_eine_eigene_wahl_mit_einem_feld(js):
+    """Eingetragen wird ein Rabatt ab 0. Bei LND steht er negativ -- auf
+    der Seite steht er nie mit Minus, sonst laese man einen Aufschlag."""
+    ergebnis = _rueckweg_ansicht(
+        js, {"rueckweg": "fest", "rueckweg_ppm": -40, "wuerde_eingang_ppm": -62},
+        -40)
+    assert ergebnis == {
+        "titel": "kz_rueckweg",
+        "radios": [[True, "automatik", False], [True, "fest", True]],
+        "stand": 'kz_jetzt{"ppm":"40"} · kz_eingang_wuerde{"ppm":"62"}',
+        "anker": ergebnis["anker"], "fest_sichtbar": True, "feld": 40,
+        "geschickt": {"rueckweg": "fest", "rabatt": 40}}
+    # Der Rueckweg steht nicht mehr unter der Gebuehr.
+    assert "kz_eingang" not in ergebnis["anker"]
+
+
+def test_auf_automatik_geht_keine_zahl_mit(js):
+    """Was im versteckten Feld steht, zaehlt nicht -- sonst lehnte das
+    Backend eine Eingabe ab, die gar nicht gilt."""
+    ergebnis = _rueckweg_ansicht(js, {"wuerde_eingang_ppm": 0}, 0)
+    assert ergebnis["radios"] == [[True, "automatik", True], [True, "fest", False]]
+    assert ergebnis["fest_sichtbar"] is False
+    assert ergebnis["stand"] == ('kz_jetzt{"ppm":"0"} · '
+                                 'kz_eingang_wuerde{"ppm":"0"}')
+    assert ergebnis["geschickt"] == {"rueckweg": "automatik", "rabatt": None}
+
+
+def test_ohne_eingehende_gebuehren_steht_beim_rueckweg_nichts(js):
+    """Ein LND vor 0.18 nennt keinen eingehenden Satz -- dann steht dort
+    keine erfundene Null."""
+    ergebnis = _rueckweg_ansicht(js, {"wuerde_eingang_ppm": None}, None)
+    assert ergebnis["stand"] == ""
+    assert ergebnis["feld"] == ""
+
+
+def test_ein_fremder_aufschlag_steht_nicht_als_rabatt_da(js):
+    """Mit accept-positive-inbound-fees kann ein eingehender Satz ueber null
+    liegen -- ein Aufschlag. Aus dem Review vom 06.12.2026: Math.abs machte
+    daraus einen Rabatt, und das Feld schlug ihn als solchen vor."""
+    ergebnis = _rueckweg_ansicht(js, {"wuerde_eingang_ppm": None}, 40)
+    assert ergebnis["stand"] == 'kz_eingang_aufschlag{"ppm":"40"}'
+    assert ergebnis["feld"] == ""
+
+
+def test_eine_eingehende_grundgebuehr_wird_genannt(js):
+    """Sonst stuende "jetzt 0 ppm" da, wo -1000 msat je Zahlung gelten --
+    und "fest" setzt sie auf 0."""
+    ergebnis = _rueckweg_ansicht(js, {"wuerde_eingang_ppm": None}, 0, -1000)
+    assert ergebnis["stand"] == ('kz_jetzt{"ppm":"0"} · '
+                                 'kz_eingang_basis{"msat":"-1000"}')
+
+
+@pytest.mark.parametrize("wahl, eingabe, erwartet", [
+    ("fest", "40", 40), ("fest", " 0 ", 0), ("fest", "", None),
+    ("fest", None, None), ("automatik", "40", None),
+])
+def test_der_feste_rabatt_kommt_aus_dem_feld(js, wahl, eingabe, erwartet):
+    """Ein leeres Feld ist kein Rabatt von 0: das Backend sagt dann, dass
+    die Zahl fehlt (kz_rabatt_fehlt), statt still 0 zu setzen."""
+    import json
+    ergebnis = _funktionen_ausfuehren(
+        js, ["kzRabatt"], f"kzRabatt({json.dumps(wahl)}, {json.dumps(eingabe)})")
+    assert ergebnis == erwartet
 
 
 # ── Erst melden, wenn das Abbild bereitliegt (Befund 17.10.2026) ───────────

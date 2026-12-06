@@ -1519,7 +1519,26 @@ body.ansicht-welt section[data-ansicht="welt"] { flex: 1 1 auto; }
 .kz-wahl input:focus-visible + span { outline: 2px solid var(--btc); outline-offset: 2px; }
 .kz-felder { display: flex; flex-wrap: wrap; gap: 10px; }
 .kz-feld { display: flex; flex-direction: column; gap: 4px; }
-.kz-feld input { width: 140px; }
+/* Wie jedes andere Feld der Seite (.feld > input), nur kleiner. Bis zum
+   06.12.2026 setzte die Regel nur die Breite -- Satz, Grundgebuehr,
+   Hoechstbetrag und Rabatt standen als weisse Kaesten des Browsers im
+   dunklen Bild. */
+.kz-feld input {
+  width: 140px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(10, 8, 5, .55);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.kz-feld input:hover { border-color: var(--border-hi); }
+.kz-feld input:focus-visible {
+  outline: none;
+  border-color: var(--btc);
+  box-shadow: 0 0 0 3px rgba(247, 147, 26, .16);
+}
 .kz-leiste { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
 
 @media (max-width: 1100px) {

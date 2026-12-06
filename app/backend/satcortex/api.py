@@ -350,6 +350,12 @@ class Kanalsteuerung(BaseModel):
 
     gebuehr: "automatik" (nach Fuellstand) oder "fest" (satz_ppm/basis_msat
     von Hand). hoechstbetrag: "fuellstand" oder "fest" (hoechstbetrag_sat).
+
+    Seit 06.12.2026 auch der Rabatt fuer den Rueckweg (eingehende Gebuehr):
+    rueckweg "automatik" (wie bisher: Stufe 4, halbe Mitte) oder "fest"
+    (rueckweg_rabatt_ppm von Hand). Angegeben wird er als Rabatt ab 0 -- bei
+    LND steht er negativ. Ein Aufschlag ist nicht vorgesehen
+    (lnd.setze_gebuehren). Ohne Angabe bleibt die bisherige Wahl.
     """
     punkt: str = Field(..., min_length=3, max_length=128)
     gebuehr: str = Field(..., pattern="^(automatik|fest)$")
@@ -357,6 +363,8 @@ class Kanalsteuerung(BaseModel):
     basis_msat: Optional[int] = Field(None, ge=0, le=100_000)
     hoechstbetrag: str = Field(..., pattern="^(fuellstand|fest)$")
     hoechstbetrag_sat: Optional[int] = Field(None, ge=1_000, le=2_100_000_000_000_000)
+    rueckweg: Optional[str] = Field(None, pattern="^(automatik|fest)$")
+    rueckweg_rabatt_ppm: Optional[int] = Field(None, ge=0, le=10_000)
 
 
 class Sicherungsziel(BaseModel):
@@ -6160,7 +6168,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             # Der Rabatt fuer den Rueckweg gehoert zur Gebuehr: nur wo die
             # Automatik auch den Satz fuehrt (03.12.2026) -- und nur, wo der
             # eingehende Satz leer ist oder ihr eigener (_eingang_lage).
+            # Einen, den jemand fest eingetragen hat, laesst sie stehen
+            # (06.12.2026).
             neu_ein = (plan["eingang_ppm"] if gebuehr == "automatik"
+                       and eintrag.get("rueckweg") != "fest"
                        and lage in ("leer", "eigen")
                        and plan["eingang_handeln"] else None)
             if neu_ppm is None and neu_hb is None and neu_ein is None:
@@ -6255,6 +6266,44 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         if gemerkt and int(basis) == 0 and int(satz) == int(gemerkt):
             return "eigen"
         return "fremd"
+
+    def _rueckweg_merken(eintrag: Dict, wunsch: Kanalsteuerung) -> None:
+        """Die Wahl fuer den Rabatt auf dem Rueckweg in den Eintrag
+        (06.12.2026). Schreibt in eintrag.
+
+        "fest": die Automatik gibt den Rueckweg dieses Kanals ab. Was sie
+        dort als ihren Rabatt gemerkt hatte, gehoert ihr nicht mehr -- sie
+        nimmt ihn auch beim Ausschalten nicht mit.
+
+        Zurueck auf "automatik": sie uebernimmt den festen Rabatt als ihren
+        eigenen. Sonst stuende er bei LND als fremder da, den sie nie
+        anfasst (_eingang_lage) -- also fuer immer. Hat ihn jemand seither
+        anders gesetzt, passt er nicht mehr zum gemerkten, ist fremd und
+        bleibt.
+
+        Ohne Angabe bleibt alles, wie es ist: eine Seite von vor dieser
+        Fassung schickt das Feld nicht (Review vom 06.12.2026).
+        """
+        if wunsch.rueckweg is None:
+            return
+        if wunsch.rueckweg == "fest":
+            eintrag.pop("eingang_ppm", None)
+            eintrag.update(rueckweg="fest",
+                           rueckweg_ppm=-int(wunsch.rueckweg_rabatt_ppm or 0))
+            return
+        eintrag.pop("rueckweg", None)
+        fest = eintrag.pop("rueckweg_ppm", None)
+        if fest:
+            eintrag["eingang_ppm"] = int(fest)
+
+    RUECKWEG_SCHLUESSEL = ("rueckweg", "rueckweg_ppm", "eingang_ppm")
+
+    def _rueckweg_wie_vorher(eintrag: Dict, vorher: Dict) -> Dict:
+        """eintrag, aber mit dem Rueckweg von vorher -- was die Automatik
+        sich gemerkt hatte, eingeschlossen."""
+        neu = {k: v for k, v in eintrag.items() if k not in RUECKWEG_SCHLUESSEL}
+        neu.update({k: vorher[k] for k in RUECKWEG_SCHLUESSEL if k in vorher})
+        return neu
 
     def _eingang_abgleichen(eintrag: Dict, lage: str) -> None:
         """Steht bei LND nicht mehr der gemerkte Rabatt, gehoert er nicht mehr
@@ -6351,8 +6400,13 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             linie = _linie(knoten, kanal) or {}
             kanal_anker, quelle = _anker_fuer(kanal, anker)
             # Einen eingehenden Satz, den sie nicht anfasst, zeigt sie auch
-            # nicht als "wuerde" an (_eingang_lage).
-            eingang_frei = _eingang_lage(eintrag, kanal) in ("leer", "eigen")
+            # nicht als "wuerde" an (_eingang_lage). Ein fester Rabatt zaehlt
+            # dabei als ihr eigener: so uebernaehme sie ihn beim Zurueckstellen
+            # (_rueckweg_merken).
+            rueckweg = "fest" if eintrag.get("rueckweg") == "fest" else "automatik"
+            gemerkt = ({"eingang_ppm": eintrag.get("rueckweg_ppm")}
+                       if rueckweg == "fest" else eintrag)
+            eingang_frei = _eingang_lage(gemerkt, kanal) in ("leer", "eigen")
             plan = kanalsteuerung.planen(
                 kanal, mittel.get(kanal.get("nummer") or ""), kanal_anker,
                 eintrag, kanal.get("satz_ppm"), linie.get("hoechstbetrag_sat"),
@@ -6371,6 +6425,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                     "wartet": rat.get("grund") in ("keine_messung", "sammelt_noch"),
                     "misst_noch": not kanalsteuerung.messreihe_reicht(
                         mittel.get(kanal.get("nummer") or ""), abstand),
+                    # Der feste Rabatt so, wie er bei LND steht: negativ.
+                    "rueckweg": rueckweg,
+                    "rueckweg_ppm": (eintrag.get("rueckweg_ppm")
+                                     if rueckweg == "fest" else None),
                 }})
         return ergebnis
 
@@ -6517,6 +6575,8 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             raise HTTPException(404, {"meldung": "kz_kanal_unbekannt"})
         if wunsch.gebuehr == "fest" and wunsch.satz_ppm is None:
             raise HTTPException(400, {"meldung": "kz_satz_fehlt"})
+        if wunsch.rueckweg == "fest" and wunsch.rueckweg_rabatt_ppm is None:
+            raise HTTPException(400, {"meldung": "kz_rabatt_fehlt"})
         if wunsch.hoechstbetrag == "fest":
             if wunsch.hoechstbetrag_sat is None:
                 raise HTTPException(400, {"meldung": "kz_hb_fehlt"})
@@ -6531,65 +6591,28 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                                 wunsch: Kanalsteuerung) -> Dict:
         """Der Teil von kanal_steuern, der die Wahl liest, bei LND setzt und
         zurueckschreibt -- hinter gebuehren_schloss."""
-        wahl = dict(zustand.laden().gebuehrenwahl or {})
-        eintraege = dict(wahl.get("kanaele") or {})
-        eintrag = {k: v for k, v in (eintraege.get(wunsch.punkt) or {}).items()
-                   if k != "zuletzt_s"}
+        vorher = dict((zustand.laden().gebuehrenwahl or {}).get("kanaele", {})
+                      .get(wunsch.punkt) or {})
+        eintrag = {k: v for k, v in vorher.items() if k != "zuletzt_s"}
         eintrag.update(gebuehr=wunsch.gebuehr, hoechstbetrag=wunsch.hoechstbetrag)
-        eintraege[wunsch.punkt] = eintrag
-        wahl["kanaele"] = eintraege
-        zustand.merke_gebuehrenwahl(wahl)
+        _rueckweg_merken(eintrag, wunsch)
+        _eintrag_sichern(wunsch.punkt, eintrag)
         try:
-            if wunsch.gebuehr == "fest" or wunsch.hoechstbetrag == "fest":
-                linie = _linie(knoten, kanal) or {}
-                # Ein unlesbarer Gebuehrenbericht haelt nicht auf: die Linie
-                # nennt dieselben Werte. Fehlen sie dort auch, steht unten
-                # die Absage.
+            if wunsch.gebuehr == "fest" or wunsch.hoechstbetrag == "fest" \
+                    or wunsch.rueckweg == "fest":
                 try:
-                    geltend = lnd.gebuehrenbericht(knoten).get(wunsch.punkt) or {}
-                except (lnd.LndFehler, lnd.Beschaeftigt) as fehler:
-                    log.info("Gebuehrenbericht nicht lesbar: %s", fehler)
-                    geltend = {}
-                werte = _geltende_werte(geltend, linie)
-                # Wer den Satz selbst festlegt, bekommt auch den Rueckweg-
-                # Rabatt der Automatik nicht weiter untergeschoben
-                # (03.12.2026) -- nur ihren eigenen nimmt sie mit. Ist er
-                # gerade unbekannt, holt der naechste Lauf das nach
-                # (_rabatte_nachholen).
-                lage = _eingang_lage(eintrag, geltend)
-                rabatt = (0 if wunsch.gebuehr == "fest" and lage == "eigen"
-                          else None)
-                # Was der Mensch gerade selbst angibt, braucht LND nicht zu
-                # nennen. Alles andere geht mit dem geltenden Wert -- oder gar
-                # nicht (Befund vom 02.12.2026: hier standen 0 ppm,
-                # Grundgebuehr 0 und Zeitsperre 144 als Ersatz).
-                satz = (int(wunsch.satz_ppm) if wunsch.gebuehr == "fest"
-                        else werte["satz_ppm"])
-                basis = (int(wunsch.basis_msat)
-                         if wunsch.gebuehr == "fest"
-                         and wunsch.basis_msat is not None
-                         else werte["basis_msat"])
-                if satz is None or basis is None or werte["zeitsperre"] is None:
-                    log.warning("Kanal %s nicht gesetzt -- LND nennt die "
-                                "geltenden Werte nicht.",
-                                kanal.get("gegenstelle") or wunsch.punkt)
-                    raise HTTPException(502, {"meldung": "kz_werte_unlesbar"})
-                lnd.setze_gebuehren(
-                    knoten, basis, satz, werte["zeitsperre"], wunsch.punkt,
-                    hoechstbetrag_msat=(int(wunsch.hoechstbetrag_sat) * 1000
-                                        if wunsch.hoechstbetrag == "fest" else 0),
-                    eingang_ppm=rabatt)
-                if "eingang_ppm" in eintrag and (
-                        rabatt is not None or lage in ("leer", "fremd")):
-                    eintrag.pop("eingang_ppm", None)
-                    eintraege[wunsch.punkt] = eintrag
-                    wahl["kanaele"] = eintraege
-                    zustand.merke_gebuehrenwahl(wahl)
-                linien_stand.pop(kanal.get("nummer") or "", None)
-                log.info("Kanal %s von Hand gesetzt: %s ppm%s.",
-                         kanal.get("gegenstelle") or wunsch.punkt, satz,
-                         f", Hoechstbetrag {wunsch.hoechstbetrag_sat} sat"
-                         if wunsch.hoechstbetrag == "fest" else "")
+                    _von_hand_setzen(knoten, kanal, wunsch, eintrag)
+                except (HTTPException, lnd.LndFehler, lnd.NichtErreichbar,
+                        lnd.Beschaeftigt):
+                    # Ein fester Rabatt gilt erst, wenn LND ihn hat (Review
+                    # vom 06.12.2026). Bis dahin stand "fest" schon in der
+                    # Wahl, und die Automatik hatte ihren eigenen Rabatt
+                    # vergessen -- der stand dann fuer immer als fremder da,
+                    # und nichts setzte den festen je nach.
+                    if wunsch.rueckweg == "fest":
+                        _eintrag_sichern(wunsch.punkt,
+                                         _rueckweg_wie_vorher(eintrag, vorher))
+                    raise
             automatik: Dict[str, Any] = {}
             if wunsch.gebuehr == "automatik" or wunsch.hoechstbetrag == "fuellstand":
                 automatik = _gebuehren_nachziehen(sofort=True, nur_punkt=wunsch.punkt)
@@ -6600,6 +6623,74 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         except lnd.NichtErreichbar:
             raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
         return {"ok": True, "automatik": automatik}
+
+    def _von_hand_setzen(knoten: lnd.Knoten, kanal: Dict,
+                         wunsch: Kanalsteuerung, eintrag: Dict) -> None:
+        """Was in kanal_steuern auf "fest" steht, gleich bei LND setzen.
+        Schreibt in eintrag, sobald LND es angenommen hat."""
+        linie = _linie(knoten, kanal) or {}
+        # Ein unlesbarer Gebuehrenbericht haelt nicht auf: die Linie nennt
+        # dieselben Werte. Fehlen sie dort auch, steht unten die Absage.
+        try:
+            geltend = lnd.gebuehrenbericht(knoten).get(wunsch.punkt) or {}
+        except (lnd.LndFehler, lnd.Beschaeftigt) as fehler:
+            log.info("Gebuehrenbericht nicht lesbar: %s", fehler)
+            geltend = {}
+        # Nennt der Bericht den eingehenden Satz und ist er leer, kennt dieser
+        # LND keine eingehenden Gebuehren (vor 0.18, lnd.gebuehrenbericht).
+        # Er lehnte den Rabatt ab -- das wird vorher gesagt.
+        if wunsch.rueckweg == "fest" and "eingang_ppm" in geltend \
+                and geltend["eingang_ppm"] is None:
+            raise HTTPException(409, {"meldung": "kz_rueckweg_alt"})
+        werte = _geltende_werte(geltend, linie)
+        # Wer den Satz selbst festlegt, bekommt auch den Rueckweg-Rabatt der
+        # Automatik nicht weiter untergeschoben (03.12.2026) -- nur ihren
+        # eigenen nimmt sie mit. Ist er gerade unbekannt, holt der naechste
+        # Lauf das nach (_rabatte_nachholen). Ein fester Rabatt geht immer
+        # mit, auch ueber einen fremden: genau diese Zahl hat der Mensch
+        # gerade eingetragen (06.12.2026).
+        lage = _eingang_lage(eintrag, geltend)
+        if wunsch.rueckweg == "fest":
+            rabatt: Optional[int] = int(eintrag["rueckweg_ppm"])
+        elif wunsch.gebuehr == "fest" and lage == "eigen":
+            rabatt = 0
+        else:
+            rabatt = None
+        # Was der Mensch gerade selbst angibt, braucht LND nicht zu nennen.
+        # Alles andere geht mit dem geltenden Wert -- oder gar nicht (Befund
+        # vom 02.12.2026: hier standen 0 ppm, Grundgebuehr 0 und Zeitsperre
+        # 144 als Ersatz).
+        satz = (int(wunsch.satz_ppm) if wunsch.gebuehr == "fest"
+                else werte["satz_ppm"])
+        basis = (int(wunsch.basis_msat)
+                 if wunsch.gebuehr == "fest" and wunsch.basis_msat is not None
+                 else werte["basis_msat"])
+        if satz is None or basis is None or werte["zeitsperre"] is None:
+            log.warning("Kanal %s nicht gesetzt -- LND nennt die geltenden "
+                        "Werte nicht.", kanal.get("gegenstelle") or wunsch.punkt)
+            raise HTTPException(502, {"meldung": "kz_werte_unlesbar"})
+        lnd.setze_gebuehren(
+            knoten, basis, satz, werte["zeitsperre"], wunsch.punkt,
+            hoechstbetrag_msat=(int(wunsch.hoechstbetrag_sat) * 1000
+                                if wunsch.hoechstbetrag == "fest" else 0),
+            eingang_ppm=rabatt)
+        if "eingang_ppm" in eintrag and (
+                rabatt is not None or lage in ("leer", "fremd")):
+            eintrag.pop("eingang_ppm", None)
+            _eintrag_sichern(wunsch.punkt, eintrag)
+        linien_stand.pop(kanal.get("nummer") or "", None)
+        log.info("Kanal %s von Hand gesetzt: %s ppm%s%s.",
+                 kanal.get("gegenstelle") or wunsch.punkt, satz,
+                 f", Hoechstbetrag {wunsch.hoechstbetrag_sat} sat"
+                 if wunsch.hoechstbetrag == "fest" else "",
+                 f", Rueckweg {rabatt} ppm" if rabatt is not None else "")
+
+    def _eintrag_sichern(punkt: str, eintrag: Dict) -> None:
+        """Den Eintrag EINES Kanals in die gemerkte Wahl schreiben -- hinter
+        gebuehren_schloss."""
+        wahl = dict(zustand.laden().gebuehrenwahl or {})
+        wahl["kanaele"] = {**(wahl.get("kanaele") or {}), punkt: eintrag}
+        zustand.merke_gebuehrenwahl(wahl)
 
     @api.get("/lightning/netzgebuehren", dependencies=geschuetzt)
     def netzgebuehren_lesen() -> Dict:

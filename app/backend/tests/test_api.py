@@ -8484,7 +8484,9 @@ def test_die_kanalliste_zeigt_was_die_automatik_taete(client, lnd_netzgraph):
         # Automatik nicht kennt, fasst sie nicht an und zeigt es auch nicht
         # als "wuerde" (Durchsicht vom 03.12.2026).
         "wuerde_eingang_ppm": None, "anker_ppm": 125, "anker_quelle": "netz",
-        "zuletzt_s": None, "wartet": False, "misst_noch": True}
+        "zuletzt_s": None, "wartet": False, "misst_noch": True,
+        # Seit 06.12.2026: der Rabatt fuer den Rueckweg auch von Hand.
+        "rueckweg": "automatik", "rueckweg_ppm": None}
 
 
 # ── Was LND nicht nennt, wird nicht erfunden (02.12.2026) ───────────────────

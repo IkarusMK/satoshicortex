@@ -785,6 +785,24 @@ run takes it off. The automation only ever touches an inbound fee that is
 empty or its own. One set outside the application — a rate or a base fee —
 stays exactly as it is, and that channel gets no discount from the automation.
 
+**Your own discount on the way back.** In a channel's row, *Return-route
+discount* has a choice of its own: *automatic by fill level* — the step-4
+discount above — or *fixed*, with the discount in ppm. You enter it as a plain
+number; LND stores it as a negative inbound fee. A fixed discount is set at
+once, even without a network measurement, and it replaces one set outside the
+application; the inbound base fee goes to 0 with it. From then on the
+automation leaves it alone — in every step, and when the switch is turned off.
+A fixed 0 means no discount at all, and the automation stays out of it too.
+Back on *automatic*, the automation takes the fixed discount over as its own:
+it keeps or changes it in step 4 and takes it off in the other steps and on a
+channel whose fee is fixed. A discount changed outside the application in the
+meantime is no longer the one you fixed, and it stays as it is. Should LND turn
+a fixed discount down, nothing changes — neither your choice nor what the
+automation had set. A node older than LND 0.18 knows no inbound fees; there the
+application says so instead of asking LND. The row shows what applies now:
+the discount, a surcharge if one was set outside the application, and an
+inbound base fee if there is one.
+
 **It decides on the average, never on the moment.** The fill level of every
 channel is measured hourly and kept for two weeks. The automation looks at the
 average of the last 24 hours — or 72, if you choose *every three days* — and
@@ -812,7 +830,8 @@ things matter here:
    nothing happens — a band made of two points is not a safeguard, it is a
    costume.
 3. **It only touches the rate, the inbound discount and the maximum per
-   payment, never the base fee** — and never a channel on *fixed*.
+   payment, never the base fee** — and never a channel on *fixed*, nor a
+   discount on the way back that you fixed.
 4. **It leaves trivia alone.** Every change is an announcement to the whole
    network; whoever broadcasts daily over two ppm falls foul of the peers' rate
    limiting and in the end reaches fewer of them than someone who keeps still.
