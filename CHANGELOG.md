@@ -4,7 +4,11 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.10.0] — 2026-12-06
+
+The discount on the way back can now be set by hand for each channel, and it
+stays as you set it. Only the application image changes: no new setting,
+nothing to do after the update.
 
 ### Added: a fixed discount on the way back, per channel
 
