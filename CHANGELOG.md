@@ -4,7 +4,11 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.10.1] — 2026-12-11
+
+Fixes from running a node: money between opening a channel and its
+confirmations, and what can really come in over a channel. Only the
+application image changes: no new setting, nothing to do after the update.
 
 ### Fixed: "Work it out" sent you to deposit money you already had
 
