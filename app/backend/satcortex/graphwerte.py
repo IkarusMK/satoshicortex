@@ -64,9 +64,28 @@ ROLLE_ABSTAND_PPM = 100
 # Vorschlaege: was ein Partner mindestens mitbringen soll. Vorschlaege, keine
 # Festlegungen -- die Liste zeigt, was sie weglaesst.
 #   10 Kanaele         -- weniger ist kein Routing-Knoten, eher ein Ende.
-#   1 Mio sat Median   -- Pfadsuche schaetzt den Erfolg nach Betrag zu
-#                         Kapazitaet (LND, bimodales Modell); kleine Kanaele
-#                         werden selten gewaehlt.
+#   1 Mio sat Median   -- ein Betrag geht nur durch einen Kanal, der groesser
+#                         ist: kleinere laesst LND bei der Wegewahl aus
+#                         (routing/unified_edges.go, amtInRange). Und LNDs
+#                         voreingestellter Schaetzer (apriori) senkt die
+#                         Erfolgsaussicht merklich, sobald ein Betrag an 90 %
+#                         der Kapazitaet herankommt (probability_apriori.go,
+#                         DefaultCapacityFraction). Weit darunter spielt die
+#                         Groesse fuer LNDs Schaetzung keine Rolle. Die Grenze
+#                         haelt die Vorschlaege fuer grosse Betraege offen,
+#                         nicht fuer kleine.
+#
+#                         BIS ZUM 11.12.2026 stand hier, die Pfadsuche
+#                         schaetze den Erfolg nach Betrag zu Kapazitaet (LND,
+#                         bimodales Modell), kleine Kanaele wuerden deshalb
+#                         selten gewaehlt. Fuer LND stimmt das nicht: das
+#                         bimodale Modell ist dort ein Versuchsschalter
+#                         (sample-lnd.conf am Tag v0.21.8-beta: "the bimodal
+#                         estimator is experimental"), voreingestellt ist
+#                         apriori. Nachgelesen am 08.12.2026, als ein Rat
+#                         zur Partnerwahl auf genau diesem Satz aufbauen
+#                         sollte. Die Grenze bleibt, bis gemessen ist, ob sie
+#                         den Vorschlaegen nuetzt.
 #   90 Tage Median     -- wer seine Kanaele kurz haelt, schliesst auch deinen.
 VORSCHLAG_MIN_KANAELE = 10
 VORSCHLAG_MIN_KAP_MEDIAN = 1_000_000

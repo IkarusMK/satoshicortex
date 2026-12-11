@@ -377,7 +377,31 @@ def test_guthaben_zaehlt_kette_und_kanaele_nicht_zusammen():
                                  "remote_balance": {"sat": "58000"}}})
     d = lnd.guthaben(k)
     assert d == {"kette_gesamt": 150000, "kette_bestaetigt": 100000,
-                 "kanal_hier": 42000, "kanal_drueben": 58000}
+                 "kanal_hier": 42000, "kanal_drueben": 58000,
+                 "kanal_aufbau": 0}
+
+
+def test_guthaben_nennt_den_kanal_im_aufbau():
+    """Aus dem Betrieb, 07.12.2026: ein Kanal war geoeffnet, und das Geld
+    stand in keiner Kachel mehr -- nicht on-chain, nicht "auf deiner Seite".
+
+    Nachgelesen in rpcserver.go am Tag v0.21.8-beta: ChannelBalance zaehlt
+    local_balance nur ueber FetchAllOpenChannels, und das schliesst Kanaele
+    im Aufbau aus (channeldb/db.go, pendingChannelFilter(false)) -- bis die
+    verlangten Bestaetigungen da sind. Die stehen allein in
+    pending_open_local_balance."""
+    k = FakeRuf({
+        "/v1/balance/blockchain": {"total_balance": "61000",
+                                   "confirmed_balance": "0"},
+        "/v1/balance/channels": {
+            "local_balance": {"sat": "0", "msat": "0"},
+            "remote_balance": {"sat": "0", "msat": "0"},
+            "pending_open_local_balance": {"sat": "746530",
+                                           "msat": "746530000"},
+            "pending_open_remote_balance": {"sat": "0", "msat": "0"}}})
+    d = lnd.guthaben(k)
+    assert d["kanal_aufbau"] == 746_530
+    assert d["kanal_hier"] == 0, "im Aufbau ist nicht auf deiner Seite"
 
 
 def test_der_gebuehrenbericht_nennt_was_jeder_kanal_verlangt():
@@ -1076,6 +1100,84 @@ def test_die_reserve_kann_das_verfuegbare_nicht_negativ_machen():
         "remote_pubkey": "02" + "c" * 64, "channel_point": "z:0",
     })
     assert lnd.kanaele(knoten)[0]["verfuegbar"] == 0
+
+
+# ── Die Reserve der GEGENSEITE (Befund vom 08.12.2026) ─────────────────────
+#
+# Abgezogen wurde die Reserve bis hierher nur auf der eigenen Seite. Was
+# drueben liegt, kam roh in "Gegenseite", in "dein Empfangsraum" und in
+# "Zurueck herein ueber" -- dabei kann die Gegenstelle unter ihre Reserve
+# nicht senden, genau wie wir (BOLT 2). Bei einem Kanal von 2 Mio sat mit
+# 31.500 drueben kommen also nur 11.500 herein, nicht 31.500.
+#
+# Welches Feld welche Seite meint, steht in rpcserver.go am Tag v0.21.8-beta:
+# remote_chan_reserve_sat und remote_constraints.chan_reserve_sat kommen
+# beide aus RemoteChanCfg.ChanReserve -- der Reserve, die die GEGENSTELLE
+# halten muss (lightning.proto: "The minimum satoshis the other node is
+# required to reserve in its balance").
+
+def test_die_reserve_der_gegenseite_wird_vom_empfangbaren_abgezogen():
+    knoten = _KanalKnoten({
+        "active": True, "capacity": "2000000", "local_balance": "1964000",
+        "remote_balance": "31500", "local_chan_reserve_sat": "20000",
+        "remote_chan_reserve_sat": "20000",
+        "remote_constraints": {"chan_reserve_sat": "20000"},
+        "remote_pubkey": "02" + "d" * 64, "channel_point": "w:0",
+    })
+    k = lnd.kanaele(knoten)[0]
+    assert k["drueben"] == 31_500, "die rohe Zahl bleibt, wie LND sie meldet"
+    assert k["reserve_drueben"] == 20_000
+    assert k["drueben_nutzbar"] == 11_500
+
+
+def test_die_reserve_der_gegenseite_kommt_auch_aus_dem_alten_feld():
+    """remote_chan_reserve_sat ist in lightning.proto als veraltet markiert,
+    wird aber noch gefuellt. Fehlen die Bedingungen, gilt es."""
+    knoten = _KanalKnoten({
+        "active": True, "capacity": "300000", "local_balance": "282000",
+        "remote_balance": "18000", "remote_chan_reserve_sat": "3000",
+        "remote_pubkey": "02" + "e" * 64, "channel_point": "v:0",
+    })
+    k = lnd.kanaele(knoten)[0]
+    assert (k["reserve_drueben"], k["drueben_nutzbar"]) == (3_000, 15_000)
+
+
+@pytest.mark.parametrize("bedingungen, erwartet", [
+    # Eine ausdrueckliche 0 ist eine Angabe -- das alte Feld gilt dann nicht.
+    ({"chan_reserve_sat": "0"}, 0),
+    # Bedingungen ohne die Reserve: dann doch das alte Feld.
+    ({"csv_delay": 144}, 3_000),
+])
+def test_das_neue_feld_geht_vor_auch_wenn_es_null_ist(bedingungen, erwartet):
+    knoten = _KanalKnoten({
+        "active": True, "capacity": "300000", "local_balance": "282000",
+        "remote_balance": "18000", "remote_chan_reserve_sat": "3000",
+        "remote_constraints": bedingungen,
+        "remote_pubkey": "02" + "e" * 64, "channel_point": "v:0",
+    })
+    assert lnd.kanaele(knoten)[0]["reserve_drueben"] == erwartet
+
+
+def test_die_reserve_der_gegenseite_macht_nichts_negativ():
+    """Direkt nach der Eroeffnung liegt drueben nichts -- die Reserve gilt
+    trotzdem schon als Zahl. Daraus darf kein negativer Empfangsraum werden."""
+    knoten = _KanalKnoten({
+        "active": True, "capacity": "1000000", "local_balance": "996000",
+        "remote_balance": "0",
+        "remote_constraints": {"chan_reserve_sat": "10000"},
+        "remote_pubkey": "02" + "f" * 64, "channel_point": "u:0",
+    })
+    assert lnd.kanaele(knoten)[0]["drueben_nutzbar"] == 0
+
+
+def test_ohne_reserve_der_gegenseite_ist_alles_drueben_empfangbar():
+    knoten = _KanalKnoten({
+        "active": True, "capacity": "100000", "local_balance": "60000",
+        "remote_balance": "40000", "remote_pubkey": "02" + "b" * 64,
+        "channel_point": "y:0",
+    })
+    k = lnd.kanaele(knoten)[0]
+    assert (k["reserve_drueben"], k["drueben_nutzbar"]) == (0, 40_000)
 
 
 # ── Die Anker-Ruecklage ────────────────────────────────────────────────────

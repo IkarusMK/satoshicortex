@@ -6448,6 +6448,132 @@ def test_die_ruecklage_zaehlt_beim_kanal_mit(client, lnd_voll, monkeypatch):
     assert d["gebraucht_sat"] == 100_000 + d["oeffnen_sat"] + 10_000
 
 
+# ── Befund vom 07.12.2026: "Nachrechnen" schickte zum Einzahlen ────────────
+#
+# Aus dem Betrieb: erster Kanal geoeffnet, aus einer einzigen Einzahlung. Fuer
+# den zweiten sagte "Nachrechnen": es fehlen so und so viel, zahl erst ein.
+# Das Geld war da -- als Wechselgeld der ersten Eroeffnung, noch in keinem
+# Block. Geprueft wurde nur confirmed_balance, und der Satz nahm an, es sei
+# gar nichts da. Der falscheste Rat in dieser Lage.
+
+class _LndMitWechselgeld(LndVollstaendig):
+    """Die Wallet direkt nach einer Eroeffnung: das Wechselgeld steht schon
+    in total_balance, in confirmed_balance erst mit dem naechsten Block."""
+
+    def __init__(self, gesamt, bestaetigt):
+        super().__init__()
+        self.kette = {"total_balance": str(gesamt),
+                      "confirmed_balance": str(bestaetigt)}
+
+    def ruf(self, pfad, macaroon="readonly", daten=None, zeitlimit=None):
+        if pfad.split("?")[0] == "/v1/balance/blockchain":
+            return dict(self.kette)
+        return super().ruf(pfad, macaroon, daten, zeitlimit)
+
+
+def _nachrechnen(client, monkeypatch, gesamt, bestaetigt, betrag=500_000):
+    from satcortex import api as api_modul
+    knoten = _LndMitWechselgeld(gesamt, bestaetigt)
+    monkeypatch.setattr(api_modul.lnd, "Knoten", lambda **kw: knoten)
+    _richte_ein(client)
+    _mit_gebuehren(client, monkeypatch)
+    a = client.post("/api/lightning/kanal/schaetzen", json={
+        "gegenstelle": KENNUNG66, "betrag": betrag})
+    assert a.status_code == 200, a.text
+    return a.json()
+
+
+def test_unbestaetigtes_geld_ist_kein_fehlendes(client, monkeypatch):
+    d = _nachrechnen(client, monkeypatch, gesamt=900_000, bestaetigt=40_000)
+    # Oeffnen geht weiterhin nur mit Bestaetigtem: LND oeffnet mit
+    # min_confs=1. Der Knopf bleibt also zu.
+    assert d["reicht"] is False
+    assert d["guthaben_sat"] == 40_000
+    assert d["unbestaetigt_sat"] == 860_000
+    # Einzuzahlen ist nichts. Es fehlt nur ein Block.
+    assert d["fehlt_sat"] == 0
+    assert d["wartet_auf_bestaetigung"] is True
+
+
+def test_was_wirklich_fehlt_zaehlt_das_unbestaetigte_schon_mit(client,
+                                                                monkeypatch):
+    """Reicht es auch mit dem Unbestaetigten nicht, ist einzuzahlen, was
+    DANN noch fehlt -- nicht das Unbestaetigte noch einmal."""
+    d = _nachrechnen(client, monkeypatch, gesamt=300_000, bestaetigt=40_000)
+    assert d["reicht"] is False
+    assert d["wartet_auf_bestaetigung"] is False
+    assert d["fehlt_sat"] == d["gebraucht_sat"] - 300_000
+
+
+def test_ohne_unbestaetigtes_bleibt_die_rechnung_wie_sie_war(client,
+                                                             monkeypatch):
+    d = _nachrechnen(client, monkeypatch, gesamt=700_000, bestaetigt=700_000)
+    assert d["reicht"] is True
+    assert d["unbestaetigt_sat"] == 0
+    assert d["fehlt_sat"] == 0
+    assert d["wartet_auf_bestaetigung"] is False
+
+
+# ── Befund vom 08.12.2026: die Summen rechnen die Reserve je Kanal ─────────
+#
+# Die Gegenseite stand roh als "dein Empfangsraum" da, ohne die Reserve der
+# Gegenstellen. Und auf der eigenen Seite zog die Summe die Reserve JEDES
+# Kanals ab, auch eines, in dem bei uns noch gar nichts liegt -- ein Kanal,
+# den eine Gegenstelle zu uns geoeffnet hat, machte "Davon wirklich
+# ausgebbar" um seine Reserve kleiner, ohne dass dort etwas zurueckgehalten
+# wird. Die Kanaluebersicht rechnete es schon je Kanal richtig; die Wallet
+# nicht.
+
+class _LndMitReserven(LndVollstaendig):
+    def ruf(self, pfad, macaroon="readonly", daten=None, zeitlimit=None):
+        if pfad.split("?")[0] == "/v1/balance/channels":
+            return {"local_balance": {"sat": "500000"},
+                    "remote_balance": {"sat": "1019500"}}
+        return super().ruf(pfad, macaroon, daten, zeitlimit)
+
+
+def test_die_summen_ziehen_jede_reserve_nur_dort_ab_wo_sie_greift(
+        client, monkeypatch):
+    from satcortex import api as api_modul
+    knoten = _LndMitReserven()
+    # Ausgedachte Kanaele: einer, den die Gegenstelle zu uns geoeffnet hat
+    # (bei uns noch nichts), und einer, der fast ganz bei uns liegt.
+    knoten.kanaele_roh = [
+        {"active": True, "chan_id": "111", "peer_alias": "Zu-uns",
+         "remote_pubkey": "02" + "11" * 32, "channel_point": "aa" * 32 + ":0",
+         "capacity": "1000000", "local_balance": "0",
+         "remote_balance": "990000", "local_chan_reserve_sat": "10000",
+         "remote_constraints": {"chan_reserve_sat": "10000"}},
+        {"active": True, "chan_id": "222", "peer_alias": "Von-uns",
+         "remote_pubkey": "02" + "22" * 32, "channel_point": "bb" * 32 + ":1",
+         "capacity": "530000", "local_balance": "500000",
+         "remote_balance": "29500", "local_chan_reserve_sat": "5300",
+         "remote_constraints": {"chan_reserve_sat": "5300"}}]
+    monkeypatch.setattr(api_modul.lnd, "Knoten", lambda **kw: knoten)
+    _richte_ein(client)
+    g = client.get("/api/lightning/kanaele").json()["guthaben"]
+    # Eigene Seite: nur der zweite Kanal haelt etwas zurueck.
+    assert g["kanal_reserve"] == 5_300
+    assert g["kanal_frei"] == 494_700
+    # Gegenseite: beide Reserven greifen, drueben liegt in beiden mehr.
+    assert g["kanal_drueben"] == 1_019_500, "die rohe Zahl bleibt"
+    assert g["kanal_drueben_reserve"] == 15_300
+    assert g["kanal_drueben_nutzbar"] == 980_000 + 24_200
+
+
+def test_ohne_kanalliste_erfindet_die_summe_kein_empfangbares(client,
+                                                              lnd_voll):
+    """Faellt die Kanalliste aus, fehlen die Summen -- und die Oberflaeche
+    zeigt die rohe Zahl (zeichneRechnungen: kanal_drueben_nutzbar ??
+    kanal_drueben). Eine 0 an ihrer Stelle hiesse "niemand kann zahlen"."""
+    _richte_ein(client)
+    lnd_voll.faellt_aus = {"/v1/channels"}
+    g = client.get("/api/lightning/kanaele").json()["guthaben"]
+    assert g["kanal_drueben"] == 58_000
+    assert "kanal_drueben_nutzbar" not in g
+    assert "kanal_frei" not in g
+
+
 # ── Und jetzt die Erfolgspfade (12.09.2026) ────────────────────────────────
 #
 # Aus dem Betrieb: 89 % gruen, warum nicht 100 %? -- die Zahl ist die Abdeckung,

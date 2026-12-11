@@ -4603,11 +4603,23 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         satz = sendesatz(wunsch.tempo)
         ruecklage = lnd.ruecklage(knoten)
         try:
-            guthaben = lnd.guthaben(knoten).get("kette_bestaetigt", 0)
+            kette = lnd.guthaben(knoten)
         except (lnd.NichtErreichbar, lnd.LndFehler):
-            guthaben = 0
+            kette = {}
+        # Geoeffnet wird nur mit Bestaetigtem: LND bekommt min_confs=1
+        # (kanal_oeffnen). Deshalb haengt "reicht" weiter allein daran.
+        guthaben = kette.get("kette_bestaetigt", 0)
+        # DAS UNBESTAETIGTE. Aus dem Betrieb, 07.12.2026: der zweite Kanal
+        # aus derselben Einzahlung, und "Nachrechnen" sagte "es fehlen ...,
+        # zahl erst ein". Das Geld war da -- als Wechselgeld der ersten
+        # Eroeffnung, noch in keinem Block. Wer dem Rat gefolgt waere, haette
+        # doppelt eingezahlt. Einzuzahlen ist nur, was AUCH MIT dem
+        # Unbestaetigten fehlt; reicht es damit, fehlt nur ein Block.
+        unbestaetigt = max(0, kette.get("kette_gesamt", 0) - guthaben)
         gebuehr = round(kennzahlen.KANAL_VBYTE * satz)
         gebraucht = betrag + gebuehr + (ruecklage or 0)
+        reicht = guthaben >= gebraucht
+        fehlt = max(0, gebraucht - guthaben - unbestaetigt)
         return {
             "betrag": betrag,
             "satz_sat_vb": satz,
@@ -4615,9 +4627,12 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             "ruecklage_sat": ruecklage,
             "gebraucht_sat": gebraucht,
             "guthaben_sat": guthaben,
+            "unbestaetigt_sat": unbestaetigt,
             # Die eine Zahl, die zaehlt: reicht es?
-            "reicht": guthaben >= gebraucht,
-            "fehlt_sat": max(0, gebraucht - guthaben),
+            "reicht": reicht,
+            # Was noch einzuzahlen ist -- das Unbestaetigte schon abgezogen.
+            "fehlt_sat": fehlt,
+            "wartet_auf_bestaetigung": not reicht and fehlt == 0,
             # Kein Riegel, eine Warnung: unterhalb dieser Groesse kann ein
             # Kanal bei hohen Ketten-Gebuehren unschliessbar werden -- und
             # was man nicht schliessen kann, kann man auch nicht gegen einen
@@ -7256,13 +7271,29 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         # geschickt hat: jeder Kanal haelt auf beiden Seiten ein Prozent
         # zurueck. local_balance enthaelt es, ausgeben kann man es nicht.
         # Die Oberflaeche zeigte also Geld als verfuegbar, das es nicht ist.
+        #
+        # JE KANAL, NICHT IM GANZEN (08.12.2026). Bis dahin stand hier
+        # kanal_hier minus die Summe aller Reserven. Ein Kanal, den eine
+        # Gegenstelle zu uns geoeffnet hat, haelt bei uns aber nichts zurueck,
+        # solange auf unserer Seite nichts liegt -- seine Reserve machte
+        # "Davon wirklich ausgebbar" trotzdem kleiner. Die Kanaluebersicht
+        # rechnete schon je Kanal (summe("verfuegbar")); jetzt rechnen beide
+        # gleich.
+        #
+        # Und dasselbe fuer die Gegenseite: was die Gegenstellen wirklich
+        # senden koennen, ohne ihre Reserve. Die rohe Zahl bleibt daneben
+        # stehen, wie LND sie meldet.
         guthaben = antwort.get("guthaben")
         kanaele = antwort.get("kanaele")
         if guthaben is not None and kanaele is not None:
-            reserve = sum(k.get("reserve", 0) for k in kanaele)
-            guthaben["kanal_reserve"] = reserve
-            guthaben["kanal_frei"] = max(
-                0, guthaben.get("kanal_hier", 0) - reserve)
+            frei = sum(k.get("verfuegbar", 0) for k in kanaele)
+            guthaben["kanal_frei"] = frei
+            guthaben["kanal_reserve"] = sum(
+                k.get("hier", 0) for k in kanaele) - frei
+            nutzbar = sum(k.get("drueben_nutzbar", 0) for k in kanaele)
+            guthaben["kanal_drueben_nutzbar"] = nutzbar
+            guthaben["kanal_drueben_reserve"] = sum(
+                k.get("drueben", 0) for k in kanaele) - nutzbar
 
         # Jetzt mit Guthaben: erst der Anteil macht aus einer Satoshi-Zahl
         # eine Aussage.

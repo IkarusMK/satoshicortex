@@ -4,6 +4,48 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed: "Work it out" sent you to deposit money you already had
+
+Opening a second channel right after the first, *Work it out* said the funds
+were short and to deposit on-chain first. They were there: the change of the
+first opening, waiting for its block. A channel opens only with confirmed
+funds, and that is all the check looked at. It now shows the unconfirmed part
+as a row of its own, and if that covers the gap it says to wait for the next
+block instead of depositing. When money really is missing, the amount named is
+what is still missing with the unconfirmed part counted in.
+
+### Fixed: a channel being opened showed up in no balance
+
+From the opening until it had enough confirmations to be usable, a channel's
+money was in neither balance: no longer on-chain, not yet *Your side*. The
+wallet and the overview now show it as *Channel opening*, from LND's own
+figure for channels that are still pending.
+
+### Fixed: what can come in over a channel
+
+*On the far side* was shown as your inbound room, but your peers cannot send
+their channel reserve, just as you cannot send yours. The wallet, each
+channel's details and the channel overview now show what is actually
+receivable next to the raw figure; *Back in via* when rebalancing shows what
+that peer can actually send; and the invoice page says nobody can pay you when
+the far side holds no more than the reserves.
+
+The spendable figure on your side is now worked out per channel as well. A
+channel a peer opened to you, with nothing on your side yet, used to make
+*Of that, actually spendable* smaller by its reserve.
+
+### Changed
+
+- *Missed forwards* says what it cannot see: payments that already fail at
+  your peer, for example for lack of balance on their side, never reach your
+  node. An empty card does not mean enough can come in.
+- The list of events in *What went through your node* shows a fee only for a
+  forward that went through. A failed or still running forward earns nothing;
+  the fee that was on offer stayed in the row and read like income. Earnings
+  were never affected — they come from LND's list of completed forwards.
+
 ## [1.10.0] — 2026-12-06
 
 The discount on the way back can now be set by hand for each channel, and it

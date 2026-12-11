@@ -746,6 +746,18 @@ def guthaben(knoten: Knoten) -> Dict[str, int]:
         "kette_bestaetigt": _zahl(kette.get("confirmed_balance")),
         "kanal_hier": _betrag(kanal.get("local_balance")),
         "kanal_drueben": _betrag(kanal.get("remote_balance")),
+        # DER KANAL IM AUFBAU. Aus dem Betrieb, 07.12.2026: ein Kanal war
+        # geoeffnet, und bis zur Bestaetigung stand sein Geld in keiner Zahl
+        # -- nicht mehr on-chain, noch nicht "auf deiner Seite". "die
+        # kohlen alle weg jetzt".
+        #
+        # Nachgelesen in rpcserver.go am Tag v0.21.8-beta: local_balance
+        # zaehlt nur FetchAllOpenChannels, und das laesst Kanaele im Aufbau
+        # aus (channeldb/db.go, pendingChannelFilter(false)). Im Aufbau
+        # bleibt ein Kanal nicht bis zum ersten Block, sondern bis die
+        # verlangten Bestaetigungen da sind (lightning.proto,
+        # confirmations_until_active). Bis dahin steht er allein hier.
+        "kanal_aufbau": _betrag(kanal.get("pending_open_local_balance")),
     }
 
 
@@ -883,6 +895,16 @@ def kanaele(knoten: Knoten) -> List[Dict[str, Any]]:
         # stehen. Bei kleinen Kanaelen faellt das ins Gewicht, und der Tag,
         # an dem man es merkt, ist der, an dem eine Zahlung scheitert.
         reserve = _zahl(k.get("local_chan_reserve_sat"))
+        # DIE RESERVE DRUEBEN, und sie fehlte bis zum 08.12.2026.
+        #
+        # Fuer die Gegenstelle gilt dasselbe wie fuer uns: unter ihre Reserve
+        # kann sie nicht senden (BOLT 2). Was drueben liegt, kommt also nicht
+        # ganz herein -- "Gegenseite", "dein Empfangsraum" und "Zurueck herein
+        # ueber" zeigten trotzdem die rohe Zahl. Der Empfangsraum sah also
+        # groesser aus, als er ist, und ein Umschichten mit dem angezeigten
+        # Betrag konnte nur scheitern.
+        drueben = _zahl(k.get("remote_balance"))
+        reserve_drueben = _reserve_drueben(k)
         liste.append({
             "aktiv": bool(k.get("active")),
             "gegenstelle": k.get("peer_alias") or "",
@@ -897,7 +919,10 @@ def kanaele(knoten: Knoten) -> List[Dict[str, Any]]:
             "reserve": reserve,
             # Was davon wirklich hinausgehen kann.
             "verfuegbar": max(0, hier - reserve),
-            "drueben": _zahl(k.get("remote_balance")),
+            "drueben": drueben,
+            "reserve_drueben": reserve_drueben,
+            # Und was von drueben wirklich hereinkommen kann.
+            "drueben_nutzbar": max(0, drueben - reserve_drueben),
             # Der eine Wert, an dem man einen Kanal im Betrieb erkennt: liegt
             # alles auf einer Seite, leitet er in eine Richtung nichts mehr
             # weiter. 0.0 = leer bei uns, 1.0 = voll bei uns.
@@ -934,6 +959,22 @@ def kanaele(knoten: Knoten) -> List[Dict[str, Any]]:
     # Aufmerksamkeit braucht. Danach nach Kapazitaet.
     liste.sort(key=lambda k: (k["aktiv"], k["kapazitaet"]))
     return liste
+
+
+def _reserve_drueben(kanal: Dict[str, Any]) -> int:
+    """Die Reserve, die die GEGENSTELLE halten muss, in Satoshi.
+
+    Nachgelesen in rpcserver.go am Tag v0.21.8-beta: remote_constraints.
+    chan_reserve_sat und das als veraltet markierte remote_chan_reserve_sat
+    kommen beide aus RemoteChanCfg.ChanReserve. Zuerst das neue Feld; das
+    alte nur, wenn die Bedingungen fehlen. Fehlt beides, ist es 0 -- ohne
+    Angabe wird nichts abgezogen, sonst entstuende ein erfundener Abzug.
+    """
+    bedingungen = kanal.get("remote_constraints")
+    if isinstance(bedingungen, dict) and \
+            bedingungen.get("chan_reserve_sat") is not None:
+        return _zahl(bedingungen.get("chan_reserve_sat"))
+    return _zahl(kanal.get("remote_chan_reserve_sat"))
 
 
 def _hoechstens_sat(bedingungen: Any) -> Optional[int]:

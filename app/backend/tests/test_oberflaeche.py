@@ -4957,3 +4957,264 @@ def test_die_hilfe_nennt_die_knoepfe_so_wie_sie_heissen(js):
                                 teil, flags=re.M))
         for knopf in ("ko_ansehen", "vb_knopf"):
             assert werte[knopf] in werte["ko_knoepfe_d"], (sprache, knopf)
+
+
+# ── Befunde vom 07. bis 09.12.2026 ─────────────────────────────────────────
+#
+# Aus dem Betrieb, beim Aufbau der ersten Routing-Kanaele. Jede der Stellen
+# hier hat eine Zahl gezeigt, die anders gelesen wurde, als sie gemeint war --
+# einmal so, dass die richtige Reaktion die falsche war ("zahl erst ein",
+# obwohl das Geld schon da war).
+
+def test_das_guthaben_nennt_den_kanal_im_aufbau_und_das_empfangbare(js):
+    """Befund 2 (07.12.2026): ein Kanal im Aufbau stand in keiner Zahl. Und
+    Befund 3 (08.12.2026): "Auf der Gegenseite" zaehlte die Reserve der
+    Gegenstellen mit, die nie hereinkommen kann."""
+    ergebnis = _ausfuehren_async(
+        js, ["zeichneLnGuthaben", "guthabenBlock"], _GUTHABEN_DOM, """(async () => {
+  zeichneLnGuthaben({ kette_gesamt: 1000, kette_bestaetigt: 1000,
+                      kanal_hier: 500, kanal_frei: 490, kanal_reserve: 10,
+                      kanal_aufbau: 746530, kanal_drueben: 700,
+                      kanal_drueben_nutzbar: 640, kanal_drueben_reserve: 60 });
+  const [bloecke, ...hinweise] = ZIEL.kinder;
+  return { hinweise, blitz: bloecke.kinder[1].kinder[1].kinder.map(
+             (k) => k.kinder.map((x) => x.textContent)) };
+})()""")
+    assert ergebnis == {
+        "hinweise": [{"hinweis": "lk_reserve"},
+                     {"hinweis": "lk_reserve_drueben"},
+                     {"hinweis": "lk_aufbau_d"}],
+        "blitz": [["500", "gh_blitz_hier"], ["490", "lk_kanal_frei"],
+                  ["746530", "lk_aufbau"], ["700", "lk_kanal_drueben"],
+                  ["640", "lk_kanal_empfangbar"]]}
+
+
+def test_die_uebersicht_nennt_den_kanal_im_aufbau(js):
+    ergebnis = _funktionen_ausfuehren(js, ["zeichneLightningKurz"], """(() => {
+  zeichneLightningKurz({ eingerichtet: true, dienst: {}, knoten: { stand: "bereit" },
+    guthaben: { kette_gesamt: 1000, kette_bestaetigt: 1000, kanal_hier: 0,
+                kanal_drueben: 0, kanal_aufbau: 746530 } });
+  return KZ;
+})()""", vorspann="""
+const t = (k) => k;
+const zahl = (x) => String(x);
+const KZ = [];
+function kennzahl(ziel, kennung, name, wert) {
+  if (ziel.name === "geld") KZ.push([kennung, name, wert]); }
+function raeumeAuf() {}
+function kettenText() { return ""; }
+const FELDER = { "#d-ln-kurz": { name: "ziel" },
+                 "#d-wallet": { name: "geld", textContent: "" },
+                 "#d-wallet-hinweis": { textContent: "" } };
+function $(s) { return FELDER[s]; }""")
+    assert ["aufbau", "lk_aufbau", "746530 sat"] in ergebnis
+    # Ohne Kanal im Aufbau keine leere Kachel.
+    leer = _funktionen_ausfuehren(js, ["zeichneLightningKurz"], """(() => {
+  zeichneLightningKurz({ eingerichtet: true, dienst: {}, knoten: { stand: "bereit" },
+    guthaben: { kette_gesamt: 1000, kette_bestaetigt: 1000, kanal_hier: 0,
+                kanal_drueben: 0, kanal_aufbau: 0 } });
+  return KZ.map((z) => z[0]);
+})()""", vorspann="""
+const t = (k) => k;
+const zahl = (x) => String(x);
+const KZ = [];
+function kennzahl(ziel, kennung, name, wert) {
+  if (ziel.name === "geld") KZ.push([kennung, name, wert]); }
+function raeumeAuf() {}
+function kettenText() { return ""; }
+const FELDER = { "#d-ln-kurz": { name: "ziel" },
+                 "#d-wallet": { name: "geld", textContent: "" },
+                 "#d-wallet-hinweis": { textContent: "" } };
+function $(s) { return FELDER[s]; }""")
+    assert "aufbau" not in leer
+
+
+_NACHRECHNEN_DOM = """
+const t = (k, w) => w ? k + JSON.stringify(w) : k;
+const sats = (x) => String(x);
+const zahl = (x) => String(x);
+const zeile = (a, b) => [a, b];
+const hinweis = (x, art) => ({ hinweis: x, art });
+let KO_FREI = false;
+function kanalSperren() {}
+function kanalLeib() { return {}; }
+const FELDER = {
+  "#ko-pruefen": { disabled: false },
+  "#ko-meldung": { textContent: "" },
+  "#ko-oeffnen": { disabled: true },
+  "#ko-vorschau": { kinder: [], set textContent(v) { this.kinder = []; },
+                    append(...k) { this.kinder.push(...k); },
+                    classList: { remove() {} } } };
+function $(s) { return FELDER[s]; }
+"""
+
+
+def _nachrechnen_anzeigen(js, antwort):
+    import json
+    return _ausfuehren_async(js, ["kanalPruefen"], _NACHRECHNEN_DOM
+                             + f"async function api() {{ return {json.dumps(antwort)}; }}\n",
+                             """(async () => {
+  await kanalPruefen();
+  return { kinder: FELDER["#ko-vorschau"].kinder, frei: KO_FREI,
+           knopf: FELDER["#ko-oeffnen"].disabled };
+})()""")
+
+
+def test_nachrechnen_schickt_nicht_zum_einzahlen_wenn_das_geld_unbestaetigt_da_ist(js):
+    """Befund 1 (07.12.2026): "Es fehlen ... Zahl erst On-Chain ein", waehrend
+    das Wechselgeld der ersten Eroeffnung schon in der Wallet lag."""
+    d = _nachrechnen_anzeigen(js, {
+        "betrag": 500000, "oeffnen_sat": 1000, "ruecklage_sat": 10000,
+        "gebraucht_sat": 511000, "guthaben_sat": 40000,
+        "unbestaetigt_sat": 860000, "reicht": False, "fehlt_sat": 0,
+        "wartet_auf_bestaetigung": True, "knapp": False})
+    assert d["kinder"] == [
+        ["kkp_kanal", "500000"], ["kkp_oeffnen", "1000"],
+        ["kkp_ruecklage", "10000"], ["ko_gebraucht", "511000"],
+        ["ko_guthaben", "40000"], ["lk_unterwegs", "860000"],
+        {"hinweis": "ko_wartet", "art": "warn"}]
+    assert d["frei"] is False and d["knopf"] is True, "geoeffnet wird erst bestaetigt"
+
+
+def test_nachrechnen_nennt_was_wirklich_fehlt(js):
+    d = _nachrechnen_anzeigen(js, {
+        "betrag": 500000, "oeffnen_sat": 1000, "ruecklage_sat": 10000,
+        "gebraucht_sat": 511000, "guthaben_sat": 40000,
+        "unbestaetigt_sat": 200000, "reicht": False, "fehlt_sat": 271000,
+        "wartet_auf_bestaetigung": False, "knapp": False})
+    assert d["kinder"][-1] == {"hinweis": 'ko_fehlt{"n":"271000"}', "art": "bad"}
+    assert ["lk_unterwegs", "200000"] in d["kinder"]
+
+
+def test_ohne_unbestaetigtes_steht_keine_leere_zeile(js):
+    d = _nachrechnen_anzeigen(js, {
+        "betrag": 500000, "oeffnen_sat": 1000, "ruecklage_sat": 10000,
+        "gebraucht_sat": 511000, "guthaben_sat": 600000,
+        "unbestaetigt_sat": 0, "reicht": True, "fehlt_sat": 0,
+        "wartet_auf_bestaetigung": False, "knapp": False})
+    zeilen = [k for k in d["kinder"] if isinstance(k, list)]
+    assert [k for k in zeilen if k[0] == "lk_unterwegs"] == []
+    assert d["kinder"][-1] == {"hinweis": "ko_reicht", "art": "ok"}
+    assert d["frei"] is True
+
+
+_RECHNUNGEN_DOM = """
+const t = (k) => k;
+let LETZTES_GUTHABEN = null;
+const FELDER = {
+  "#rq-liste": { textContent: "", append() {} },
+  "#rq-kein-raum": { textContent: "", verborgen: null,
+                     classList: { toggle(k, an) { FELDER["#rq-kein-raum"].verborgen = an; } } } };
+function $(s) { return FELDER[s]; }
+"""
+
+
+def test_ohne_empfangbares_sagt_die_rechnung_dass_niemand_zahlen_kann(js):
+    """Befund 3: drueben liegt etwas, aber nicht mehr als die Reserve der
+    Gegenstelle. Hereinkommen kann dann nichts."""
+    for guthaben, erwartet in (
+            ({"kanal_drueben": 5000, "kanal_drueben_nutzbar": 0}, "rq_kein_raum"),
+            ({"kanal_drueben": 5000, "kanal_drueben_nutzbar": 3000}, ""),
+            # Ohne Kanalliste (etwa wenn sie ausfiel) bleibt die rohe Zahl.
+            ({"kanal_drueben": 5000}, "")):
+        import json
+        text = _funktionen_ausfuehren(
+            js, ["zeichneRechnungen"],
+            f"(() => {{ LETZTES_GUTHABEN = {json.dumps(guthaben)};"
+            " zeichneRechnungen({ bereit: false });"
+            ' return FELDER["#rq-kein-raum"].textContent; })()',
+            vorspann=_RECHNUNGEN_DOM)
+        assert text == erwartet, guthaben
+
+
+def test_zurueck_herein_nennt_was_die_gegenstelle_senden_kann(js):
+    """Befund 3, beim Umschichten: wer die angezeigte Zahl als Betrag nahm,
+    scheiterte an der Reserve der Gegenstelle."""
+    ergebnis = _funktionen_ausfuehren(js, ["fuelleUmschichten"], """(() => {
+  fuelleUmschichten([
+    { aktiv: true, gegenstelle: "A", kennung: "02aa", nummer: "1",
+      verfuegbar: 900000, drueben: 31500, drueben_nutzbar: 11500 },
+    { aktiv: true, gegenstelle: "B", kennung: "02bb", nummer: "2",
+      verfuegbar: 0, drueben: 40000 }]);
+  return FELDER["#us-nach"].kinder.map((o) => o.textContent);
+})()""", vorspann="""
+const sats = (x) => String(x);
+function zeigeUmschichtenGrenze() {}
+const neu = () => ({ kinder: [], value: "", textContent: "",
+                     append(...k) { this.kinder.push(...k); },
+                     classList: { toggle() {} } });
+const FELDER = { "#ln-schichten": neu(), "#us-von": neu(), "#us-nach": neu() };
+function $(s) { return FELDER[s]; }
+const document = { createElement: () => ({ value: "", textContent: "" }) };""")
+    assert ergebnis == ["A · 11500", "B · 40000"]
+
+
+def test_der_kanal_nennt_was_drueben_empfangbar_ist(js):
+    ergebnis = _funktionen_ausfuehren(js, ["kzStand"], """(() => kzStand({
+  hier: 1964000, verfuegbar: 1944000, reserve: 20000,
+  drueben: 31500, drueben_nutzbar: 11500, reserve_drueben: 20000 }).kinder)()""",
+        vorspann="""
+const t = (k) => k;
+const sats = (x) => String(x);
+const zahl = (x) => String(x);
+const zeile = (a, b) => [a, b];
+function kzGruppe() { return { kinder: [], append(...k) { this.kinder.push(...k); } }; }
+function kanalAlterTage() { return null; }""")
+    stelle = ergebnis.index(["kz_drueben", "31500"])
+    assert ergebnis[stelle + 1] == ["kz_empfangbar", "11500"]
+    ohne = _funktionen_ausfuehren(js, ["kzStand"], """(() => kzStand({
+  hier: 60000, verfuegbar: 60000, reserve: 0,
+  drueben: 40000, drueben_nutzbar: 40000, reserve_drueben: 0 }).kinder)()""",
+        vorspann="""
+const t = (k) => k;
+const sats = (x) => String(x);
+const zahl = (x) => String(x);
+const zeile = (a, b) => [a, b];
+function kzGruppe() { return { kinder: [], append(...k) { this.kinder.push(...k); } }; }
+function kanalAlterTage() { return null; }""")
+    assert [z for z in ohne if z[0] == "kz_empfangbar"] == []
+
+
+def test_die_kanaluebersicht_nennt_das_empfangbare(js):
+    block = _ohne_js_kommentare(_block(js, "function zeichneKanalUeberblick("))
+    assert 't("lu_empfangbar", { n: zahl(summe("drueben_nutzbar")) })' in block
+    assert "lu_empfangsraum" not in js, "der alte Satz setzte drueben mit Empfangsraum gleich"
+
+
+def test_die_verpasst_karte_sagt_was_sie_nicht_sieht(html, js):
+    """Befund 4 (08.12.2026): eine leere Karte wurde als "Eingang reicht"
+    gelesen. Fehlender Eingang scheitert beim Knoten der Gegenstelle und
+    erreicht diesen nie."""
+    karte = html[html.index('id="lk-verpasst"'):]
+    karte = karte[:karte.index("</div>\n\n")]
+    assert 'data-i18n="vp_eingang"' in karte
+    for zeile in js.splitlines():
+        if zeile.strip().startswith("vp_eingang:"):
+            assert "empfangbar" in zeile or "receivable" in zeile, zeile
+
+
+_EREIGNIS_VORSPANN = """
+const t = (k) => k;
+const zahl = (x) => String(x);
+const datumZeit = () => "Z";
+function htlcWeg() { return ["ht_weg_weiter", {}]; }
+function htlcGrund() { return { art: "" }; }
+function htlcGrundText() { return "grund"; }
+"""
+
+
+def test_nur_eine_durchgegangene_weiterleitung_traegt_eine_gebuehr(js):
+    """Befund 6 (09.12.2026): neben "weiter hinten gescheitert" stand
+    "Gebuehr 1" -- eine Gebuehr, die nie verdient wurde. Die Frage aus dem
+    Betrieb war, ob das ein Fehler der Anwendung sei."""
+    import json
+    zeilen = [{"art": art, "richtung": "weiter", "betrag": 20000, "gebuehr": 1,
+               "zeit_ms": 1}
+              for art in ("weiterleiten", "erledigt", "fehl", "link_fehl")]
+    gebuehren = _funktionen_ausfuehren(
+        js, ["htlcEreignisZeile"],
+        f"{json.dumps(zeilen)}.map((e) => htlcEreignisZeile(e)[4][0])",
+        vorspann=_EREIGNIS_VORSPANN)
+    assert gebuehren == ["—", "1", "—", "—"]
+    block = _ohne_js_kommentare(_block(js, "async function durchgangLaden("))
+    assert "map(htlcEreignisZeile)" in block

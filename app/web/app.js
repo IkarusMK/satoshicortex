@@ -109,7 +109,10 @@ const I18N = {
     lk_onchain: "On-Chain",
     lk_kanal_hier: "In Kanälen, auf deiner Seite",
     lk_kanal_frei: "Davon wirklich ausgebbar",
-    lk_kanal_drueben: "Auf der Gegenseite (= dein Empfangsraum)",
+    lk_kanal_drueben: "Auf der Gegenseite",
+    lk_kanal_empfangbar: "Davon wirklich empfangbar",
+    lk_aufbau: "Kanal im Aufbau",
+    lk_aufbau_d: "Ein Kanal wartet noch auf die Bestätigungen seiner Eröffnung. Das Geld darin gehört dir: Es steht hier, bis die Eröffnung so viele Blöcke tief steht, wie die beiden Knoten verlangen — meist ein paar —, und danach unter „Auf deiner Seite“.",
     gh_kette: "On-Chain",
     gh_kette_frei: "Ausgebbar",
     gh_blitz: "Lightning · in deinen Kanälen",
@@ -123,6 +126,7 @@ const I18N = {
     wb_blitz_titel: "Lightning",
     wb_blitz_d: "Rechnungen (lnbc…) über deine Kanäle. Sie gehen in Sekunden durch und kosten einen Bruchteil. Empfangen kannst du, was auf der Gegenseite deiner Kanäle Platz hat – zahlen, was auf deiner Seite liegt.",
     lk_reserve: "{n} sat davon sind Kanalreserve und lassen sich nicht ausgeben. Jeder Kanal hält auf beiden Seiten ein Prozent seiner Kapazität zurück — das ist das Pfand, das einen Betrugsversuch teuer macht. Bei kleinen Kanälen fällt es ins Gewicht.",
+    lk_reserve_drueben: "Auf der Gegenseite gilt dasselbe: {n} sat sind die Reserve deiner Gegenstellen. Diesen Teil können sie nicht senden — über ihn kann niemand an dich zahlen.",
     lk_kanaele_titel: "Kanäle",
     lk_kanaele_d: "Der Balken ist die eigentliche Aussage: liegt alles auf einer Seite, leitet der Kanal in eine Richtung nichts mehr weiter. Links dein Anteil, rechts der der Gegenstelle.",
     lk_erreichbar_titel: "Anteil der Zeit, in der deine Gegenstelle dich erreichen konnte — seit {seit}. LND führt das je Kanal mit.",
@@ -150,7 +154,7 @@ const I18N = {
     lu_hier: "Auf deiner Seite",
     lu_ausgebbar: "davon {n} sat ausgebbar",
     lu_drueben: "Auf der Gegenseite",
-    lu_empfangsraum: "dein Empfangsraum",
+    lu_empfangbar: "davon {n} sat empfangbar",
     lu_ertrag: "Netto, letzte 30 Tage",
     lu_ertrag_d: "+{ein} eingenommen · −{aus} Kosten",
     lu_oeffnen: "Kanal öffnen",
@@ -184,7 +188,8 @@ const I18N = {
     kz_hier: "Auf deiner Seite",
     kz_ausgebbar: "davon ausgebbar",
     kz_drueben: "Gegenseite",
-    kz_reserve: "Reserve",
+    kz_empfangbar: "davon empfangbar",
+    kz_reserve: "Deine Reserve",
     kz_alter: "Offen seit",
     kz_tage: "{n} Tagen",
     kz_eroeffnet: "Eröffnet von",
@@ -251,6 +256,7 @@ const I18N = {
     vp_lead: "Weiterleitungen, die an deiner Seite gescheitert sind: Jemand hätte gezahlt, aber dein Kanal konnte es nicht tragen. Gezählt beim Kanal, über den die Zahlung hinausgehen sollte. Steht ein Kanal hier oft, ist er auf deiner Seite zu leer oder zu klein.",
     vp_60: "60 Tage",
     vp_proben: "Darin stecken auch Proben: Andere Knoten prüfen mit Testzahlungen, ob ein Weg trägt, und scheitern an einem leeren Kanal genauso. Wie viel davon echtes Geld war, sagt LND nicht. Die Zahlen zeigen, wo Bedarf ist – nicht, was dir sicher entgangen ist.",
+    vp_eingang: "Was diese Karte nicht sieht: Zahlungen, die schon bei der Gegenstelle scheitern, etwa weil auf ihrer Seite zu wenig liegt. Die erreichen deinen Knoten nie. Eine leere Karte heißt also nicht, dass genug hereinkommen kann. Was hereinkommen kann, steht in der Wallet bei „Auf der Gegenseite“ — liegt dort Reserve, darunter als „Davon wirklich empfangbar“.",
     vp_keine: "Im Zeitraum ist keine Weiterleitung an deiner Seite gescheitert.",
     vp_gebuehr: "Gebühr, die angeboten war",
     vp_betrag: "Betrag, der nicht durchging",
@@ -1191,7 +1197,7 @@ const I18N = {
     rechnung_nicht_offen: "Diese Rechnung ist nicht mehr offen. Zurückziehen lässt sie sich nur, solange niemand sie bezahlt hat und sie kein Geld festhält.",
     rechnung_nicht_storniert: "Die Rechnung ließ sich nicht zurückziehen: {einzelheit}",
     rq_fehler: "Deine Rechnungen ließen sich gerade nicht abrufen.",
-    rq_kein_raum: "Dir kann über Lightning gerade niemand zahlen: auf der Gegenseite deiner Kanäle liegt nichts. Empfangen kannst du nur, was dort liegt — also erst, wenn du einen Kanal hast und über ihn etwas bezahlt oder eingehende Liquidität besorgt hast.",
+    rq_kein_raum: "Dir kann über Lightning gerade niemand zahlen: auf der Gegenseite deiner Kanäle liegt nichts, oder nicht mehr als die Reserve, die jede Gegenstelle halten muss. Empfangen kannst du nur, was dort darüber hinaus liegt — also erst, wenn du einen Kanal hast und über ihn etwas bezahlt oder eingehende Liquidität besorgt hast.",
     rq_qr_zu_lang: "Diese Rechnung ist zu lang für einen QR-Code. Kopiere sie stattdessen.",
     rechnung_nicht_erstellt: "Die Rechnung ließ sich nicht erstellen: {einzelheit}",
     ez_qr_d: "Mit der Wallet-App scannen. Im Code steht dieselbe Adresse wie darunter — vergleiche nach dem Scannen trotzdem Anfang und Ende.",
@@ -1484,9 +1490,9 @@ const I18N = {
     us_titel: "Zwischen deinen Kanälen umschichten",
     us_lead: "Liegt in einem Kanal alles auf deiner Seite und im anderen nichts, kannst du zwar noch zahlen, aber nicht mehr empfangen — oder umgekehrt. Umschichten schiebt Liquidität dorthin, wo sie fehlt: eine Zahlung an dich selbst, raus durch den einen Kanal, zurück herein über den anderen. Das Geld bleibt die ganze Zeit deins, es wechselt nur die Seite. Verloren gehen kann nur die Gebühr für den Rundweg.",
     us_von: "Hinaus durch",
-    us_von_d: "Dieser Kanal wird leerer. Daneben steht, was gerade hinausgehen kann.",
+    us_von_d: "Dieser Kanal wird leerer. Daneben steht, was gerade hinausgehen kann. Was hinausgeht, liegt danach bei dieser Gegenstelle — zurückschicken kann sie davon nur, was über ihre Reserve hinausgeht.",
     us_nach: "Zurück herein über",
-    us_nach_d: "Über diese Gegenstelle kommt es zurück — der Kanal wird voller. Daneben steht, was drüben liegt.",
+    us_nach_d: "Über diese Gegenstelle kommt es zurück — der Kanal wird voller. Daneben steht, was sie wirklich senden kann: was drüben liegt, ohne ihre Reserve.",
     us_betrag: "Betrag (sat)",
     us_betrag_d: "Kleine Beträge finden eher einen Weg als große. Bei einem Fehlschlag lohnt es sich, die Hälfte zu nehmen.",
     us_los: "Umschichten",
@@ -1622,9 +1628,10 @@ const I18N = {
     ko_pruefen: "Nachrechnen",
     ko_oeffnen: "Kanal öffnen",
     ko_gebraucht: "Gebraucht wird",
-    ko_guthaben: "Auf der Wallet",
+    ko_guthaben: "Auf der Wallet, bestätigt",
     ko_reicht: "Das reicht. Nach dem Öffnen dauert es ein paar Bestätigungen, bis der Kanal nutzbar ist.",
     ko_fehlt: "Es fehlen {n} sat. Zahl erst On-Chain ein — unter „Wallet“ steht deine Einzahladresse.",
+    ko_wartet: "Das Geld ist schon da, aber noch nicht bestätigt — meist das Wechselgeld deiner letzten Kanaleröffnung oder Sendung. Geöffnet wird nur mit bestätigtem Guthaben. Es reicht, sobald es in einem Block steht, meist mit dem nächsten; dann noch einmal „Nachrechnen“. Einzahlen musst du nichts.",
     ko_erst_pruefen: "Erst nachrechnen. Der Knopf geht auf, wenn das Guthaben reicht.",
     ko_laeuft: "Wird geöffnet — über Tor kann das eine halbe Minute dauern.",
     kanal_gegenstelle_zu_klein: "Die Gegenstelle hat den Kanal abgelehnt: Er ist ihr zu klein. Sie nimmt Kanäle erst ab {mindest_sat} sat an. Es wurde nichts gesendet, dein Guthaben ist unverändert.",
@@ -1844,7 +1851,10 @@ const I18N = {
     lk_onchain: "On-chain",
     lk_kanal_hier: "In channels, your side",
     lk_kanal_frei: "Of that, actually spendable",
-    lk_kanal_drueben: "On the far side (= your inbound room)",
+    lk_kanal_drueben: "On the far side",
+    lk_kanal_empfangbar: "Of that, actually receivable",
+    lk_aufbau: "Channel opening",
+    lk_aufbau_d: "A channel is still waiting for its opening to be confirmed. The money in it is yours: it shows here until the opening is as many blocks deep as both nodes require — usually a few — and after that under “Your side”.",
     gh_kette: "On-chain",
     gh_kette_frei: "Spendable",
     gh_blitz: "Lightning · in your channels",
@@ -1858,6 +1868,7 @@ const I18N = {
     wb_blitz_titel: "Lightning",
     wb_blitz_d: "Invoices (lnbc…) over your channels. They go through in seconds and cost a fraction. You can receive what fits on the far side of your channels – and pay with what sits on your side.",
     lk_reserve: "{n} sat of that is channel reserve and cannot be spent. Every channel holds back one percent of its capacity on both sides — that is the stake that makes cheating expensive. On small channels it matters.",
+    lk_reserve_drueben: "The same holds on the far side: {n} sat are your peers' reserve. They cannot send that part — nobody can pay you through it.",
     lk_kanaele_titel: "Channels",
     lk_kanaele_d: "The bar is the real statement: with everything on one side, the channel forwards nothing in one direction. Your share on the left, the peer's on the right.",
     lk_erreichbar_titel: "Share of the time your peer could reach you — since {seit}. LND keeps this per channel.",
@@ -1885,7 +1896,7 @@ const I18N = {
     lu_hier: "On your side",
     lu_ausgebbar: "{n} sat of it spendable",
     lu_drueben: "On the far side",
-    lu_empfangsraum: "your inbound room",
+    lu_empfangbar: "{n} sat of it receivable",
     lu_ertrag: "Net, last 30 days",
     lu_ertrag_d: "+{ein} earned · −{aus} costs",
     lu_oeffnen: "Open channel",
@@ -1919,7 +1930,8 @@ const I18N = {
     kz_hier: "On your side",
     kz_ausgebbar: "of it spendable",
     kz_drueben: "Far side",
-    kz_reserve: "Reserve",
+    kz_empfangbar: "of it receivable",
+    kz_reserve: "Your reserve",
     kz_alter: "Open for",
     kz_tage: "{n} days",
     kz_eroeffnet: "Opened by",
@@ -1986,6 +1998,7 @@ const I18N = {
     vp_lead: "Forwards that failed on your side: someone would have paid, but your channel couldn't carry it. Counted for the channel the payment was meant to leave through. A channel that shows up here a lot is too empty on your side, or too small.",
     vp_60: "60 days",
     vp_proben: "This includes probes: other nodes test with fake payments whether a route holds, and they fail on an empty channel just the same. LND does not say how much of it was real money. The numbers show where there is demand – not what you surely missed.",
+    vp_eingang: "What this card cannot see: payments that already fail at your peer, for example because there is too little on their side. They never reach your node. So an empty card does not mean enough can come in. What can come in is in the wallet under “On the far side” — where reserve sits there, below it as “Of that, actually receivable”.",
     vp_keine: "No forward failed on your side in this period.",
     vp_gebuehr: "Fee that was on offer",
     vp_betrag: "Amount that didn't get through",
@@ -2924,7 +2937,7 @@ const I18N = {
     rechnung_nicht_offen: "This invoice is no longer open. It can only be withdrawn while nobody has paid it and it is not holding any money.",
     rechnung_nicht_storniert: "The invoice could not be withdrawn: {einzelheit}",
     rq_fehler: "Your invoices could not be fetched just now.",
-    rq_kein_raum: "Nobody can pay you over Lightning right now: there is nothing on the far side of your channels. You can only receive what sits there — so first you need a channel, and then either pay something through it or obtain inbound liquidity.",
+    rq_kein_raum: "Nobody can pay you over Lightning right now: there is nothing on the far side of your channels, or no more than the reserve every peer has to keep. You can only receive what sits there beyond it — so first you need a channel, and then either pay something through it or obtain inbound liquidity.",
     rq_qr_zu_lang: "This invoice is too long for a QR code. Copy it instead.",
     rechnung_nicht_erstellt: "The invoice could not be created: {einzelheit}",
     ez_qr_d: "Scan with your wallet app. The code holds the same address as below — still compare its start and end after scanning.",
@@ -3217,9 +3230,9 @@ const I18N = {
     us_titel: "Move liquidity between your channels",
     us_lead: "If one channel holds everything on your side and the other nothing, you can still pay but no longer receive — or the other way round. Rebalancing pushes liquidity where it is missing: a payment to yourself, out through one channel and back in through the other. The money stays yours the whole time, it only changes sides. All you can lose is the fee for the round trip.",
     us_von: "Out through",
-    us_von_d: "This channel gets emptier. Next to it is what can currently go out.",
+    us_von_d: "This channel gets emptier. Next to it is what can currently go out. What goes out then sits with this peer — they can only send back what lies above their reserve.",
     us_nach: "Back in via",
-    us_nach_d: "It comes back through this peer — that channel gets fuller. Next to it is what sits on their side.",
+    us_nach_d: "It comes back through this peer — that channel gets fuller. Next to it is what they can actually send: what sits on their side, minus their reserve.",
     us_betrag: "Amount (sat)",
     us_betrag_d: "Small amounts find a route more easily than large ones. After a failure it is worth halving it.",
     us_los: "Rebalance",
@@ -3355,9 +3368,10 @@ const I18N = {
     ko_pruefen: "Work it out",
     ko_oeffnen: "Open channel",
     ko_gebraucht: "Needed",
-    ko_guthaben: "In the wallet",
+    ko_guthaben: "In the wallet, confirmed",
     ko_reicht: "That is enough. After opening it takes a few confirmations until the channel is usable.",
     ko_fehlt: "{n} sat short. Deposit on-chain first — your deposit address is under “Wallet”.",
+    ko_wartet: "The money is already there, but not confirmed yet — usually the change from your last channel opening or payment. A channel opens only with confirmed funds. It is enough as soon as it is in a block, usually the next one; then press “Work it out” again. There is nothing to deposit.",
     ko_erst_pruefen: "Work it out first. The button opens once the balance is enough.",
     ko_laeuft: "Opening — over Tor this can take half a minute.",
     kanal_gegenstelle_zu_klein: "The peer refused the channel: it is too small for them. They accept channels from {mindest_sat} sat. Nothing was sent, your balance is unchanged.",
@@ -7153,7 +7167,16 @@ function zeichneLnGuthaben(g) {
   if (unterwegs) kette.push([t("lk_unterwegs"), unterwegs]);
   const blitz = [[t("gh_blitz_hier"), g.kanal_hier]];
   if (g.kanal_reserve) blitz.push([t("lk_kanal_frei"), g.kanal_frei]);
+  // Ein Kanal, dessen Eroeffnung noch nicht genug Bestaetigungen hat. Aus
+  // dem Betrieb, 07.12.2026: bis dahin stand sein Geld in keiner Zahl, und
+  // es sah weg aus.
+  if (g.kanal_aufbau) blitz.push([t("lk_aufbau"), g.kanal_aufbau]);
   blitz.push([t("lk_kanal_drueben"), g.kanal_drueben]);
+  // Drueben gilt dieselbe Reserve wie hier (08.12.2026). Bis dahin stand
+  // die rohe Zahl als "dein Empfangsraum" da.
+  if (g.kanal_drueben_reserve) {
+    blitz.push([t("lk_kanal_empfangbar"), g.kanal_drueben_nutzbar]);
+  }
   const bloecke = document.createElement("div");
   bloecke.className = "gh-bloecke";
   bloecke.append(
@@ -7167,6 +7190,11 @@ function zeichneLnGuthaben(g) {
   if (g.kanal_reserve) {
     ziel.append(hinweis(t("lk_reserve", { n: zahl(g.kanal_reserve) }), ""));
   }
+  if (g.kanal_drueben_reserve) {
+    ziel.append(hinweis(t("lk_reserve_drueben",
+                          { n: zahl(g.kanal_drueben_reserve) }), ""));
+  }
+  if (g.kanal_aufbau) ziel.append(hinweis(t("lk_aufbau_d"), ""));
 }
 
 // Ein Block im Guthaben: in der Kopfzeile die Ueberschrift mit dem
@@ -7285,7 +7313,9 @@ function fuelleUmschichten(liste) {
 
     const b = document.createElement("option");
     b.value = k.kennung;
-    b.textContent = name + " · " + sats(k.drueben);
+    // Was die Gegenstelle wirklich senden kann -- ohne ihre Reserve. Wer
+    // die rohe Zahl als Betrag nahm, scheiterte genau daran (08.12.2026).
+    b.textContent = name + " · " + sats(k.drueben_nutzbar ?? k.drueben);
     nach.append(b);
   }
   if (vorherVon) von.value = vorherVon;
@@ -7726,6 +7756,9 @@ function kzStand(k) {
   gruppe.append(zeile(t("kz_hier"), sats(k.hier)));
   gruppe.append(zeile(t("kz_ausgebbar"), sats(k.verfuegbar)));
   gruppe.append(zeile(t("kz_drueben"), sats(k.drueben)));
+  if (k.reserve_drueben) {
+    gruppe.append(zeile(t("kz_empfangbar"), sats(k.drueben_nutzbar)));
+  }
   if (k.reserve) gruppe.append(zeile(t("kz_reserve"), sats(k.reserve)));
   const tage = kanalAlterTage(k);
   if (tage !== null) gruppe.append(zeile(t("kz_alter"), t("kz_tage", { n: zahl(tage) })));
@@ -8003,7 +8036,8 @@ function zeichneKanalUeberblick() {
     [t("lu_kapazitaet"), sats(summe("kapazitaet")),
      t("lu_kanaele", { aktiv: zahl(aktiv), still: zahl(liste.length - aktiv) })],
     [t("lu_hier"), sats(summe("hier")), t("lu_ausgebbar", { n: zahl(summe("verfuegbar")) })],
-    [t("lu_drueben"), sats(summe("drueben")), t("lu_empfangsraum")],
+    [t("lu_drueben"), sats(summe("drueben")),
+     t("lu_empfangbar", { n: zahl(summe("drueben_nutzbar")) })],
     [t("lu_ertrag"), ertrag ? vorzeichen(ertrag.netto_sat) + " sat" : "—",
      ertrag ? t("lu_ertrag_d", { ein: zahl(ertrag.eingenommen_sat),
                                  aus: zahl(ertrag.kosten_sat) }) : ""],
@@ -11078,7 +11112,10 @@ function zeichneRechnungen(d) {
   const ziel = $("#rq-liste");
   ziel.textContent = "";
   // Ohne Empfangsraum kann niemand zahlen -- das gehoert VOR die Eingabe.
-  const raum = LETZTES_GUTHABEN ? (LETZTES_GUTHABEN.kanal_drueben || 0) : 0;
+  // Was wirklich hereinkommen kann, ohne die Reserve der Gegenstellen
+  // (08.12.2026). Fehlt die Kanalliste, bleibt die rohe Zahl.
+  const g = LETZTES_GUTHABEN || {};
+  const raum = g.kanal_drueben_nutzbar ?? g.kanal_drueben ?? 0;
   const kasten = $("#rq-kein-raum");
   kasten.textContent = raum ? "" : t("rq_kein_raum");
   kasten.classList.toggle("hidden", !!raum);
@@ -11273,6 +11310,11 @@ function zeichneLightningKurz(d) {
     kennzahl(geld, "unbestaetigt", t("lk_unterwegs"), zahl(unbestaetigt) + " sat");
   }
   kennzahl(geld, "kanal", t("lk_kanal_hier"), zahl(g.kanal_hier || 0) + " sat");
+  // Bis er genug Bestaetigungen hat, steht ein frisch eroeffneter Kanal
+  // weder on-chain noch "auf deiner Seite" (07.12.2026).
+  if (g.kanal_aufbau) {
+    kennzahl(geld, "aufbau", t("lk_aufbau"), zahl(g.kanal_aufbau) + " sat");
+  }
   kennzahl(geld, "drueben", t("lk_kanal_drueben"), zahl(g.kanal_drueben || 0) + " sat");
   raeumeAuf(geld);
 }
@@ -13180,21 +13222,36 @@ async function durchgangLaden() {
   liste.append(hinweis(t("ht_liste_titel"), ""));
   liste.append(htlcTabelle(["ht_sp_zeit", "ht_sp_richtung", "ht_sp_ergebnis",
                             "ht_sp_betrag", "ht_sp_gebuehr", "ht_sp_weg"],
-    ereignisse.slice(0, 25).map((e) => {
-      const [weg, werte] = htlcWeg(e);
-      const probe = htlcGrund(e.grund, e.richtung).art === "ok";
-      const ergebnis = e.art === "link_fehl"
-        ? t("ht_a_link_fehl", { grund: htlcGrundText(e.grund, e.richtung) })
-        : t("ht_a_" + e.art);
-      const farbe = e.art === "erledigt" || probe ? " ok"
-        : e.art === "link_fehl" ? " bad" : "";
-      return [[datumZeit(e.zeit_ms), ""],
-              [t("ht_r_" + e.richtung), ""],
-              [ergebnis, "text" + farbe],
-              [e.betrag ? zahl(e.betrag) : "—", "zahl"],
-              [e.gebuehr && e.richtung === "weiter" ? zahl(e.gebuehr) : "—", "zahl"],
-              [t(weg, werte), "text"]];
-    })));
+    ereignisse.slice(0, 25).map(htlcEreignisZeile)));
+}
+
+// Eine Zeile der Ereignisliste: Zeit, Richtung, Ergebnis, Betrag, Gebuehr,
+// Weg.
+//
+// DIE GEBUEHR NUR, WO SIE VERDIENT IST. Aus dem Betrieb, 09.12.2026: neben
+// "weiter hinten gescheitert" stand "Gebuehr 1", und die Frage war, ob das
+// ein Fehler der Anwendung sei. Die Einordnung stimmte -- LND meldet mit
+// forward_fail_event eine Weiterleitung, die "down the line" gescheitert ist
+// (htlcswitch/htlcnotifier.go) --, die Zahl nicht: eine gescheiterte oder
+// noch laufende Weiterleitung bringt nichts. Die Gebuehr, die angeboten war,
+// zaehlt die Karte "Verpasste Weiterleitungen", und nur dort, wo es an
+// deiner Seite lag. In den Ertrag floss die Zahl nie; der kommt aus LNDs
+// Liste der abgeschlossenen Weiterleitungen.
+function htlcEreignisZeile(e) {
+  const [weg, werte] = htlcWeg(e);
+  const probe = htlcGrund(e.grund, e.richtung).art === "ok";
+  const ergebnis = e.art === "link_fehl"
+    ? t("ht_a_link_fehl", { grund: htlcGrundText(e.grund, e.richtung) })
+    : t("ht_a_" + e.art);
+  const farbe = e.art === "erledigt" || probe ? " ok"
+    : e.art === "link_fehl" ? " bad" : "";
+  const verdient = e.art === "erledigt" && e.richtung === "weiter" && e.gebuehr;
+  return [[datumZeit(e.zeit_ms), ""],
+          [t("ht_r_" + e.richtung), ""],
+          [ergebnis, "text" + farbe],
+          [e.betrag ? zahl(e.betrag) : "—", "zahl"],
+          [verdient ? zahl(e.gebuehr) : "—", "zahl"],
+          [t(weg, werte), "text"]];
 }
 
 async function wachtuermeLaden() {
@@ -13457,9 +13514,19 @@ async function kanalPruefen() {
     }
     kasten.append(zeile(t("ko_gebraucht"), sats(d.gebraucht_sat)));
     kasten.append(zeile(t("ko_guthaben"), sats(d.guthaben_sat)));
+    // DER BEFUND VOM 07.12.2026: der zweite Kanal aus derselben Einzahlung,
+    // und hier stand "es fehlen ..., zahl erst ein". Das Geld lag als
+    // Wechselgeld der ersten Eroeffnung schon in der Wallet, nur noch in
+    // keinem Block. Das Unbestaetigte steht jetzt dabei, und wenn es reicht,
+    // heisst der Rat warten, nicht einzahlen.
+    if (d.unbestaetigt_sat) {
+      kasten.append(zeile(t("lk_unterwegs"), sats(d.unbestaetigt_sat)));
+    }
+    const warten = !d.reicht && d.wartet_auf_bestaetigung;
     kasten.append(hinweis(d.reicht ? t("ko_reicht")
-                                   : t("ko_fehlt", { n: zahl(d.fehlt_sat) }),
-                          d.reicht ? "ok" : "bad"));
+                          : warten ? t("ko_wartet")
+                          : t("ko_fehlt", { n: zahl(d.fehlt_sat) }),
+                          d.reicht ? "ok" : warten ? "warn" : "bad"));
     // Kein Riegel, eine Warnung mit Begruendung. Die Entscheidung gehoert
     // dem Betreiber -- aber er soll sie kennen, bevor Geld drin liegt.
     if (d.knapp) {
