@@ -2005,8 +2005,11 @@ def _umschichten_ausfuehren(js, antworten, aufruf, von="1", nach="bb"):
     gefragt, geschickt, knopfVerlauf, geladen }));
 })();
 """)
-    lauf = subprocess.run([node, "-e", programm], capture_output=True,
-                          text=True)
+    # Ueber die Standardeingabe, nicht mit -e: das Programm traegt die ganze
+    # Texttabelle, und Linux erlaubt je Argument nur 128 KB (MAX_ARG_STRLEN).
+    # Auf dem Mac lief es, in der CI nicht (17.12.2026).
+    lauf = subprocess.run([node, "-"], input=programm, capture_output=True,
+                          text=True, encoding="utf-8")
     assert lauf.returncode == 0, lauf.stderr
     return json.loads(lauf.stdout)
 
