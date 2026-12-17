@@ -4,7 +4,11 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.11.0] — 2026-12-17
+
+Rebalancing gets enough time, says where it got stuck and lets you set what it
+may cost. Two channels to the same peer now cost the same. Only the application
+image changes: nothing to do after the update.
 
 ### Improved: rebalancing searches long enough, and says where it got stuck
 
