@@ -674,14 +674,11 @@ def _rechnung_gelesen(monkeypatch):
 @pytest.mark.parametrize("pfad,rumpf,ziel,vorher", [
     ("/api/lightning/rechnung/zahlen", {"rechnung": "lnbcrt1x"}, "zahle",
      _rechnung_gelesen),
-    ("/api/lightning/umschichten",
-     {"von": "123", "nach": KENNUNG, "betrag": 10_000}, "umschichten",
-     lambda mp: mp.setattr(lnd, "kanaele", lambda *a, **k: [])),
     ("/api/lightning/kanal/schliessen", {"punkt": PUNKT, "erzwingen": True},
      "kanal_schliessen", None),
     ("/api/lightning/senden/nachbessern", {"txid": "ab" * 32, "ausgang": 1},
      "gebuehr_erhoehen", None),
-], ids=["zahlen", "umschichten", "schliessen", "nachbessern"])
+], ids=["zahlen", "schliessen", "nachbessern"])
 def test_jeder_geldweg_laeuft_nur_einmal_zugleich(roh, lnd_da, monkeypatch,
                                                   pfad, rumpf, ziel, vorher):
     _sendebereit(roh, lnd_da, monkeypatch)
@@ -693,6 +690,32 @@ def test_jeder_geldweg_laeuft_nur_einmal_zugleich(roh, lnd_da, monkeypatch,
     assert b.json()["detail"]["meldung"] == "vorgang_laeuft_schon"
     assert len(aufrufe) == 1
     assert a.status_code == 400, a.text
+
+
+def test_umgeschichtet_wird_nur_einmal_zugleich(roh, lnd_da, monkeypatch):
+    """Seit dem 17.12.2026 antwortet das Umschichten sofort und sucht im
+    Hintergrund weiter. Die Sperre muss deshalb laenger halten als die
+    Anfrage -- sonst liefen zwei Rundwege, und beide kosten Gebuehr."""
+    _sendebereit(roh, lnd_da, monkeypatch)
+    monkeypatch.setattr(lnd, "kanaele", lambda *a, **k: [])
+    weiter, dabei, aufrufe = threading.Event(), threading.Event(), []
+
+    def langsam(*a, **k):
+        aufrufe.append(1)
+        dabei.set()
+        assert weiter.wait(10)
+        raise lnd.LndFehler("nur ein Versuch")
+    monkeypatch.setattr(lnd, "umschichten", langsam)
+    rumpf = {"von": "123", "nach": KENNUNG, "betrag": 10_000,
+             "konto_passwort": KONTO_PW}
+    a = roh.post("/api/lightning/umschichten", json=rumpf)
+    assert a.status_code == 200, a.text
+    assert dabei.wait(10)
+    b = roh.post("/api/lightning/umschichten", json=rumpf)
+    weiter.set()
+    assert b.status_code == 409, b.text
+    assert b.json()["detail"]["meldung"] == "vorgang_laeuft_schon"
+    assert len(aufrufe) == 1
 
 
 def test_nach_dem_ersten_senden_geht_das_naechste_wieder(roh, lnd_da,

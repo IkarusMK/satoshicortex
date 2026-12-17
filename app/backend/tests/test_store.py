@@ -636,6 +636,32 @@ def test_die_htlc_tabelle_wird_ueberhaupt_aufgeraeumt():
     rest = quelle[stelle:]
     block = rest[:rest.index("\n    def ")]
     assert "auswertung.htlc_aufraeumen()" in block
+    # Seit dem 17.12.2026 gehoeren die Umschicht-Versuche zu diesen Zeilen.
+    assert "auswertung.umschicht_aufraeumen()" in block
+
+
+def _versuch(nummer, von_ms, bis_ms, rein="222"):
+    return {"versuch": f"ab:{nummer}", "von_ms": von_ms, "bis_ms": bis_ms,
+            "raus_kanal": "111", "rein_kanal": rein, "betrag": 10_000}
+
+
+def test_umschicht_versuche_bleiben_stehen_und_zaehlen_einmal(ablage):
+    ablage.umschicht_merken([_versuch(1, 1_000, 3_000), _versuch(2, 4_000, 5_000)])
+    ablage.umschicht_merken([_versuch(1, 1_000, 3_000)])
+    assert ablage.umschicht_versuche() == [
+        {"raus_kanal": "111", "rein_kanal": "222", "von_ms": 1_000,
+         "bis_ms": 3_000, "betrag": 10_000},
+        {"raus_kanal": "111", "rein_kanal": "222", "von_ms": 4_000,
+         "bis_ms": 5_000, "betrag": 10_000}]
+    assert len(ablage.umschicht_versuche(4_500)) == 1
+
+
+def test_alte_umschicht_versuche_werden_aufgeraeumt(ablage):
+    jetzt_ms = int(time.time() * 1000)
+    ablage.umschicht_merken([_versuch(1, 1_000, 3_000),
+                             _versuch(2, jetzt_ms - 5_000, jetzt_ms)])
+    assert ablage.umschicht_aufraeumen(0) == 1
+    assert len(ablage.umschicht_versuche()) == 1
 
 
 def test_kein_aufraeumer_leert_bei_null_tagen_die_ganze_tabelle(ablage):

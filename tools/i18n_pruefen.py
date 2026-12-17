@@ -81,9 +81,12 @@ ZUSAMMENGESETZT = {
     # cluster.wartelage. Befund vom 24.09.2026.
     # Warum ein Umschichten scheiterte -- ein Satz je Grund aus LNDs
     # router.swagger.json. Befund vom 24.09.2026.
-    "t(grundSchluessel)": [
+    "t(US_GRUENDE[grund])": [
         "us_grund_zeit", "us_grund_weg", "us_grund_guthaben",
         "us_grund_rechnung", "us_grund_abgebrochen", "us_grund_sonst"],
+    't("us_st_" + s, { ...namen, n: zahl(d.gehangen[s]) })': [
+        "us_st_bei_dir", "us_st_ab_von", "us_st_unterwegs",
+        "us_st_vor_nach", "us_st_bei_nach"],
     "t(WARTE_TEXTE[w.lage], werte)": [
         "nb_haengt", "nb_reicht", "nb_frisch", "nb_nicht_im_mempool",
         "nb_keine_schaetzung", "nb_unklar"],

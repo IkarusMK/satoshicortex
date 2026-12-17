@@ -1922,15 +1922,300 @@ def test_die_grenze_wird_vor_dem_versuch_geprueft(js):
         'api("/lightning/umschichten"'), "erst pruefen, dann losschicken"
 
 
-def test_ohne_antwort_sieht_die_app_selbst_nach(js):
-    block = _block(js, "async function umschichten(")
-    fang = block[block.index("catch (e)"):]
-    assert 'd.meldung === "umschichten_unklar"' in fang
-    assert "umschichtenVerfolgen(d.kennung)" in fang
-    # Waehrend nachgesehen wird, bleibt der Knopf zu.
-    zweig = fang[fang.index('d.meldung === "umschichten_unklar"'):]
-    zweig = zweig[:zweig.index("}")]
-    assert "wiederFrei = false" in zweig
+# Seit dem 17.12.2026 laeuft die Suche auf dem Server weiter, und die
+# Oberflaeche sieht ihr zu. Was sie dabei tut, wird hier AUSGEFUEHRT: eine
+# Textsuche saehe nicht, ob der Knopf zur falschen Zeit wieder aufgeht.
+
+_UMSCHICHTEN_DOM = """
+const texte = %(texte)s;
+const t = (k, w) => {
+  let s = texte[k] || k;
+  for (const [n, v] of Object.entries(w || {})) s = s.split("{" + n + "}").join(v);
+  return s;
+};
+const zahl = (n) => String(n);
+const felder = {};
+const feld = (id) => felder[id] = felder[id] || {
+  textContent: "", value: "", disabled: false, checked: false,
+  klassen: new Set(), checkValidity: () => true,
+  classList: { add(k) { felder[id].klassen.add(k); },
+               remove(k) { felder[id].klassen.delete(k); },
+               toggle(k, an) { an ? this.add(k) : this.remove(k); } } };
+const $ = feld;
+const FRIST_WARTEN_MS = 1, FRIST_GELD_MS = 1;
+const setTimeout = (f) => { f(); };
+let geladen = 0;
+const ladeLightningKanaele = () => { geladen += 1; };
+const mitPin = () => ({ pin: "x" });
+const umschichtenGrenze = () => null;
+const geldfehler = (e, m) => { m.textContent = e.detail ? e.detail.meldung : "?"; return true; };
+let KANAELE_LETZTE = [
+  { nummer: "1", kennung: "aa", gegenstelle: "Alpha" },
+  { nummer: "2", kennung: "bb", gegenstelle: "Beta" },
+  { nummer: "3", kennung: "bb", gegenstelle: "Beta" }];
+const antworten = %(antworten)s;
+const gefragt = [];
+const geschickt = [];
+const knopfVerlauf = [];
+async function api(pfad, methode, rumpf) {
+  gefragt.push((methode || "GET") + " " + pfad);
+  if (rumpf) geschickt.push(rumpf);
+  knopfVerlauf.push(feld("#us-los").disabled);
+  const a = antworten.shift();
+  // Beenden, nicht werfen: einen Fehler hielte die Oberflaeche fuer einen
+  // Abriss und fragte ohne Ende weiter.
+  if (a === undefined) {
+    console.error("zu oft gefragt: " + pfad);
+    process.exit(3);
+  }
+  if (a.fehler) throw a.fehler;
+  return a;
+}
+"""
+
+
+def _umschichten_ausfuehren(js, antworten, aufruf, von="1", nach="bb"):
+    """Die echten Funktionen gegen eine Attrappe des Servers laufen lassen."""
+    import json
+    import re
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node nicht vorhanden -- die CI prueft es trotzdem")
+    deutsch = js[:js.index("\n  en: {")]
+    texte = dict(re.findall(r'^    (\w+): "((?:[^"\\]|\\.)*)",$', deutsch, re.M))
+    anfang = js.index("async function umschichten() {")
+    ende = js.index("// Der letzte Stand der Kanaele -- fuers Pruefen")
+    programm = (_UMSCHICHTEN_DOM % {
+        "texte": json.dumps(texte), "antworten": json.dumps(antworten)}
+        + js[js.index("function usGebuehr() {"):
+             js.index("function zeigeGebuehrVorschlag() {")]
+        + js[anfang:ende]
+        + f'\nfeld("#us-von").value = {json.dumps(von)};'
+          f'feld("#us-nach").value = {json.dumps(nach)};'
+          'feld("#us-betrag").value = "20000"; feld("#us-pin").value = "1";\n'
+        + "(async () => { " + aufruf + """;
+  // umschichten() wartet nicht auf das Zusehen -- ein paar Runden drehen.
+  for (let i = 0; i < 200; i += 1) await null;
+  console.log(JSON.stringify({
+    meldung: feld("#us-meldung").textContent,
+    fertig: feld("#us-fertig").textContent,
+    gesperrt: feld("#us-los").disabled, pin: feld("#us-pin").value,
+    gefragt, geschickt, knopfVerlauf, geladen }));
+})();
+""")
+    lauf = subprocess.run([node, "-e", programm], capture_output=True,
+                          text=True)
+    assert lauf.returncode == 0, lauf.stderr
+    return json.loads(lauf.stdout)
+
+
+def _stand(lage, **mehr):
+    return {"lage": lage, "von": "1", "nach": "bb", "wunsch": 20_000,
+            "betrag": 20_000, "schritt": 1, "versuche": 0, "gehangen": {},
+            "kennung": "", "gebuehr": 0, "grund": "", "dauer_s": 3,
+            "her_s": None if lage == "sucht" else 0, **mehr}
+
+
+def test_der_suche_wird_zugesehen_bis_sie_fertig_ist(js):
+    d = _umschichten_ausfuehren(js, [
+        {"ok": True}, _stand("sucht"), _stand("sucht", versuche=4),
+        _stand("fertig", versuche=5, gebuehr=12)], "await umschichten()")
+    assert d["gefragt"] == ["POST /lightning/umschichten"] + [
+        "GET /lightning/umschichten/stand"] * 3
+    assert d["fertig"] == ("Umgeschichtet: 20000 sat, dazu 12 sat für den "
+                           "Rundweg.")
+    assert d["meldung"] == "" and d["pin"] == ""
+    assert d["geladen"] == 1, "die Kanalliste zeigt den neuen Stand"
+    # Zu von Anfang bis Ende, frei erst mit dem Ergebnis.
+    assert all(d["knopfVerlauf"]) and d["gesperrt"] is False
+
+
+def test_ohne_haekchen_bleibt_es_beim_eingegebenen_betrag(js, html):
+    """Entscheidung vom 17.12.2026: das Haekchen ist von Haus aus leer, und
+    das leere Gebuehrenfeld heisst "Vorschlag"."""
+    stelle = html.index('id="us-kleiner"')
+    feld = html[html.rindex("<input", 0, stelle):html.index(">", stelle)]
+    assert 'type="checkbox"' in feld and "checked" not in feld
+    d = _umschichten_ausfuehren(js, [{"ok": True}, _stand("fertig")],
+                                "await umschichten()")
+    [rumpf] = d["geschickt"]
+    assert rumpf["kleiner"] is False and rumpf["gebuehrengrenze"] is None
+
+
+@pytest.mark.parametrize("feld,erwartet", [("7", 7), ("0", 0)])
+def test_haekchen_und_hoechstgebuehr_gehen_mit(js, feld, erwartet):
+    """Die Null ist eine Ansage ("nur kostenlos"), keine Leere."""
+    d = _umschichten_ausfuehren(
+        js, [{"ok": True}, _stand("fertig")],
+        f'feld("#us-kleiner").checked = true; '
+        f'feld("#us-gebuehr").value = "{feld}"; await umschichten()')
+    [rumpf] = d["geschickt"]
+    assert rumpf["kleiner"] is True and rumpf["gebuehrengrenze"] == erwartet
+
+
+def test_eine_vertippte_hoechstgebuehr_gilt_nicht_als_leer(js):
+    """Der Browser gibt "5,5" oder "-3" im Zahlenfeld als leer heraus. Leer
+    heisst "Vorschlag" -- die getippte Grenze waere stumm verschwunden."""
+    d = _umschichten_ausfuehren(
+        js, [], 'feld("#us-gebuehr").checkValidity = () => false; '
+                'await umschichten()')
+    assert d["gefragt"] == [] and "ganze Zahl" in d["meldung"]
+    assert d["gesperrt"] is False
+
+
+def test_der_vorschlag_im_gebuehrenfeld_ist_der_des_servers(js):
+    """Im leeren Feld steht, was dann gilt. Rechnen zwei Stellen dasselbe
+    aus, muessen sie auch dasselbe sagen."""
+    from satcortex import lnd as lnd_modul
+    # 550 und 650 liegen genau auf der Haelfte: dort runden Python und
+    # JavaScript verschieden.
+    betraege = [1, 100, 500, 550, 650, 1_000, 12_345, 20_000, 1_000_000]
+    anteil = js[js.index("const US_GEBUEHR_ANTEIL"):]
+    d = _funktionen_ausfuehren(
+        js, ["usGebuehrVorschlag"],
+        f"{betraege}.map((b) => usGebuehrVorschlag(b))",
+        vorspann=anteil[:anteil.index("\n\n")])
+    assert d == [lnd_modul.gebuehrgrenze(b) for b in betraege]
+
+
+def test_mit_eigener_hoechstgebuehr_rechnet_die_grenze_mit_ihr(js):
+    """Die Gegenstelle nimmt Betrag PLUS Gebuehr an. Wer weniger Gebuehr
+    erlaubt, darf mehr schicken -- wer mehr erlaubt, weniger."""
+    d = _funktionen_ausfuehren(
+        js, ["umschichtenGrenze"],
+        '[null, 0, 2000].map((g) => umschichtenGrenze("1", g).wert)',
+        vorspann="""const zahl = String;
+        const KANAELE_LETZTE = [{ nummer: "1", kennung: "aa",
+          gegenstelle: "A", hinaus_hoechstens: 60000,
+          umschichten_hoechstens: 59405 }];""")
+    assert d == [59_405, 60_000, 58_000]
+
+
+def test_ein_teilbetrag_wird_nicht_als_der_ganze_ausgegeben(js):
+    d = _umschichten_ausfuehren(js, [
+        {"ok": True}, _stand("fertig", betrag=10_000, schritt=2, gebuehr=12)],
+        "await umschichten()")
+    assert "10000 von 20000 sat" in d["fertig"]
+
+
+def test_ein_fehlschlag_sagt_wie_oft_und_wo_es_hing(js):
+    """ROT vorher: "Es ließ sich kein Rundweg finden: FAILURE_REASON_TIMEOUT.
+    Das ist normal" -- beides falsch."""
+    d = _umschichten_ausfuehren(js, [
+        {"ok": True}, _stand(
+            "gescheitert", betrag=5_000, schritt=3, versuche=7,
+            grund="FAILURE_REASON_TIMEOUT",
+            gehangen={"vor_nach": 5, "ab_von": 1, "unterwegs": 1})],
+        "await umschichten()")
+    assert "FAILURE_REASON" not in d["meldung"]
+    assert "auch nicht mit 5000 sat" in d["meldung"]
+    assert "Die Zeit war um, bevor alle Wege probiert waren" in d["meldung"]
+    assert d["meldung"].endswith(
+        "7 Wege probiert. Es hing 1-mal gleich hinter Alpha, 1-mal unterwegs, "
+        "5-mal kurz vor Beta.")
+    assert d["gesperrt"] is False
+
+
+def test_ein_unbekannter_grund_wird_gezeigt_statt_verschluckt(js):
+    d = _umschichten_ausfuehren(js, [
+        {"ok": True}, _stand("gescheitert", grund="400: self-payments not allowed")],
+        "await umschichten()")
+    assert "LND meldet: 400: self-payments not allowed" in d["meldung"]
+
+
+def test_bleibt_der_ausgang_offen_sieht_die_app_selbst_nach(js):
+    """Befund vom 24.09.2026. Der Knopf bleibt zu, bis es feststeht."""
+    d = _umschichten_ausfuehren(js, [
+        {"ok": True}, _stand("unklar", kennung="cd"),
+        {"zustand": "unterwegs"},
+        {"zustand": "gescheitert", "grund": "FAILURE_REASON_NO_ROUTE"}],
+        "await umschichten()")
+    assert d["gefragt"][-1] == (
+        "GET /lightning/umschichten/abwarten?kennung=cd")
+    assert all(d["knopfVerlauf"]) and d["gesperrt"] is False
+    assert "keinen Rundweg" in d["meldung"]
+
+
+def test_nach_einem_neustart_des_servers_hilft_die_kennung_weiter(js):
+    """Der Server weiss nichts mehr, LND sucht fuer sich weiter."""
+    d = _umschichten_ausfuehren(js, [
+        {"ok": True}, _stand("sucht", kennung="cd"), {"lage": "keine"},
+        {"zustand": "angekommen", "betrag": 20_000, "gebuehr": 3}],
+        "await umschichten()")
+    assert d["gefragt"][-1].endswith("abwarten?kennung=cd")
+    assert "20000 sat" in d["fertig"]
+
+
+def test_ohne_kennung_bleibt_der_knopf_zu(js):
+    d = _umschichten_ausfuehren(js, [
+        {"ok": True}, _stand("sucht"), {"lage": "keine"}],
+        "await umschichten()")
+    assert d["gesperrt"] is True
+    assert "weiß nicht, wie es ausging" in d["meldung"]
+
+
+def test_ein_abriss_beim_zusehen_beendet_nichts(js):
+    d = _umschichten_ausfuehren(js, [
+        {"ok": True}, {"fehler": {"netzfehler": True}}, _stand("sucht"),
+        _stand("fertig", gebuehr=1)], "await umschichten()")
+    assert d["fertig"] and d["gesperrt"] is False
+
+
+def test_eine_laufende_suche_wird_beim_oeffnen_der_seite_aufgenommen(js):
+    d = _umschichten_ausfuehren(js, [
+        _stand("sucht"), _stand("sucht"), _stand("fertig", gebuehr=1)],
+        "await umschichtenNachsehen()")
+    assert d["fertig"] and "POST" not in " ".join(d["gefragt"])
+
+
+@pytest.mark.parametrize("her_s,gezeigt", [(60, True), (90_000, False)])
+def test_ein_altes_ergebnis_taucht_nicht_wieder_auf(js, her_s, gezeigt):
+    d = _umschichten_ausfuehren(js, [
+        _stand("fertig", gebuehr=1, her_s=her_s)],
+        "await umschichtenNachsehen()")
+    assert bool(d["fertig"]) is gezeigt and d["gesperrt"] is False
+
+
+def test_ein_alter_offener_ausgang_sperrt_nicht_fuer_immer(js):
+    """Beim Gegenlesen gefunden (17.12.2026): der Server merkt sich "unklar"
+    bis zum Neustart. Kennt LND die Zahlung nicht, waere der Knopf bei jedem
+    Oeffnen der Seite wieder zu gewesen."""
+    d = _umschichten_ausfuehren(js, [_stand("unklar", her_s=90_000)],
+                                "await umschichtenNachsehen()")
+    assert d["gesperrt"] is False and d["meldung"] == ""
+    frisch = _umschichten_ausfuehren(js, [_stand("unklar", her_s=60)] * 2,
+                                     "await umschichtenNachsehen()")
+    assert frisch["gesperrt"] is True and frisch["meldung"]
+
+
+def test_laeuft_schon_eine_suche_wird_ihr_zugesehen(js):
+    """Auf dem Telefon gestartet, am Rechner gedrueckt."""
+    d = _umschichten_ausfuehren(js, [
+        {"fehler": {"status": 409,
+                    "detail": {"meldung": "vorgang_laeuft_schon"}}},
+        _stand("sucht"), _stand("fertig", gebuehr=1)], "await umschichten()")
+    assert d["fertig"]
+
+
+def test_eine_absage_gibt_den_knopf_wieder_frei(js):
+    d = _umschichten_ausfuehren(js, [
+        {"fehler": {"status": 400, "detail": {"meldung": "pin_falsch"}}}],
+        "await umschichten()")
+    assert d["meldung"] == "pin_falsch" and d["gesperrt"] is False
+    assert d["pin"] == "1" and len(d["gefragt"]) == 1
+
+
+def test_zwei_kanaele_zum_selben_partner_werden_nicht_derselbe_genannt(js):
+    """Aus dem Betrieb, 17.12.2026: die Frage, ob sich zwei Kanaele zum
+    selben Partner gegeneinander ausgleichen lassen. "Derselbe Kanal" war
+    als Antwort falsch."""
+    d = _umschichten_ausfuehren(js, [], "await umschichten()", von="2")
+    assert "Beta" in d["meldung"] and "denselben Kanal" not in d["meldung"]
+    assert d["gefragt"] == []
+    einer = _umschichten_ausfuehren(js, [], "await umschichten()", nach="aa")
+    assert "denselben Kanal" in einer["meldung"]
 
 
 def test_der_knopf_geht_erst_bei_einem_ergebnis_wieder_auf(js):
@@ -1942,6 +2227,28 @@ def test_der_knopf_geht_erst_bei_einem_ergebnis_wieder_auf(js):
         zweig = block[block.index(zustand):]
         zweig = zweig[:zweig.index("return;")]
         assert "knopf.disabled = false" in zweig, zustand
+
+
+def test_jede_stelle_aus_dem_server_hat_einen_satz(js):
+    """Die Namen kommen aus rundweg.stelle. Fehlt einer hier, verschwindet
+    er aus der Aufzaehlung, ohne dass es jemand merkt."""
+    import inspect
+    import re
+    from satcortex import rundweg
+    stellen = set(re.findall(r'return "(\w+)"|else "(\w+)"',
+                             inspect.getsource(rundweg.stelle)))
+    namen = {x for paar in stellen for x in paar if x}
+    stelle = js.index("const US_STELLEN = [")
+    tabelle = js[stelle:js.index("];", stelle)]
+    assert namen == set(re.findall(r'"(\w+)"', tabelle))
+    for name in namen:
+        assert js.count(f"    us_st_{name}: ") == 2, name
+
+
+def test_ein_gemeinsamer_satz_wird_am_kanal_erklaert(js):
+    """Sonst stuende an einem leeren Kanal "viel auf deiner Seite"."""
+    block = _block(js, "function kzSteuerung(")
+    assert 'steuer.gemeinsam ? t("kz_gemeinsam")' in block
 
 
 def test_jeder_grund_von_lnd_hat_einen_satz(js):
@@ -5140,6 +5447,7 @@ def test_zurueck_herein_nennt_was_die_gegenstelle_senden_kann(js):
 })()""", vorspann="""
 const sats = (x) => String(x);
 function zeigeUmschichtenGrenze() {}
+        function umschichtenNachsehen() {}
 const neu = () => ({ kinder: [], value: "", textContent: "",
                      append(...k) { this.kinder.push(...k); },
                      classList: { toggle() {} } });

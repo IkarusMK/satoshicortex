@@ -23,13 +23,25 @@ den Stufengrenzen gibt es fuenf Prozentpunkte Spiel; und je Kanal wird
 hoechstens einmal pro Abstand geaendert. Andere Knoten nehmen zu haeufige
 Kanal-Updates ohnehin nicht an.
 
+ZWEI KANAELE ZUM SELBEN PARTNER, EIN PREIS. Aus dem Betrieb, 17.12.2026: zu
+einem Partner mit einem vollen Kanal kam ein zweiter, leerer dazu. Die
+Automatik haette den leeren auf Stufe 4 gesetzt, den vollen gelassen -- und
+damit beide teuer gemacht: wer bei uns durch will, rechnet unter mehreren
+Kanaelen zum selben Nachbarn mit dem TEUERSTEN, der den Betrag traegt
+(LND v0.21.8-beta, routing/unified_edges.go, getEdgeNetwork). Ueber welchen
+es dann laeuft, entscheiden wir selbst: BOLT 4 laesst die Wahl frei
+("Non-strict Forwarding"), und LND nimmt einen, der passt. Fuer das Netz ist es also EIN
+Weg, und er kann so viel, wie der vollste der Kanaele kann. Deshalb richtet
+sich die Stufe aller nach dem vollsten (vorbild). Die Summe waere falsch: ein
+voller kleiner und ein leerer grosser Kanal ergaeben zusammen "fast leer".
+
 Diese Datei fasst nichts an. Sie liefert Zahlen und ob gehandelt werden soll;
 das Setzen macht api.py ueber lnd.setze_gebuehren.
 """
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # Untergrenze je Stufe und Faktor auf das Netz-Mittel. Stufe = Stelle + 1.
 STUFEN = ((0.80, 0.5), (0.50, 1.0), (0.20, 1.5), (0.0, 3.0))
@@ -137,6 +149,50 @@ def wahl(eintrag: Dict[str, Any], alle_automatik: bool) -> Tuple[str, str]:
     return gebuehr, hoechst
 
 
+def geschwister(kanal: Dict[str, Any], kanaele: List[Dict[str, Any]],
+                eintraege: Dict[str, Dict[str, Any]],
+                alle_automatik: bool) -> List[Dict[str, Any]]:
+    """Die ANDEREN Kanaele zur selben Gegenstelle, deren Gebuehr die
+    Automatik fuehrt. Ein Kanal auf "fest" gehoert nicht dazu: sein Preis ist
+    entschieden, und niemand anders richtet sich nach ihm."""
+    kennung = kanal.get("kennung")
+    if not kennung:
+        return []
+    return [k for k in kanaele
+            if k.get("kennung") == kennung and k.get("punkt") != kanal.get("punkt")
+            and wahl(eintraege.get(k.get("punkt") or "") or {},
+                     alle_automatik)[0] == "automatik"]
+
+
+def vorbild(kanal: Dict[str, Any], kanaele: List[Dict[str, Any]],
+            mittel: Dict[str, Dict[str, Any]],
+            eintraege: Dict[str, Dict[str, Any]], alle_automatik: bool,
+            abstand_tage: int) -> Optional[Dict[str, Any]]:
+    """Wonach sich die Stufe richtet, wenn es mehrere Kanaele zur selben
+    Gegenstelle gibt: {anteil, stufe} des vollsten -- oder None, wenn dieser
+    Kanal fuer sich steht.
+
+    "stufe" ist dessen bisherige: das Spiel an den Grenzen muss fuer alle
+    dasselbe sein, sonst laegen sie knapp an der Grenze wieder auseinander.
+    Wer noch keine Messreihe hat, gibt nichts vor.
+
+    Die Eintraege muessen die von VOR dem Lauf sein. Sonst richtete sich der
+    zweite Kanal nach einer Stufe, die der erste eben erst bekommen hat.
+    """
+    andere = geschwister(kanal, kanaele, eintraege, alle_automatik)
+    if not andere:
+        return None
+    gemessen = [(float(mittel[n]["anteil"]), k.get("punkt") or "")
+                for k in [kanal, *andere]
+                for n in [k.get("nummer") or ""]
+                if messreihe_reicht(mittel.get(n), abstand_tage)]
+    if not gemessen:
+        return None
+    anteil, punkt = max(gemessen)
+    return {"anteil": anteil,
+            "stufe": (eintraege.get(punkt) or {}).get("stufe")}
+
+
 def eingang(anker_ppm: Optional[int], stufe_: int) -> Optional[int]:
     """Der eingehende Satz fuer diese Stufe: negativ in Stufe 4, sonst 0.
 
@@ -154,7 +210,8 @@ def planen(kanal: Dict[str, Any], mittel: Optional[Dict[str, Any]],
            anker_ppm: Optional[int], eintrag: Dict[str, Any],
            jetzt_ppm: Optional[int],
            jetzt_hoechstbetrag_sat: Optional[int],
-           jetzt_eingang_ppm: Optional[int] = None) -> Dict[str, Any]:
+           jetzt_eingang_ppm: Optional[int] = None,
+           vorbild_: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Was die Automatik fuer diesen Kanal setzen wuerde -- und ob.
 
     mittel ist der Durchschnitt ueber den Abstand ({anteil, verfuegbar});
@@ -164,10 +221,15 @@ def planen(kanal: Dict[str, Any], mittel: Optional[Dict[str, Any]],
     jetzt_eingang_ppm ist der geltende eingehende Satz (Gebuehrenbericht);
     None heisst unbekannt und wird wie "kein Rabatt" behandelt -- einen
     Rabatt von null muss man nicht setzen, einen fehlenden schon.
+
+    vorbild_ ist der vollste Kanal zur selben Gegenstelle (siehe vorbild):
+    Stufe, Satz und Rabatt richten sich dann nach ihm. Der Hoechstbetrag
+    nicht -- der sagt, was GENAU DIESER Kanal tragen kann.
     """
     anteil = float(mittel["anteil"]) if mittel else float(kanal.get("anteil_hier") or 0)
     verfuegbar = int(mittel["verfuegbar"]) if mittel else int(kanal.get("verfuegbar") or 0)
-    st = stufe(anteil, eintrag.get("stufe"))
+    st = (stufe(anteil, eintrag.get("stufe")) if vorbild_ is None
+          else stufe(vorbild_["anteil"], vorbild_["stufe"]))
     ppm = satz(anker_ppm, st) if anker_ppm is not None else None
     hb = hoechstbetrag(verfuegbar, int(kanal.get("kapazitaet") or 0),
                        kanal.get("hinaus_hoechstens"))
@@ -180,7 +242,7 @@ def planen(kanal: Dict[str, Any], mittel: Optional[Dict[str, Any]],
     rein_jetzt = int(jetzt_eingang_ppm or 0)
     eingang_handeln = rein is not None and abs(rein - rein_jetzt) >= ABSTAND_PPM
     return {"stufe": st, "satz_ppm": ppm, "hoechstbetrag_sat": hb,
-            "anteil": round(anteil, 3),
+            "anteil": round(anteil, 3), "gemeinsam": vorbild_ is not None,
             "gebuehr_handeln": gebuehr_handeln,
             "hoechstbetrag_handeln": hb_handeln,
             "eingang_ppm": rein, "eingang_handeln": eingang_handeln}

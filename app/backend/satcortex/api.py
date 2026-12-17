@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from fastapi import (APIRouter, Cookie, Depends, FastAPI, HTTPException,
                      Request, Response)
@@ -31,7 +31,7 @@ from . import (auth, beitrag, betriebslog, coinbase, dyndns, electrum,
                groessenbremse, kanalsteuerung, karte,
                kennzahlen, kurs, lnd, logs, mempoolstrom, merker,
                mining, nachrichten, netz, nodeconfig,
-               oidc, onion, pools, profiles, rpc, services, settings,
+               oidc, onion, pools, profiles, rpc, rundweg, services, settings,
                sicherung, state, storage, store, tempo, updates, webtls,
                zulauf)
 from . import adresse as adressabfrage, cluster as mempoolcluster
@@ -428,6 +428,9 @@ class Umschichtung(BaseModel):
     betrag: int = Field(0, ge=0, le=21_000_000 * 100_000_000)
     # Fehlt das Feld, gilt der Vorschlag -- siehe Rechnungswunsch.
     gebuehrengrenze: Optional[int] = Field(None, ge=0, le=100_000_000)
+    # Nach einem Fehlschlag auch Haelfte und Viertel probieren? Nur wenn es
+    # jemand ausdruecklich will (17.12.2026, siehe rundweg.py).
+    kleiner: bool = False
     pin: str = Field("", max_length=32)
     # Ersatz fuer die PIN, solange KEINE eingerichtet ist (Entscheidung des
     # Eigentuemers vom 15.11.2026): das Kontopasswort. Ist eine PIN da, zaehlt
@@ -5112,9 +5115,9 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         # Eigenes Umschichten (aus dem Betrieb, 29.09.2026): beide Enden bist
         # du. Ohne die Zahlungsliste bleibt es bei "von dir" und "an dich".
         versuche: List[Dict] = []
+        aelteste = min([z["zeit_ms"] for z in ereignisse + eigene],
+                       default=seit)
         if namen:
-            aelteste = min([z["zeit_ms"] for z in ereignisse + eigene],
-                           default=seit)
             try:
                 # Eine Stunde Vorlauf: der Versuch kann vor seiner Zeile
                 # angelegt worden sein.
@@ -5123,6 +5126,11 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             except (lnd.NichtErreichbar, lnd.LndFehler, lnd.Beschaeftigt,
                     OSError, ValueError):
                 versuche = []
+        # LND vergisst die gescheiterten Versuche, sobald die Zahlung zu Ende
+        # ist; was diese Anwendung losgeschickt hat, schrieb sie mit (Befund
+        # vom 17.12.2026). Das gilt auch, wenn LND gerade nicht antwortet.
+        versuche = versuche + auswertung.umschicht_versuche(
+            aelteste - lnd.UMSCHICHT_SPIELRAUM_MS)
 
         def einordnen(z: Dict) -> Dict:
             versuch = lnd.htlc_umschichten(z, versuche, jetzt)
@@ -5667,40 +5675,112 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         sondern weil eine uebernommene Sitzung sonst in Ruhe Gebuehren
         verbrennen koennte -- ein Umschichten nach dem anderen, jedes fuer
         sich unauffaellig.
+
+        Gesucht wird im HINTERGRUND (17.12.2026). Bis dahin blieb die Anfrage
+        offen, bis LND fertig war, und deshalb durfte LND nur eine Minute
+        suchen -- zu kurz: die Suche kam voran und wurde abgebrochen
+        (rundweg.py). Diese Antwort heisst nur "es geht los"; wie es steht und
+        wie es ausging, sagt /lightning/umschichten/stand.
         """
         freigabe_pruefen(wunsch.pin, wunsch.konto_passwort,
                         satcortex_sitzung)
         with einmalig("umschichten"):
             return _umschichten(wunsch)
 
+    # Der Stand der letzten Suche nach einem Rundweg. Er wird nie veraendert,
+    # sondern als Ganzes ersetzt: gelesen wird er aus anderen Faeden.
+    #
+    # Nur im Speicher. Startet die Anwendung mittendrin neu, sucht LND fuer
+    # sich weiter; der Browser hat dann noch die Kennung und fragt damit
+    # /lightning/umschichten/abwarten.
+    umschichtstand: Dict[str, Dict] = {"wert": {"lage": "keine"}}
+    umschichtsperre = threading.Lock()
+
     def _umschichten(wunsch: Umschichtung) -> Dict:
+        # Die Sperre "einmalig" haelt nur diese Anfrage. Solange die Suche
+        # laeuft, haelt der Stand selbst.
+        if umschichtstand["wert"]["lage"] == "sucht":
+            raise HTTPException(409, {"meldung": "vorgang_laeuft_schon"})
         knoten = sendbereit()
+        try:
+            von, nach = lnd.umschichten_pruefen(wunsch.von, wunsch.nach,
+                                                wunsch.betrag)
+        except lnd.LndFehler as fehler:
+            raise HTTPException(400, {"meldung": "umschichten_abgelehnt",
+                                      "einzelheit": str(fehler)})
         # Dieselbe Sentinel-Falle wie beim Zahlen, derselbe Grund: eine
         # ausdrueckliche Null heisst "nur kostenlos", nicht "nicht gesetzt".
         grenze = (lnd.gebuehrgrenze(wunsch.betrag)
                   if wunsch.gebuehrengrenze is None
                   else int(wunsch.gebuehrengrenze))
         umschichten_pruefe_grenze(knoten, wunsch, grenze)
-        try:
-            d = lnd.umschichten(knoten, wunsch.von, wunsch.nach,
-                                wunsch.betrag, grenze)
-        except lnd.ZahlungUnterwegs as fehler:
-            # Losgeschickt, kein Ergebnis in der Frist. Die Kennung geht mit:
-            # damit verfolgt die Oberflaeche die Zahlung selbst weiter, statt
-            # den Knopf zu sperren und niemandem zu sagen, wie es ausging.
-            raise HTTPException(504, {"meldung": "umschichten_unklar",
-                                      "kennung": fehler.kennung})
-        except lnd.Beschaeftigt:
-            raise HTTPException(504, {"meldung": "zahlung_unklar"})
-        except lnd.NichtErreichbar:
-            raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
-        except lnd.LndFehler as fehler:
-            log.info("Umschichten gescheitert: %s", fehler)
-            raise HTTPException(400, {"meldung": "umschichten_gescheitert",
-                                      "einzelheit": str(fehler)})
-        log.info("Umgeschichtet: %s sat, Gebuehr %s sat",
-                 d["betrag"], d["gebuehr"])
-        return {"ok": True, **d}
+
+        umschichtstand["wert"] = {
+            "lage": "sucht", "von": von, "nach": nach, "wunsch": wunsch.betrag,
+            "betrag": wunsch.betrag, "schritt": 1, "versuche": 0,
+            "gehangen": {}, "kennung": "", "gebuehr": 0, "grund": "",
+            "begonnen_s": time.time(), "fertig_s": None}
+
+        def melden(teil: Dict) -> None:
+            with umschichtsperre:
+                umschichtstand["wert"] = {**umschichtstand["wert"], **teil}
+
+        def suchen() -> None:
+            # Was auch immer passiert: am Ende steht etwas anderes da als
+            # "sucht". Sonst bliebe der Knopf bis zum Neustart zu. Und es
+            # heisst "unklar", nicht "gescheitert" -- wer nicht weiss, was
+            # war, darf das Wiederholen nicht freigeben.
+            ende: Dict = {"lage": "unklar"}
+            try:
+                ende = rundweg.suchen(
+                    knoten, von, nach, wunsch.betrag, grenze, melden=melden,
+                    merken=auswertung.umschicht_merken,
+                    weiter=lambda: not beenden.is_set(),
+                    kleiner=wunsch.kleiner)
+            finally:
+                melden({**ende, "fertig_s": time.time()})
+            if ende["lage"] == "fertig":
+                log.info("Umgeschichtet: %s von %s sat, Gebuehr %s sat, "
+                         "%s Wege probiert.", ende["betrag"], wunsch.betrag,
+                         ende["gebuehr"], ende["versuche"])
+            else:
+                log.info("Umschichten %s (%s): %s Wege probiert, gehangen: %s",
+                         ende["lage"], ende.get("grund") or "Ausgang offen",
+                         ende["versuche"], ende["gehangen"])
+
+        # Der Faden der vorigen Suche hat sein Ergebnis schon abgelegt und
+        # ist im Gehen -- kurz warten, statt "laeuft schon" zu behaupten.
+        voriger = hintergrund.get("umschichten")
+        if voriger is not None:
+            voriger.join(timeout=2.0)
+        if not im_hintergrund("umschichten", suchen):
+            umschichtstand["wert"] = {"lage": "keine"}
+            raise HTTPException(409, {"meldung": "vorgang_laeuft_schon"})
+        return {"ok": True, **_umschichtstand()}
+
+    def _umschichtstand() -> Dict:
+        stand = umschichtstand["wert"]
+        if stand["lage"] == "keine":
+            return dict(stand)
+        jetzt = time.time()
+        bis = stand["fertig_s"] or jetzt
+        return {**{k: v for k, v in stand.items()
+                   if k not in ("begonnen_s", "fertig_s")},
+                "dauer_s": max(0, int(bis - stand["begonnen_s"])),
+                # Wie lange das Ergebnis schon dasteht -- null, solange
+                # gesucht wird.
+                "her_s": (None if stand["fertig_s"] is None
+                          else max(0, int(jetzt - stand["fertig_s"])))}
+
+    @api.get("/lightning/umschichten/stand", dependencies=geschuetzt)
+    def umschichten_stand() -> Dict:
+        """Wie weit die Suche ist und wie die letzte ausging (17.12.2026).
+
+        Nur lesend und deshalb ohne PIN. Es steht nichts darin, was eine
+        Sitzung nicht ohnehin sieht: Kanaele, Betraege und Versuche stehen
+        auch in der Kanalliste und in "Was durch deinen Knoten ging".
+        """
+        return _umschichtstand()
 
     def umschichten_pruefe_grenze(knoten: lnd.Knoten, wunsch: Umschichtung,
                                   grenze: int) -> None:
@@ -5735,6 +5815,21 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             "grenze": obergrenze,
             "hoechstens": hoechstens})
 
+    def _umschichten_aufgeklaert(kennung: str, ausgang: Dict) -> None:
+        """Blieb der Ausgang der letzten Suche offen und steht jetzt fest,
+        gehoert das in den Stand. Sonst hiesse er bis zum Neustart "unklar",
+        und jedes Oeffnen der Seite sperrte den Knopf noch einmal."""
+        lage = {"angekommen": "fertig",
+                "gescheitert": "gescheitert"}.get(ausgang["zustand"])
+        with umschichtsperre:
+            stand = umschichtstand["wert"]
+            if lage is None or stand["lage"] != "unklar" \
+                    or stand["kennung"] != kennung:
+                return
+            umschichtstand["wert"] = {
+                **stand, "lage": lage, "grund": ausgang["grund"],
+                "gebuehr": ausgang["gebuehr"], "fertig_s": time.time()}
+
     @api.get("/lightning/umschichten/abwarten", dependencies=geschuetzt)
     def umschichten_abwarten(kennung: str = "") -> Dict:
         """Wie ist ein Umschichten ausgegangen, das keine Antwort bekam?
@@ -5747,7 +5842,9 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         if lnd.zustand(knoten)["stand"] != "bereit":
             raise HTTPException(409, {"meldung": "lightning_nicht_bereit"})
         try:
-            return lnd.zahlung_abwarten(knoten, kennung)
+            ausgang = lnd.zahlung_abwarten(knoten, kennung)
+            _umschichten_aufgeklaert(kennung, ausgang)
+            return ausgang
         except lnd.NichtErreichbar:
             raise HTTPException(503, {"meldung": "lnd_antwortet_nicht"})
         except lnd.LndFehler as fehler:
@@ -6145,20 +6242,41 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                             getan: List[Dict[str, Any]]
                             ) -> Tuple[Optional[lnd.LndFehler], bool, bool]:
         """Die Schleife von _gebuehren_nachziehen_gesperrt. Schreibt in
-        eintraege und getan; gibt (erste Absage, misst noch, unlesbar)."""
+        eintraege und getan; gibt (erste Absage, misst noch, unlesbar).
+
+        Mehrere Kanaele zur selben Gegenstelle bekommen denselben Satz
+        (17.12.2026, kanalsteuerung.vorbild) -- und deshalb auch denselben
+        ZEITPUNKT: gesetzt wird erst, wenn alle wieder duerfen. Sonst laege
+        der eine bis zu einem Abstand lang neben dem anderen, und im Netz
+        zaehlt der teurere fuer beide. Wer einen davon gerade selbst
+        umgestellt hat, stellt damit die Geschwister gleich mit nach.
+        """
         abgelehnt: Optional[lnd.LndFehler] = None
         misst_noch = False
         unlesbar = False
+        vorher = {p: dict(e or {}) for p, e in eintraege.items()}
+
+        def gruppe(k: Dict) -> Set[str]:
+            """Dieser Kanal und, fuehrt die Automatik seine Gebuehr, die
+            anderen zur selben Gegenstelle."""
+            p = k.get("punkt") or ""
+            if kanalsteuerung.wahl(vorher.get(p) or {}, alle)[0] != "automatik":
+                return {p}
+            return {p} | {g.get("punkt") or "" for g in
+                          kanalsteuerung.geschwister(k, kanaele, vorher, alle)}
+
         for kanal in kanaele:
             punkt = kanal.get("punkt") or ""
-            if not punkt or (nur_punkt and punkt != nur_punkt):
+            zusammen = gruppe(kanal)
+            if not punkt or (nur_punkt and nur_punkt not in zusammen):
                 continue
             eintrag = dict(eintraege.get(punkt) or {})
             gebuehr, hoechst = kanalsteuerung.wahl(eintrag, alle)
             if gebuehr != "automatik" and hoechst != "fuellstand":
                 continue
-            if not sofort and not kanalsteuerung.faellig(
-                    eintrag.get("zuletzt_s"), jetzt, abstand):
+            if not sofort and not all(
+                    kanalsteuerung.faellig((vorher.get(p) or {}).get("zuletzt_s"),
+                                           jetzt, abstand) for p in zusammen):
                 continue
             reihe = mittel.get(kanal.get("nummer") or "")
             # Nie nach dem Augenblick: ohne Messreihe wartet der Kanal,
@@ -6174,7 +6292,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             plan = kanalsteuerung.planen(
                 kanal, reihe, kanal_anker, eintrag,
                 geltend.get("satz_ppm"), linie.get("hoechstbetrag_sat"),
-                geltend.get("eingang_ppm"))
+                geltend.get("eingang_ppm"),
+                kanalsteuerung.vorbild(kanal, kanaele, mittel, vorher, alle,
+                                       abstand)
+                if gebuehr == "automatik" else None)
             eintrag["stufe"] = plan["stufe"]
             neu_ppm = (plan["satz_ppm"] if gebuehr == "automatik"
                        and plan["gebuehr_handeln"] else None)
@@ -6233,9 +6354,11 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                           "satz_ppm": int(satz), "hoechstbetrag_sat": neu_hb,
                           "eingang_ppm": neu_ein})
             log.info("Gebuehrenautomatik: %s -- Stufe %s (im Schnitt %.0f %% "
-                     "auf deiner Seite), %s ppm%s%s.",
+                     "auf deiner Seite%s), %s ppm%s%s.",
                      kanal.get("gegenstelle") or punkt, plan["stufe"],
-                     plan["anteil"] * 100, satz,
+                     plan["anteil"] * 100,
+                     "; Stufe nach dem vollsten Kanal zu dieser Gegenstelle"
+                     if plan["gemeinsam"] else "", satz,
                      f", Hoechstbetrag {neu_hb} sat" if neu_hb else "",
                      f", Rueckweg {neu_ein} ppm" if neu_ein is not None else "")
         return abgelehnt, misst_noch, unlesbar
@@ -6425,13 +6548,18 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             plan = kanalsteuerung.planen(
                 kanal, mittel.get(kanal.get("nummer") or ""), kanal_anker,
                 eintrag, kanal.get("satz_ppm"), linie.get("hoechstbetrag_sat"),
-                kanal.get("eingang_ppm"))
+                kanal.get("eingang_ppm"),
+                kanalsteuerung.vorbild(kanal, kanaele, mittel, eintraege, alle,
+                                       abstand))
             ergebnis.append({
                 **kanal,
                 "hoechstbetrag_sat": linie.get("hoechstbetrag_sat"),
                 "steuerung": {
                     "gebuehr": gebuehr, "hoechstbetrag": hoechst,
                     "stufe": plan["stufe"], "wuerde_ppm": plan["satz_ppm"],
+                    # Die Stufe kommt vom vollsten Kanal zu dieser
+                    # Gegenstelle, nicht von diesem hier (17.12.2026).
+                    "gemeinsam": plan["gemeinsam"],
                     "wuerde_hoechstbetrag_sat": plan["hoechstbetrag_sat"],
                     "wuerde_eingang_ppm": (plan["eingang_ppm"]
                                            if eingang_frei else None),
@@ -8508,6 +8636,7 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                 # eine Zeile -- die Tabelle wuchs also genau dort ohne Ende,
                 # wo der Knoten seinen Zweck erfuellt.
                 auswertung.htlc_aufraeumen()
+                auswertung.umschicht_aufraeumen()
         except Exception:                                        # nosec B902
             log.exception("Nachrichtenabruf fehlgeschlagen")
 

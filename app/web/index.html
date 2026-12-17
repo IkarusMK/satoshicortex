@@ -1109,6 +1109,18 @@
             <span class="dim small" data-i18n="us_betrag_d"></span>
             <input type="number" id="us-betrag" min="1" step="1000">
           </label>
+          <label class="feld">
+            <b data-i18n="us_gebuehr"></b>
+            <span class="dim small" data-i18n="us_gebuehr_d"></span>
+            <input type="number" id="us-gebuehr" min="0" step="1">
+          </label>
+          <!-- Von Haus aus leer, und das bleibt so (17.12.2026): weniger
+               als den eingegebenen Betrag schickt nur, wer es ankreuzt. -->
+          <label class="switch">
+            <input type="checkbox" id="us-kleiner">
+            <span><b data-i18n="us_kleiner"></b>
+              <span class="dim small" data-i18n="us_kleiner_d"></span></span>
+          </label>
           <!-- Die Grenze der Gegenstelle, sobald sie enger ist als der
                Kanal. Befund vom 24.09.2026 (LDK: 25 % gleichzeitig). -->
           <div class="note hidden" id="us-grenze"></div>

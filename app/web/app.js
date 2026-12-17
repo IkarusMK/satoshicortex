@@ -60,6 +60,7 @@ const I18N = {
     kz_unlesbar: "Gespeichert. LND nennt die geltenden Werte dieses Kanals gerade nicht – gesetzt wird erst, wenn sie lesbar sind.",
     kz_werte_unlesbar: "LND hat die geltenden Werte dieses Kanals gerade nicht genannt. Deine Wahl ist gespeichert, bei LND wurde nichts geändert – bitte gleich noch einmal versuchen.",
     kz_misst_noch: "misst noch den Füllstand",
+    kz_gemeinsam: "richtet sich nach dem vollsten deiner Kanäle zu dieser Gegenstelle, damit alle dasselbe kosten",
     gb_a_misst: "Eingeschaltet. Kanäle ohne ausreichende Messreihe warten, bis ihr Füllstand mindestens den halben Zeitraum gemessen ist – nach dem Augenblick wird nie entschieden.",
     kz_kanal_unbekannt: "Diesen Kanal kennt LND nicht mehr – lade die Seite neu.",
     kz_satz_fehlt: "Für „fest“ fehlt der Satz in ppm.",
@@ -1494,25 +1495,44 @@ const I18N = {
     us_nach: "Zurück herein über",
     us_nach_d: "Über diese Gegenstelle kommt es zurück — der Kanal wird voller. Daneben steht, was sie wirklich senden kann: was drüben liegt, ohne ihre Reserve.",
     us_betrag: "Betrag (sat)",
-    us_betrag_d: "Kleine Beträge finden eher einen Weg als große. Bei einem Fehlschlag lohnt es sich, die Hälfte zu nehmen.",
+    us_betrag_d: "Kleine Beträge finden eher einen Weg als große.",
+    us_gebuehr: "Höchstgebühr (sat)",
+    us_gebuehr_d: "Mehr darf der Rundweg nicht kosten. Leer gelassen gilt 1 % des Betrags, mindestens 5 sat. Versuche, die scheitern, kosten nichts.",
+    us_gebuehr_falsch: "Die Höchstgebühr muss eine ganze Zahl ab 0 sein – oder leer bleiben.",
+    us_kleiner: "Auch kleinere Beträge probieren",
+    us_kleiner_d: "Geht der ganze Betrag nicht durch, sucht die App mit der Hälfte weiter, dann mit einem Viertel. Umgeschichtet wird trotzdem höchstens einmal, und die Höchstgebühr sinkt im gleichen Verhältnis. Ohne Häkchen bleibt es bei deinem Betrag.",
     us_los: "Umschichten",
-    us_laeuft: "Sucht einen Rundweg — das kann bis zu einer Minute dauern.",
+    us_laeuft: "Sucht einen Rundweg für {betrag} sat, hinaus über {raus}, zurück über {rein}. Das kann bis zu fünf Minuten dauern. Du kannst die Seite verlassen, die Suche läuft weiter.",
+    us_laeuft_kleiner: "Für {wunsch} sat fand sich kein Weg. Sucht jetzt mit {betrag} sat weiter, hinaus über {raus}, zurück über {rein}.",
+    us_wege: "{n} Wege probiert.",
+    us_wege_einer: "1 Weg probiert.",
+    us_wege_keiner: "Es kam kein einziger Weg infrage.",
+    us_stellen: "Es hing {stellen}.",
+    us_st_bei_dir: "{n}-mal an deinem eigenen Kanal",
+    us_st_ab_von: "{n}-mal gleich hinter {raus}",
+    us_st_unterwegs: "{n}-mal unterwegs",
+    us_st_vor_nach: "{n}-mal kurz vor {rein}",
+    us_st_bei_nach: "{n}-mal bei {rein} selbst",
     us_fertig: "Umgeschichtet: {betrag} sat, dazu {gebuehr} sat für den Rundweg.",
+    us_fertig_teil: "Umgeschichtet: {betrag} von {wunsch} sat, dazu {gebuehr} sat für den Rundweg. Für den ganzen Betrag fand sich kein Weg.",
     us_gleicher_kanal: "Hinaus und zurück über denselben Kanal — dafür gibt es keinen Rundweg. Nimm zwei verschiedene.",
+    us_gleicher_partner: "Deine Kanäle zu {name} gegeneinander auszugleichen lohnt sich nicht: Beim Weiterleiten nimmt LND ohnehin den, der den Betrag gerade trägt. Nimm eine andere Gegenstelle für den Rückweg.",
     us_grenze: "{name} nimmt höchstens {grenze} sat gleichzeitig an. Samt Gebühren passen je Durchgang höchstens {hoechstens} sat — mehr geht nur in mehreren Schritten.",
     umschichten_ueber_grenze: "Zu viel für einen Durchgang: {name} nimmt höchstens {grenze} sat gleichzeitig an, samt Gebühren passen also höchstens {hoechstens} sat. Schichte in mehreren Schritten um.",
-    umschichten_unklar: "Noch keine Antwort. Die App sieht selbst nach, wie es ausgeht — nicht noch einmal drücken.",
     zahlung_unbekannt: "LND kennt diese Zahlung nicht.",
     us_verfolgt: "Noch keine Antwort in der Wartezeit. Die App sieht jetzt selbst nach, wie es ausgeht — bitte nicht noch einmal drücken.",
     us_verfolgt_lange: "Auch nach 30 Minuten ist noch nicht entschieden, wie das Umschichten ausgeht. LND klärt es spätestens, wenn die Frist der Zahlung abläuft. Lade die Seite später neu; bis dahin bleibt der Knopf gesperrt.",
-    us_gescheitert_spaet: "Nicht umgeschichtet: {grund} Es wurde nichts bewegt, der Knopf ist wieder frei.",
-    us_grund_zeit: "In der Wartezeit fand sich kein Weg, der den ganzen Betrag trug.",
-    us_grund_weg: "Für diesen Betrag gibt es keinen Rundweg.",
+    us_vergessen: "Die App weiß nicht, wie es ausging — vermutlich wurde sie zwischendurch neu gestartet. Sieh in der Kanalliste nach, bevor du es noch einmal versuchst.",
+    us_gescheitert: "Nicht umgeschichtet, es wurde nichts bewegt. {grund}",
+    us_gescheitert_kleiner: "Nicht umgeschichtet, auch nicht mit {betrag} sat. Es wurde nichts bewegt. {grund}",
+    us_grund_zeit: "Die Zeit war um, bevor alle Wege probiert waren. Versuch es gleich noch einmal: LND merkt sich, wo es hing, und nimmt dann zuerst andere Wege.",
+    us_grund_weg: "Für diesen Betrag gibt es gerade keinen Rundweg, der unter der Höchstgebühr bleibt.",
     us_grund_guthaben: "Im Ausgangskanal liegt dafür zu wenig.",
     us_grund_rechnung: "Die eigene Rechnung passte nicht mehr — vermutlich war sie abgelaufen.",
     us_grund_abgebrochen: "Die Zahlung wurde abgebrochen.",
     us_grund_sonst: "LND meldet einen Fehler.",
-    umschichten_gescheitert: "Es ließ sich kein Rundweg finden: {einzelheit}. Das ist normal — versuch einen kleineren Betrag oder eine andere Richtung.",
+    us_grund_lnd: "LND meldet: {einzelheit}",
+    umschichten_abgelehnt: "So geht das Umschichten nicht: {einzelheit}",
     wt_eigen_titel: "Dein eigener Wachturm",
     wt_eigen_d: "Dein Knoten bewacht seit dem ersten Tag fremde Kanäle — ohne dass du etwas tun musstest. Das ist der direkteste Beitrag überhaupt: du verhinderst Betrug bei Leuten, die du nie treffen wirst. Damit dich jemand eintragen kann, braucht er diese Adresse.",
     wt_eigen_ohne: "Dein Turm läuft — aber er hat keine Adresse, unter der ihn jemand von außen erreicht. Damit kann ihn niemand eintragen, und der Beitrag verpufft. Das ändert sich, sobald dein Knoten eine Adresse ankündigt: unter Einstellungen → Sichtbarkeit. Über Tor bekommt der Turm eine eigene .onion, im Clearnet braucht er eine Router-Freigabe auf 9911.",
@@ -1802,6 +1822,7 @@ const I18N = {
     kz_unlesbar: "Saved. LND does not report this channel's current values right now – it is set once they can be read.",
     kz_werte_unlesbar: "LND did not report this channel's current values. Your choice is saved, nothing was changed at LND – please try again in a moment.",
     kz_misst_noch: "still measuring the fill level",
+    kz_gemeinsam: "follows the fullest of your channels to this peer, so that they all cost the same",
     gb_a_misst: "On. Channels without enough measurements wait until their fill level has been measured for at least half the period – it never decides on the moment.",
     kz_kanal_unbekannt: "LND no longer knows this channel – reload the page.",
     kz_satz_fehlt: "For “fixed” the rate in ppm is missing.",
@@ -3234,25 +3255,44 @@ const I18N = {
     us_nach: "Back in via",
     us_nach_d: "It comes back through this peer — that channel gets fuller. Next to it is what they can actually send: what sits on their side, minus their reserve.",
     us_betrag: "Amount (sat)",
-    us_betrag_d: "Small amounts find a route more easily than large ones. After a failure it is worth halving it.",
+    us_betrag_d: "Small amounts find a route more easily than large ones.",
+    us_gebuehr: "Maximum fee (sat)",
+    us_gebuehr_d: "The round trip may not cost more than this. Left empty, it is 1% of the amount, at least 5 sat. Attempts that fail cost nothing.",
+    us_gebuehr_falsch: "The maximum fee has to be a whole number from 0 – or stay empty.",
+    us_kleiner: "Also try smaller amounts",
+    us_kleiner_d: "If the whole amount does not get through, the app goes on with half of it, then a quarter. It still moves money once at most, and the maximum fee shrinks in proportion. Without the tick it stays with your amount.",
     us_los: "Rebalance",
-    us_laeuft: "Looking for a round trip — this can take up to a minute.",
+    us_laeuft: "Looking for a round trip for {betrag} sat, out via {raus}, back via {rein}. This can take up to five minutes. You can leave the page, the search keeps running.",
+    us_laeuft_kleiner: "No route for {wunsch} sat. Now trying {betrag} sat, out via {raus}, back via {rein}.",
+    us_wege: "{n} routes tried.",
+    us_wege_einer: "1 route tried.",
+    us_wege_keiner: "Not a single route qualified.",
+    us_stellen: "Stuck: {stellen}.",
+    us_st_bei_dir: "{n}× at your own channel",
+    us_st_ab_von: "{n}× right after {raus}",
+    us_st_unterwegs: "{n}× along the way",
+    us_st_vor_nach: "{n}× just before {rein}",
+    us_st_bei_nach: "{n}× at {rein} itself",
     us_fertig: "Moved: {betrag} sat, plus {gebuehr} sat for the round trip.",
+    us_fertig_teil: "Moved: {betrag} of {wunsch} sat, plus {gebuehr} sat for the round trip. No route carried the whole amount.",
     us_gleicher_kanal: "Out and back through the same channel — there is no round trip for that. Pick two different ones.",
+    us_gleicher_partner: "Balancing your channels to {name} against each other is not worth it: when forwarding, LND picks whichever one can carry the amount anyway. Choose a different peer for the way back.",
     us_grenze: "{name} accepts at most {grenze} sat at a time. Including fees, at most {hoechstens} sat fit into one round — more only in several steps.",
     umschichten_ueber_grenze: "Too much for one round: {name} accepts at most {grenze} sat at a time, so including fees at most {hoechstens} sat fit. Rebalance in several steps.",
-    umschichten_unklar: "No answer yet. The app is checking how it turns out — do not press again.",
     zahlung_unbekannt: "LND does not know this payment.",
     us_verfolgt: "No answer within the waiting time. The app is now checking how it turns out — please do not press again.",
     us_verfolgt_lange: "After 30 minutes it is still not decided how the rebalance turns out. LND settles it at the latest when the payment's deadline passes. Reload the page later; until then the button stays locked.",
-    us_gescheitert_spaet: "Not rebalanced: {grund} Nothing was moved, the button is free again.",
-    us_grund_zeit: "Within the waiting time no route was found that carried the whole amount.",
-    us_grund_weg: "There is no round trip for this amount.",
+    us_vergessen: "The app does not know how it turned out — it was probably restarted in between. Check the channel list before you try again.",
+    us_gescheitert: "Not rebalanced, nothing was moved. {grund}",
+    us_gescheitert_kleiner: "Not rebalanced, not even with {betrag} sat. Nothing was moved. {grund}",
+    us_grund_zeit: "Time ran out before all routes had been tried. Try again right away: LND remembers where it got stuck and takes other routes first.",
+    us_grund_weg: "Right now there is no round trip for this amount that stays below the maximum fee.",
     us_grund_guthaben: "The outgoing channel does not hold enough for it.",
     us_grund_rechnung: "Your own invoice no longer matched — it had probably expired.",
     us_grund_abgebrochen: "The payment was canceled.",
     us_grund_sonst: "LND reports an error.",
-    umschichten_gescheitert: "No round trip could be found: {einzelheit}. That is normal — try a smaller amount or the other direction.",
+    us_grund_lnd: "LND reports: {einzelheit}",
+    umschichten_abgelehnt: "This rebalance is not possible: {einzelheit}",
     wt_eigen_titel: "Your own watchtower",
     wt_eigen_d: "Your node has been guarding other people's channels since day one — without you doing anything. It is the most direct contribution there is: you prevent fraud against people you will never meet. For anyone to register you, they need this address.",
     wt_eigen_ohne: "Your tower is running — but it has no address anyone can reach it at. So nobody can add it, and the contribution goes nowhere. That changes as soon as your node announces an address: under Settings → Visibility. Over Tor the tower gets its own .onion; on the clearnet it needs a router forward on 9911.",
@@ -7321,6 +7361,7 @@ function fuelleUmschichten(liste) {
   if (vorherVon) von.value = vorherVon;
   if (vorherNach) nach.value = vorherNach;
   zeigeUmschichtenGrenze();
+  umschichtenNachsehen();
 }
 
 /* Was die Gegenstelle des Ausgangskanals gleichzeitig annimmt.
@@ -7331,20 +7372,48 @@ function fuelleUmschichten(liste) {
    der Server je Kanal mit (lnd.kanaele, aus local_constraints); hier steht
    sie VOR dem Druecken, und der Knopf schickt nichts los, was sicher
    scheitert. Der Server prueft dasselbe noch einmal. */
-function umschichtenGrenze(von) {
+function umschichtenGrenze(von, gebuehr = null) {
   const k = (KANAELE_LETZTE || []).find((x) => x.nummer === von);
   if (!k || k.umschichten_hoechstens === null
       || k.umschichten_hoechstens === undefined) return null;
+  // Der Server rechnet mit seinem Gebuehrenvorschlag. Wer selbst eine
+  // Hoechstgebuehr nennt, fuer den bleibt entsprechend mehr oder weniger.
+  const wert = gebuehr === null ? k.umschichten_hoechstens
+    : Math.max(0, k.hinaus_hoechstens - gebuehr);
   return { name: k.gegenstelle || (k.kennung || "").slice(0, 12),
            grenze: zahl(k.hinaus_hoechstens),
-           hoechstens: zahl(k.umschichten_hoechstens),
-           wert: k.umschichten_hoechstens };
+           hoechstens: zahl(wert), wert };
+}
+
+// Der Vorschlag fuer die Hoechstgebuehr -- dieselbe Rechnung wie
+// lnd.gebuehrgrenze, damit im leeren Feld steht, was dann auch gilt.
+const US_GEBUEHR_ANTEIL = 0.01;
+const US_GEBUEHR_MIN_SAT = 5;
+
+function usGebuehrVorschlag(betrag) {
+  const genau = betrag * US_GEBUEHR_ANTEIL;
+  const rund = Math.round(genau);
+  // Python rundet genau die Haelfte zur geraden Zahl, Math.round immer auf.
+  const wiePython = genau % 1 === 0.5 && rund % 2 === 1 ? rund - 1 : rund;
+  return Math.max(US_GEBUEHR_MIN_SAT, wiePython);
+}
+
+/* Die eingetragene Hoechstgebuehr; null heisst leer, also der Vorschlag.
+   Eine Null ist eine Ansage ("nur kostenlos") und keine Leere. */
+function usGebuehr() {
+  const feld = $("#us-gebuehr").value;
+  return feld === "" ? null : Number(feld);
+}
+
+function zeigeGebuehrVorschlag() {
+  const betrag = Number($("#us-betrag").value || 0);
+  $("#us-gebuehr").placeholder = betrag > 0 ? zahl(usGebuehrVorschlag(betrag)) : "";
 }
 
 function zeigeUmschichtenGrenze() {
   const ziel = $("#us-grenze");
   if (!ziel) return;
-  const g = umschichtenGrenze($("#us-von").value);
+  const g = umschichtenGrenze($("#us-von").value, usGebuehr());
   // Nur zeigen, wenn die Grenze wirklich enger ist als das, was im Kanal
   // liegt -- sonst ist es eine Zahl ohne Bedeutung.
   const k = (KANAELE_LETZTE || []).find((x) => x.nummer === $("#us-von").value);
@@ -7360,46 +7429,54 @@ async function umschichten() {
   const nach = $("#us-nach").value;
   if (!von || !nach) return;
   // Aus einem Kanal in denselben Kanal gibt es nichts zu schieben -- und LND
-  // wuerde erst nach einem Rundweg suchen, den es nicht gibt.
-  const gleich = (KANAELE_LETZTE || []).some(
-    (k) => k.nummer === von && k.kennung === nach);
-  if (gleich) {
-    meldung.textContent = t("us_gleicher_kanal");
+  // wuerde erst nach einem Rundweg suchen, den es nicht gibt. Hat dieselbe
+  // Gegenstelle mehrere Kanaele, ist es nicht derselbe, aber zwecklos: fuers
+  // Weiterleiten zaehlen sie wie einer (17.12.2026).
+  const zurGleichen = (KANAELE_LETZTE || []).filter((k) => k.kennung === nach);
+  if (zurGleichen.some((k) => k.nummer === von)) {
+    meldung.textContent = zurGleichen.length > 1
+      ? t("us_gleicher_partner", { name: zurGleichen[0].gegenstelle || nach.slice(0, 12) })
+      : t("us_gleicher_kanal");
+    return;
+  }
+  // Was der Browser nicht als Zahl liest, gibt er als LEER heraus -- und
+  // leer heisst "Vorschlag". Eine vertippte Grenze gaelte dann einfach nicht.
+  if (!$("#us-gebuehr").checkValidity()) {
+    meldung.textContent = t("us_gebuehr_falsch");
     return;
   }
   const betrag = Number($("#us-betrag").value || 0);
-  const g = umschichtenGrenze(von);
+  const gebuehr = usGebuehr();
+  const g = umschichtenGrenze(von, gebuehr);
   if (g && betrag > g.wert) {
     meldung.textContent = t("umschichten_ueber_grenze", g);
     return;
   }
   knopf.disabled = true;
-  meldung.textContent = t("us_laeuft");
+  meldung.textContent = "";
   $("#us-fertig").classList.add("hidden");
   let wiederFrei = true;
   try {
-    const d = await api("/lightning/umschichten", "POST", {
-      von, nach, betrag,
+    await api("/lightning/umschichten", "POST", {
+      von, nach, betrag, gebuehrengrenze: gebuehr,
+      kleiner: $("#us-kleiner").checked,
       ...mitPin("#us-pin"),
     }, FRIST_GELD_MS);
-    const fertig = $("#us-fertig");
-    fertig.textContent = t("us_fertig", { betrag: zahl(d.betrag),
-                                          gebuehr: zahl(d.gebuehr) });
-    fertig.classList.remove("hidden");
+    // Das heisst nur: die Suche laeuft. Der Knopf bleibt zu, bis der Stand
+    // etwas Endgueltiges sagt.
     $("#us-pin").value = "";
-    meldung.textContent = "";
-    ladeLightningKanaele();
+    wiederFrei = false;
+    umschichtenZusehen();
   } catch (e) {
     // Umschichten ist ein Rundweg mit dem eigenen Geld -- verlieren kann man
     // nur die Gebuehr. Ohne Bescheid trotzdem nicht wiederholen: sonst
     // laeuft derselbe Rundweg ein zweites Mal und kostet ein zweites Mal.
     const d = (e && e.detail) || {};
-    if (d.meldung === "umschichten_unklar" && d.kennung) {
-      // Losgeschickt, kein Ergebnis in der Frist. Der Server gibt die
-      // Kennung mit -- die App sieht selbst nach, statt den Knopf bis zum
-      // Neuladen zu sperren und niemandem zu sagen, wie es ausging.
+    if (d.meldung === "vorgang_laeuft_schon") {
+      // Auf einem anderen Geraet gestartet, oder vor dem Neuladen. Dann
+      // genau dem zusehen, statt nur abzuwinken.
       wiederFrei = false;
-      umschichtenVerfolgen(d.kennung);
+      umschichtenZusehen();
     } else if (d.meldung === "umschichten_ueber_grenze") {
       meldung.textContent = t("umschichten_ueber_grenze", {
         name: d.name, grenze: zahl(d.grenze), hoechstens: zahl(d.hoechstens) });
@@ -7408,6 +7485,156 @@ async function umschichten() {
     }
   } finally {
     if (wiederFrei) knopf.disabled = false;
+  }
+}
+
+// Wo ein Weg haengen kann (stelle() in rundweg.py), in seiner Reihenfolge.
+const US_STELLEN = ["bei_dir", "ab_von", "unterwegs", "vor_nach", "bei_nach"];
+
+/* Wie viele Wege probiert wurden und wo es hing -- als Satz.
+
+   DER BEFUND VOM 17.12.2026: nach einer Minute stand nur
+   "FAILURE_REASON_TIMEOUT" da. Dass die Suche vorankam und an welchem Ende
+   es klemmte, wusste LND, und niemand hat es gesagt. */
+function umschichtWege(d, namen) {
+  const wege = d.versuche === 1 ? t("us_wege_einer")
+    : t("us_wege", { n: zahl(d.versuche || 0) });
+  const stellen = US_STELLEN.filter((s) => (d.gehangen || {})[s])
+    .map((s) => t("us_st_" + s, { ...namen, n: zahl(d.gehangen[s]) }));
+  return stellen.length
+    ? wege + " " + t("us_stellen", { stellen: stellen.join(", ") }) : wege;
+}
+
+function umschichtNamen(d) {
+  const name = (k, ersatz) => (k && (k.gegenstelle || (k.kennung || "").slice(0, 12)))
+    || ersatz;
+  const liste = KANAELE_LETZTE || [];
+  return {
+    raus: name(liste.find((k) => k.nummer === d.von), d.von),
+    rein: name(liste.find((k) => k.kennung === d.nach), (d.nach || "").slice(0, 12)),
+  };
+}
+
+function umschichtGrund(grund) {
+  if (US_GRUENDE[grund]) return t(US_GRUENDE[grund]);
+  if (grund === "lnd_antwortet_nicht") return t("lnd_antwortet_nicht");
+  return grund ? t("us_grund_lnd", { einzelheit: grund }) : t("us_grund_sonst");
+}
+
+/* Waehrend gesucht wird: welcher Betrag, und wie weit es ist. */
+function umschichtLauf(d, namen) {
+  const was = t(d.schritt > 1 ? "us_laeuft_kleiner" : "us_laeuft",
+    { ...namen, betrag: zahl(d.betrag), wunsch: zahl(d.wunsch) });
+  return d.versuche ? was + " " + umschichtWege(d, namen) : was;
+}
+
+/* Wie es ausging -- nur fuer "fertig" und "gescheitert". */
+function umschichtAusgang(d, namen) {
+  if (d.lage === "fertig") {
+    return t(d.betrag < d.wunsch ? "us_fertig_teil" : "us_fertig", {
+      betrag: zahl(d.betrag), wunsch: zahl(d.wunsch), gebuehr: zahl(d.gebuehr) });
+  }
+  const was = t(d.schritt > 1 ? "us_gescheitert_kleiner" : "us_gescheitert",
+    { betrag: zahl(d.betrag), grund: umschichtGrund(d.grund) });
+  // Kein Versuch und LND sagt "kein Weg": dann kam nicht einmal einer infrage.
+  if (d.versuche) return was + " " + umschichtWege(d, namen);
+  return d.grund === "FAILURE_REASON_NO_ROUTE" ? was + " " + t("us_wege_keiner") : was;
+}
+
+function umschichtErgebnis(d) {
+  const text = umschichtAusgang(d, umschichtNamen(d));
+  const fertig = $("#us-fertig");
+  const gut = d.lage === "fertig";
+  $("#us-meldung").textContent = gut ? "" : text;
+  fertig.textContent = gut ? text : "";
+  fertig.classList.toggle("hidden", !gut);
+  $("#us-los").disabled = false;
+}
+
+// So oft wird der Stand geholt, solange gesucht wird.
+const US_TAKT_MS = 2000;
+// So lange nach dem Ende wird ein Ergebnis beim Oeffnen der Seite noch
+// gezeigt. Danach laese es sich wie von eben.
+const US_ERGEBNIS_ZEIGEN_S = 3600;
+let US_SIEHT_ZU = false;
+let US_NACHGESEHEN = false;
+
+/* Beim Oeffnen der Seite: laeuft noch eine Suche, oder ist eine fertig
+   geworden, waehrend niemand hinsah? (17.12.2026) */
+async function umschichtenNachsehen() {
+  if (US_NACHGESEHEN || US_SIEHT_ZU) return;
+  US_NACHGESEHEN = true;
+  let d;
+  try {
+    d = await api("/lightning/umschichten/stand");
+  } catch (e) {
+    US_NACHGESEHEN = false;           // beim naechsten Laden noch einmal
+    return;
+  }
+  // Laenger her heisst auch bei offenem Ausgang: nicht mehr aufnehmen. Der
+  // Server merkt ihn sich bis zum Neustart, und kennt LND die Zahlung nicht,
+  // waere der Knopf sonst bei jedem Oeffnen der Seite wieder zu.
+  const frisch = d.her_s != null && d.her_s < US_ERGEBNIS_ZEIGEN_S;
+  if (d.lage === "sucht" || (d.lage === "unklar" && frisch)) {
+    umschichtenZusehen();
+  } else if ((d.lage === "fertig" || d.lage === "gescheitert") && frisch) {
+    umschichtErgebnis(d);
+  }
+}
+
+/* Der Suche zusehen, bis sie zu Ende ist.
+
+   Sie laeuft auf dem Server; hier wird nur nachgesehen. Der Knopf geht ERST
+   bei einem Ergebnis wieder auf. Weiss der Server nichts mehr (neu
+   gestartet), sucht LND fuer sich weiter -- mit der Kennung laesst sich das
+   noch verfolgen. */
+async function umschichtenZusehen() {
+  if (US_SIEHT_ZU) return;
+  US_SIEHT_ZU = true;
+  const meldung = $("#us-meldung");
+  $("#us-los").disabled = true;
+  let kennung = "";
+  let gesucht = false;
+  const ende = Date.now() + US_VERFOLGEN_MS;
+  try {
+    while (Date.now() < ende) {
+      let d;
+      try {
+        d = await api("/lightning/umschichten/stand");
+      } catch (e) {
+        if (e && e.abgemeldet) {
+          US_NACHGESEHEN = false;     // nach dem Anmelden weiter zusehen
+          return;
+        }
+        await new Promise((r) => setTimeout(r, US_ABRISS_MS));
+        continue;
+      }
+      if (d.lage === "sucht") {
+        gesucht = true;
+        kennung = d.kennung;
+        meldung.textContent = umschichtLauf(d, umschichtNamen(d));
+        await new Promise((r) => setTimeout(r, US_TAKT_MS));
+        continue;
+      }
+      if (d.lage === "fertig" || d.lage === "gescheitert") {
+        umschichtErgebnis(d);
+        ladeLightningKanaele();
+        return;
+      }
+      // "unklar" oder nach einem Neustart "keine": der Ausgang ist offen.
+      kennung = d.kennung || kennung;
+      if (kennung) {
+        await umschichtenVerfolgen(kennung);
+      } else if (gesucht || d.lage === "unklar") {
+        meldung.textContent = t("us_vergessen");
+      } else {
+        $("#us-los").disabled = false;
+      }
+      return;
+    }
+    meldung.textContent = t("us_verfolgt_lange");
+  } finally {
+    US_SIEHT_ZU = false;
   }
 }
 
@@ -7446,7 +7673,10 @@ async function umschichtenVerfolgen(kennung) {
                     + encodeURIComponent(kennung), "GET", null,
                     FRIST_WARTEN_MS);
     } catch (e) {
-      if (e && e.abgemeldet) return;
+      if (e && e.abgemeldet) {
+        US_NACHGESEHEN = false;       // nach dem Anmelden weiter zusehen
+        return;
+      }
       if (!(e && e.netzfehler)) {
         // Eine richtige Absage (LND zu, Zahlung unbekannt). Dann nicht
         // raten: sagen, was der Server sagt, und den Knopf zu lassen.
@@ -7469,9 +7699,8 @@ async function umschichtenVerfolgen(kennung) {
       return;
     }
     if (d.zustand === "gescheitert") {
-      const grundSchluessel = US_GRUENDE[d.grund] || "us_grund_sonst";
-      meldung.textContent = t("us_gescheitert_spaet",
-                              { grund: t(grundSchluessel) });
+      meldung.textContent = t("us_gescheitert",
+                              { grund: umschichtGrund(d.grund) });
       knopf.disabled = false;
       return;
     }
@@ -7804,6 +8033,9 @@ function kzSteuerung(k) {
     k.satz_ppm == null ? "" : t("kz_jetzt", { ppm: zahl(k.satz_ppm) }),
     steuer.wuerde_ppm == null ? "" : t("kz_wuerde", {
       ppm: zahl(steuer.wuerde_ppm), stufe: t("kz_stufe_" + steuer.stufe) }),
+    // Sonst stuende "viel auf deiner Seite" an einem leeren Kanal, ohne
+    // dass jemand wuesste, warum (17.12.2026).
+    steuer.wuerde_ppm != null && steuer.gemeinsam ? t("kz_gemeinsam") : "",
     misst ? t("kz_misst_noch") : "",
   ].filter(Boolean).join(" · ");
   // Woran sich die Automatik fuer DIESEN Kanal ausrichtet (03.12.2026).
@@ -13685,7 +13917,7 @@ async function walletSeedErzeugen() {
       li.textContent = wort;                    // bewusst textContent
       liste.append(li);
     }
-    walletStellen = d.stellen;
+    walletStellen = d.gehangen;
     $("#w-abgeschrieben").checked = false;
     $("#w-weiter").disabled = true;
     walletSchritt("woerter");
@@ -15423,6 +15655,8 @@ async function start() {
   $("#wt-eintragen").addEventListener("click", () => wachturmEintragen());
   $("#us-los").addEventListener("click", () => umschichten());
   $("#us-von").addEventListener("change", () => zeigeUmschichtenGrenze());
+  $("#us-gebuehr").addEventListener("input", () => zeigeUmschichtenGrenze());
+  $("#us-betrag").addEventListener("input", () => zeigeGebuehrVorschlag());
   $("#ks-los").addEventListener("click", () => kanalSchliessen());
   $("#wt-eigen-kopieren").addEventListener("click", () => kopiere(
     $("#wt-eigen-uri"), $("#wt-eigen-kopiert"), "lgi_kopiert"));

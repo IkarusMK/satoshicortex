@@ -6806,19 +6806,193 @@ def test_auch_ueber_der_grenze_kommt_die_pin_zuerst(client, lnd_voll,
     assert a.json()["detail"]["meldung"] == "pin_noetig"
 
 
+# ── Die Suche laeuft im Hintergrund (17.12.2026) ───────────────────────────
+#
+# Aus dem Betrieb: zweimal FAILURE_REASON_TIMEOUT hintereinander. Die Suche
+# kam voran und wurde nach einer Minute abgebrochen, weil so lange die Anfrage
+# des Browsers offen blieb.
+
+def _schichte(client, betrag=20_000, **mehr):
+    return client.post("/api/lightning/umschichten", json={
+        "von": "12345", "nach": KENNUNG66, "betrag": betrag, "pin": PIN,
+        **mehr})
+
+
+def _umschichtstand(client, frist_s=5.0):
+    """Der Endstand der Suche -- sie laeuft in einem eigenen Faden."""
+    import time as zeitmodul
+    ende = zeitmodul.monotonic() + frist_s
+    while zeitmodul.monotonic() < ende:
+        r = client.get("/api/lightning/umschichten/stand")
+        assert r.status_code == 200, r.text
+        if r.json()["lage"] != "sucht":
+            return r.json()
+        zeitmodul.sleep(0.01)
+    raise AssertionError("die Suche wurde nicht fertig")
+
+
+def _umschicht_htlc(nummer, index, rein="67890"):
+    return {"attempt_id": str(nummer), "status": "FAILED",
+            "attempt_time_ns": str(1_000 * 1_000_000),
+            "resolve_time_ns": str(2_000 * 1_000_000),
+            "failure": {"code": "TEMPORARY_CHANNEL_FAILURE",
+                        "failure_source_index": index},
+            "route": {"hops": [
+                {"chan_id": "12345"}, {"chan_id": "501"}, {"chan_id": "502"},
+                {"chan_id": rein, "amt_to_forward_msat": "20000000"}]}}
+
+
+def test_vor_der_ersten_suche_gibt_es_keinen_stand(client, lnd_voll,
+                                                   monkeypatch):
+    _kanalbereit(client, monkeypatch)
+    assert client.get("/api/lightning/umschichten/stand").json() == {
+        "lage": "keine"}
+
+
+def test_das_umschichten_antwortet_sofort_und_sucht_weiter(client, lnd_voll,
+                                                           monkeypatch):
+    """ROT vorher: die Antwort kam erst, wenn LND fertig war."""
+    import threading
+
+    from satcortex import api as api_modul
+    _kanalbereit(client, monkeypatch)
+    _ring(lnd_voll)
+    weiter, dabei = threading.Event(), threading.Event()
+    echt = api_modul.lnd._zahlstrom
+
+    def langsam(*a, **k):
+        dabei.set()
+        assert weiter.wait(10)
+        return echt(*a, **k)
+    monkeypatch.setattr(api_modul.lnd, "_zahlstrom", langsam)
+    a = _schichte(client)
+    assert a.status_code == 200, a.text
+    assert a.json()["lage"] == "sucht" and a.json()["wunsch"] == 20_000
+    assert dabei.wait(10)
+    stand = client.get("/api/lightning/umschichten/stand").json()
+    assert stand["lage"] == "sucht" and stand["her_s"] is None
+    # Solange gesucht wird, faengt keine zweite Suche an -- die Sperre der
+    # Anfrage ist da laengst wieder frei.
+    b = _schichte(client)
+    assert b.status_code == 409, b.text
+    assert b.json()["detail"]["meldung"] == "vorgang_laeuft_schon"
+    weiter.set()
+    stand = _umschichtstand(client)
+    assert stand["lage"] == "fertig" and stand["gebuehr"] == 2
+    assert stand["her_s"] is not None
+    # Und danach geht die naechste wieder.
+    assert _schichte(client).status_code == 200
+    _umschichtstand(client)
+
+
+def test_kleinere_betraege_nur_auf_wunsch(client, lnd_voll, monkeypatch):
+    """Entscheidung vom 17.12.2026: weniger als den eingegebenen Betrag
+    schickt die Anwendung nie von selbst. Ohne das Feld -- auch von einem
+    Skript, das es nicht kennt -- bleibt es bei diesem Betrag."""
+    _kanalbereit(client, monkeypatch)
+    _ring(lnd_voll)
+    lnd_voll.zahl_meldungen = [{"result": {
+        "status": "FAILED", "failure_reason": "FAILURE_REASON_NO_ROUTE"}}]
+    _schichte(client)
+    stand = _umschichtstand(client)
+    assert (stand["schritt"], stand["betrag"]) == (1, 20_000)
+    _schichte(client, kleiner=True)
+    stand = _umschichtstand(client)
+    assert (stand["schritt"], stand["betrag"]) == (3, 5_000)
+
+
+@pytest.mark.parametrize("grenze,erwartet", [(None, 200), (7, 7), (0, 0)])
+def test_die_hoechstgebuehr_kommt_bei_lnd_an(client, lnd_voll, monkeypatch,
+                                             grenze, erwartet):
+    """Leer heisst "der Vorschlag", eine Null heisst null."""
+    _kanalbereit(client, monkeypatch)
+    _ring(lnd_voll)
+    _schichte(client, gebuehrengrenze=grenze)
+    _umschichtstand(client)
+    assert lnd_voll.gezahlt["fee_limit_sat"] == str(erwartet)
+
+
+def test_der_stand_sagt_wie_oft_und_wo_es_hing(client, lnd_voll, monkeypatch):
+    """ROT vorher: "Es liess sich kein Rundweg finden: FAILURE_REASON_TIMEOUT",
+    mehr nicht."""
+    _kanalbereit(client, monkeypatch)
+    _ring(lnd_voll)
+    lnd_voll.zahl_meldungen = [
+        {"result": {"status": "IN_FLIGHT", "htlcs": [
+            _umschicht_htlc(1, 1), _umschicht_htlc(2, 2),
+            _umschicht_htlc(3, 2)]}},
+        {"result": {"status": "FAILED", "htlcs": [],
+                    "failure_reason": "FAILURE_REASON_ERROR"}}]
+    assert _schichte(client).status_code == 200
+    stand = _umschichtstand(client)
+    assert stand["lage"] == "gescheitert"
+    assert stand["grund"] == "FAILURE_REASON_ERROR"
+    assert stand["versuche"] == 3
+    assert stand["gehangen"] == {"ab_von": 1, "vor_nach": 2}
+    assert stand["von"] == "12345" and stand["nach"] == KENNUNG66
+
+
+def test_der_stand_braucht_eine_sitzung_aber_keine_pin(client, lnd_voll,
+                                                       monkeypatch):
+    from fastapi.testclient import TestClient
+    _kanalbereit(client, monkeypatch)
+    fremd = TestClient(client.app)
+    assert fremd.get("/api/lightning/umschichten/stand").status_code == 401
+    assert client.get("/api/lightning/umschichten/stand").status_code == 200
+
+
+@pytest.mark.parametrize("aenderung", [
+    {"nach": "abc"}, {"von": ""}, {"von": "١٢٣"}, {"betrag": 0}])
+def test_eine_falsche_angabe_wird_gleich_abgesagt(client, lnd_voll,
+                                                  monkeypatch, aenderung):
+    """Nicht erst im Hintergrund: dann muesste man sich die Absage abholen."""
+    _kanalbereit(client, monkeypatch)
+    _ring(lnd_voll)
+    a = client.post("/api/lightning/umschichten", json={
+        "von": "12345", "nach": KENNUNG66, "betrag": 20_000, "pin": PIN,
+        **aenderung})
+    assert a.status_code == 400, a.text
+    assert a.json()["detail"]["meldung"] == "umschichten_abgelehnt"
+    assert lnd_voll.gezahlt is None
+    assert client.get("/api/lightning/umschichten/stand").json()["lage"] == "keine"
+
+
+def test_ein_fehler_in_der_suche_heisst_unklar_und_nicht_frei(
+        client, lnd_voll, monkeypatch):
+    """Bliebe "sucht" stehen, waere der Knopf bis zum Neustart zu. Hiesse es
+    "gescheitert", duerfte man wiederholen, was vielleicht noch laeuft."""
+    from satcortex import api as api_modul
+    _kanalbereit(client, monkeypatch)
+    _ring(lnd_voll)
+
+    def kaputt(*a, **k):
+        raise RuntimeError("damit hat niemand gerechnet")
+    monkeypatch.setattr(api_modul.rundweg, "suchen", kaputt)
+    assert _schichte(client).status_code == 200
+    assert _umschichtstand(client)["lage"] == "unklar"
+
+
 def test_bleibt_die_antwort_aus_kommt_die_kennung_mit(client, lnd_voll,
                                                       monkeypatch):
     _kanalbereit(client, monkeypatch)
     _ring(lnd_voll)
     lnd_voll.zahl_meldungen = [{"result": {"status": "IN_FLIGHT"}},
                                "ausbleiben"]
-    a = client.post("/api/lightning/umschichten", json={
-        "von": "12345", "nach": KENNUNG66, "betrag": 20_000, "pin": PIN})
-    assert a.status_code == 504, a.text
-    d = a.json()["detail"]
-    assert d["meldung"] == "umschichten_unklar"
-    assert d["kennung"] == "cd" * 32
+    assert _schichte(client).status_code == 200
+    stand = _umschichtstand(client)
+    assert stand["lage"] == "unklar"
+    assert stand["kennung"] == "cd" * 32
     assert lnd_voll.gezahlt is not None
+
+    # Steht der Ausgang spaeter fest, steht er auch im Stand. Sonst sperrte
+    # jedes Oeffnen der Seite den Knopf noch einmal.
+    lnd_voll.verfolg_meldungen = [{"result": {
+        "status": "SUCCEEDED", "value_sat": "20000", "fee_sat": "3"}}]
+    client.get("/api/lightning/umschichten/abwarten?kennung=" + "ab" * 32)
+    assert _umschichtstand(client)["lage"] == "unklar", "eine andere Zahlung"
+    client.get("/api/lightning/umschichten/abwarten?kennung=" + "cd" * 32)
+    stand = _umschichtstand(client)
+    assert stand["lage"] == "fertig" and stand["gebuehr"] == 3
 
 
 # ── Ein Strom ohne Endergebnis ist kein Fehlschlag (02.12.2026) ─────────────
@@ -6853,18 +7027,17 @@ def test_ohne_endergebnis_ist_die_zahlung_unklar_und_nicht_gescheitert(
 def test_ohne_endergebnis_ist_das_umschichten_unklar(client, lnd_voll,
                                                      monkeypatch, ausgang):
     """ROT vorher: 400 umschichten_gescheitert bzw. 503 -- und ein zweiter
-    Druck haette mit einer neuen Rechnung ein zweites Mal umgeschichtet."""
+    Druck haette mit einer neuen Rechnung ein zweites Mal umgeschichtet.
+    Seit dem 17.12.2026 steht es im Stand der Suche."""
     _kanalbereit(client, monkeypatch)
     _ring(lnd_voll)
     zeile = ({"error": {"code": 14, "message": "server shutting down"}}
              if ausgang == "fehlerzeile" else ausgang)
     lnd_voll.zahl_meldungen = [{"result": {"status": "IN_FLIGHT"}}, zeile]
-    a = client.post("/api/lightning/umschichten", json={
-        "von": "12345", "nach": KENNUNG66, "betrag": 20_000, "pin": PIN})
-    assert a.status_code == 504, a.text
-    d = a.json()["detail"]
-    assert d["meldung"] == "umschichten_unklar"
-    assert d["kennung"] == "cd" * 32
+    assert _schichte(client).status_code == 200
+    stand = _umschichtstand(client)
+    assert stand["lage"] == "unklar"
+    assert stand["kennung"] == "cd" * 32
 
 
 def test_ein_endgueltiges_scheitern_bleibt_ein_scheitern(client, lnd_voll,
@@ -7515,6 +7688,39 @@ def test_eigenes_umschichten_steht_als_umschichten_da(client, monkeypatch):
     [(seit_s, eigene)] = gefragt
     assert eigene == {"1", "2"}
     assert seit_s <= (jetzt - 900_000) // 1000, "auch die aelteste Zeile zaehlt"
+
+
+def test_ein_gescheitertes_umschichten_bleibt_in_der_liste_ein_umschichten(
+        client, lnd_voll, monkeypatch):
+    """DER BEFUND VOM 17.12.2026: LND loescht die gescheiterten Versuche,
+    sobald die Zahlung zu Ende ist -- in der Liste standen zwei eigene
+    Umschichtungen danach als "an dich" da, wie die Zahlung eines Fremden.
+    ROT vorher: richtung "an_dich"."""
+    import time as zeitmodul
+
+    from satcortex import store as st
+    _kanalbereit(client, monkeypatch)
+    _ring(lnd_voll)
+    jetzt = int(zeitmodul.time() * 1000)
+    versuch = {**_umschicht_htlc(1, 2),
+               "attempt_time_ns": str((jetzt - 4_000) * 1_000_000),
+               "resolve_time_ns": str((jetzt - 1_000) * 1_000_000)}
+    lnd_voll.zahl_meldungen = [
+        {"result": {"status": "IN_FLIGHT", "htlcs": [versuch]}},
+        {"result": {"status": "FAILED", "htlcs": [],
+                    "failure_reason": "FAILURE_REASON_ERROR"}}]
+    # Die Zahlungsliste von LND kennt die Zahlung, aber keinen Versuch mehr.
+    lnd_voll.zahlungen_roh = [{"status": "FAILED", "htlcs": []}]
+    assert _schichte(client).status_code == 200
+    _umschichtstand(client)
+    ablage = st.Ablage(str(client.tmp / "fast" / "app" / "auswertung.db"))
+    ablage.htlc_merken({"zeit_ms": jetzt - 2_000, "art": "link_fehl",
+                        "rein_kanal": "67890", "raus_kanal": None,
+                        "betrag": 0, "gebuehr": 0,
+                        "grund": "MPP_INVOICE_TIMEOUT"})
+    d = client.get("/api/lightning/htlc").json()
+    assert [g["richtung"] for g in d["gruende"]] == ["umschichten"]
+    assert [e["richtung"] for e in d["ereignisse"]] == ["umschichten"]
 
 
 def test_ohne_zahlungsliste_bleibt_alles_wie_es_war(client, monkeypatch):
@@ -8482,6 +8688,99 @@ def test_je_kanal_hoechstens_einmal_am_tag(client, lnd_netzgraph):
     assert _wahl(client)["kanaele"][ROUTING_KANAL["channel_point"]]["zuletzt_s"]
 
 
+# ── Zwei Kanaele zur selben Gegenstelle (17.12.2026) ────────────────────────
+
+ZWEITER_KANAL = {**ROUTING_KANAL, "chan_id": "1002",
+                 "channel_point": "ee" * 32 + ":1", "capacity": "2000000",
+                 "local_balance": "0", "remote_balance": "2000000"}
+
+
+def _zu_zweit(client, lnd_netzgraph, monkeypatch, anteil_voll=0.9):
+    """Alpha voll auf deiner Seite, der zweite Kanal zu Alpha leer. Gibt die
+    Saetze zurueck, die bei LND ankommen: [(Kanalpunkt, ppm)]."""
+    from satcortex import api as api_modul
+    _richte_ein(client)
+    _messreihe(client, [120, 130, 125, 140, 135, 128, 132, 138])
+    lnd_netzgraph.eigen = 40
+    lnd_netzgraph.kanaele_roh = [ROUTING_KANAL, ZWEITER_KANAL]
+    _fuellstaende(client, anteil=anteil_voll, verfuegbar=4_000_000)
+    _fuellstaende(client, anteil=0.0, verfuegbar=0, nummer="1002")
+    _messen(client)
+    gesetzt = []
+    echt = api_modul.lnd.setze_gebuehren
+
+    def setze(knoten, basis, satz, sperre, punkt="", **mehr):
+        gesetzt.append((punkt, satz))
+        return echt(knoten, basis, satz, sperre, punkt, **mehr)
+    monkeypatch.setattr(api_modul.lnd, "setze_gebuehren", setze)
+    return gesetzt
+
+
+def test_zwei_kanaele_zum_selben_partner_kosten_dasselbe(
+        client, lnd_netzgraph, monkeypatch):
+    """ROT vorher: 62 ppm fuer den vollen, 375 fuer den leeren -- und wer
+    durch will, rechnet mit dem teureren."""
+    gesetzt = _zu_zweit(client, lnd_netzgraph, monkeypatch)
+    r = client.post("/api/lightning/gebuehrenautomatik", json={"automatik": True})
+    assert r.json()["getan"] is True, r.text
+    assert dict(gesetzt) == {ROUTING_KANAL["channel_point"]: 62,
+                             ZWEITER_KANAL["channel_point"]: 62}
+    vorschau = {k["nummer"]: k["steuerung"] for k in
+                client.get("/api/lightning/kanaele").json()["kanaele"]}
+    assert {v["stufe"] for v in vorschau.values()} == {1}
+    assert all(v["gemeinsam"] for v in vorschau.values())
+
+
+def test_wer_einen_umstellt_stellt_den_anderen_gleich_mit_nach(
+        client, lnd_netzgraph, monkeypatch):
+    """Der leere stand allein auf Automatik, also auf Stufe 4. Kommt der
+    volle dazu, darf der leere nicht noch einen Tag teuer bleiben."""
+    gesetzt = _zu_zweit(client, lnd_netzgraph, monkeypatch)
+
+    def stelle(kanal):
+        r = client.post("/api/lightning/kanal/steuerung", json={
+            "punkt": kanal["channel_point"], "gebuehr": "automatik",
+            "hoechstbetrag": "fuellstand"})
+        assert r.status_code == 200, r.text
+    stelle(ZWEITER_KANAL)
+    assert gesetzt == [(ZWEITER_KANAL["channel_point"], 375)]
+    gesetzt.clear()
+    stelle(ROUTING_KANAL)
+    assert dict(gesetzt) == {ROUTING_KANAL["channel_point"]: 62,
+                             ZWEITER_KANAL["channel_point"]: 62}
+
+
+def test_ein_fester_kanal_bleibt_auch_neben_seinem_geschwister_unberuehrt(
+        client, lnd_netzgraph, monkeypatch):
+    gesetzt = _zu_zweit(client, lnd_netzgraph, monkeypatch)
+    _gebuehrenwahl_setzen(client, {"kanaele": {
+        ROUTING_KANAL["channel_point"]: {"gebuehr": "fest",
+                                         "hoechstbetrag": "fest"}}})
+    client.post("/api/lightning/gebuehrenautomatik", json={"automatik": True})
+    assert dict(gesetzt) == {ZWEITER_KANAL["channel_point"]: 375}
+
+
+def test_gesetzt_wird_erst_wenn_beide_wieder_duerfen(client, lnd_netzgraph,
+                                                     monkeypatch):
+    """Sonst laege der eine bis zu einem Tag lang neben dem anderen."""
+    import time as zeitmodul
+    gesetzt = _zu_zweit(client, lnd_netzgraph, monkeypatch)
+    jetzt = int(zeitmodul.time())
+
+    def eintraege(zweiter_vor_s):
+        return {"automatik": True, "kanaele": {
+            ROUTING_KANAL["channel_point"]: {"stufe": 2,
+                                             "zuletzt_s": jetzt - 90_000},
+            ZWEITER_KANAL["channel_point"]: {"stufe": 2,
+                                             "zuletzt_s": jetzt - zweiter_vor_s}}}
+    _gebuehrenwahl_setzen(client, eintraege(3_600))
+    client.app.state.gebuehren_nachziehen()
+    assert gesetzt == []
+    _gebuehrenwahl_setzen(client, eintraege(90_000))
+    client.app.state.gebuehren_nachziehen()
+    assert len(gesetzt) == 2 and {satz for _, satz in gesetzt} == {62}
+
+
 def test_ohne_messreihe_fasst_die_automatik_keinen_kanal_an(client, lnd_netzgraph):
     """Direkt nach dem Update oder bei einem neuen Kanal gibt es nur ein paar
     Messungen -- das ist der Augenblick, kein Durchschnitt. Die Automatik
@@ -8603,6 +8902,7 @@ def test_die_kanalliste_zeigt_was_die_automatik_taete(client, lnd_netzgraph):
     assert kanal["hoechstbetrag_sat"] == 4_950_000
     assert kanal["steuerung"] == {
         "gebuehr": "fest", "hoechstbetrag": "fest", "stufe": 2,
+        "gemeinsam": False,
         "wuerde_ppm": 125, "wuerde_hoechstbetrag_sat": 1_500_000,
         # Seit 03.12.2026: der Anker je Gegenstelle und der Rueckweg-Rabatt.
         # Noch kein Ankerverlauf -- also das Netz. Den eingehenden Satz nennt

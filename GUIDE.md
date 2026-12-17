@@ -674,6 +674,21 @@ through your node, route knowledge) and *Protection* (watchtowers). On a phone
 every row and every table turns into stacked blocks with the column names
 beside the values — nothing scrolls sideways.
 
+**Rebalancing.** A payment to yourself: out through one channel, back in via
+another peer. The search runs on the server for up to five minutes, so you can
+leave the page and come back to it. *Maximum fee* is what the round trip may
+cost at most; left empty, that is 1 % of the amount and at least 5 sat.
+Attempts that fail cost nothing. Tick *Also try smaller amounts* if half the
+amount, or a quarter, is worth having when the whole does not get through. The
+app still moves money once at most, and the maximum fee shrinks in proportion.
+Without the tick it stays with the amount you entered.
+
+While the search runs, and when it fails, the app says how many routes were
+tried and where they got stuck: right after the peer you leave through, along
+the way, or just before the peer you come back through. If the outcome is ever
+open, nothing is sent a second time; the app follows that payment until it is
+settled.
+
 **Look first.** Under *Channels* you can inspect a peer before opening a
 channel to it. The information comes from your OWN graph — every node announces
 itself, and yours heard it. Nobody is asked and nobody is told whom you are
@@ -812,6 +827,13 @@ enough measurements — right after the update, or a channel that is new — wai
 until at least half the period has been measured; until then its row says it
 is still measuring. At the step boundaries there are five percentage points of
 slack, so a channel sitting at 50 % does not flip back and forth.
+
+**Several channels to the same peer cost the same.** Whoever routes through
+your node sees parallel channels to one neighbour as a single way and reckons
+with the dearest of them; which one the payment then takes is up to your node.
+So the step of all automatic channels to one peer follows the fullest of them,
+and they change together. The maximum per payment stays that of each channel.
+A channel set to *fixed* is left alone and sets no example.
 
 **It never moves money.** It changes the price and the maximum per payment,
 nothing else. Rebalancing stays a button you press, with your PIN.

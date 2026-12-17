@@ -4,6 +4,58 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Improved: rebalancing searches long enough, and says where it got stuck
+
+A rebalance was given one minute, the time for paying an invoice. When that
+ran out the app said "no round trip could be found", with LND's raw code
+behind it. That was wrong: LND had found more routes to try and ran out of
+time.
+
+- **Five minutes, in the background.** The request answers right away and the
+  search runs on the server. You can leave the page; on return it shows how far
+  the search is, or how it ended.
+- **A maximum fee you can see and set.** The limit of 1 % of the amount, at
+  least 5 sat, has always applied but was shown nowhere. The form now has a
+  field for it. Left empty, that limit still applies.
+- **Smaller amounts, if you want them.** Tick *Also try smaller amounts* and
+  the search goes on with half the amount, then a quarter, when the whole does
+  not get through. It moves money once at most, and the maximum fee shrinks in
+  proportion. Off by default.
+- **Where it got stuck.** The number of routes tried, and how many failed at
+  your own channel, right after the peer you leave through, along the way, or
+  just before the peer you come back through.
+- **Plain sentences** instead of `FAILURE_REASON_TIMEOUT`.
+
+As before, nothing is sent a second time while the outcome of a payment is
+open. Paying an invoice keeps its one minute.
+
+`POST /api/lightning/umschichten` now returns as soon as the search has
+started; the progress and the result are at
+`GET /api/lightning/umschichten/stand`.
+
+### Fixed: two channels to the same peer got two different fees
+
+The automation looked at every channel on its own. With a full channel and an
+empty one to the same peer it made the empty one expensive, and with it both:
+whoever routes through your node reckons with the dearest of your channels to a
+neighbour. Automatic channels to the same peer now follow the fullest of them
+and change together. The maximum per payment stays per channel, and channels
+set to *fixed* are not touched.
+
+### Fixed: your own failed rebalancing showed up as someone else's payment
+
+Under *What went through your node*, a rebalance that had failed was listed as
+a payment to you. LND forgets the attempts of a payment once it has failed, and
+the list relied on them. The app now keeps its own record, as long as the rest
+of that list. Rebalances that failed before this update keep their old label.
+
+### Fixed: "the same channel" for two channels to one peer
+
+Trying to rebalance between two channels to the same peer was refused as being
+the same channel. It now says why it is not worth doing.
+
 ## [1.10.1] — 2026-12-11
 
 Fixes from running a node: money between opening a channel and its

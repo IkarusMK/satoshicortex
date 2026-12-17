@@ -180,3 +180,87 @@ def test_der_rabatt_bleibt_in_den_grenzen_die_lnd_annimmt():
     ohne accept-positive-inbound-fees nie ueber null."""
     plan = _leer_plan(anker=10_000)
     assert -ks.HOECHSTSATZ_PPM <= plan["eingang_ppm"] <= 0
+
+
+# ── Mehrere Kanaele zur selben Gegenstelle (17.12.2026) ────────────────────
+#
+# Aus dem Betrieb: zu einem Partner mit einem vollen Kanal kam ein zweiter,
+# leerer dazu. Die Automatik haette den leeren auf Stufe 4 gesetzt. Wer durch
+# den Knoten will, rechnet unter mehreren Kanaelen zum selben Nachbarn aber
+# mit dem teuersten, der den Betrag traegt -- der volle waere also mit
+# verteuert gewesen.
+
+PARTNER = "02" + "ab" * 32
+VOLL = {"punkt": "aa:0", "nummer": "1", "kennung": PARTNER,
+        "kapazitaet": 800_000, "verfuegbar": 710_000, "anteil_hier": 0.9,
+        "hinaus_hoechstens": 792_000}
+LEER = {"punkt": "bb:0", "nummer": "2", "kennung": PARTNER,
+        "kapazitaet": 4_000_000, "verfuegbar": 0, "anteil_hier": 0.0,
+        "hinaus_hoechstens": 3_960_000}
+ANDERER = {"punkt": "cc:0", "nummer": "3", "kennung": "03" + "cd" * 32,
+           "kapazitaet": 2_000_000, "verfuegbar": 0, "anteil_hier": 0.0,
+           "hinaus_hoechstens": 1_980_000}
+ALLE = [VOLL, LEER, ANDERER]
+REIHEN = {"1": {"anteil": 0.9, "verfuegbar": 710_000, "messungen": 24},
+          "2": {"anteil": 0.0, "verfuegbar": 0, "messungen": 24},
+          "3": {"anteil": 0.0, "verfuegbar": 0, "messungen": 24}}
+
+
+def _plan(kanal, eintraege=None, reihen=REIHEN, alle=True):
+    eintraege = eintraege or {}
+    return ks.planen(kanal, reihen.get(kanal["nummer"]), 100,
+                     eintraege.get(kanal["punkt"]) or {}, None, None, None,
+                     ks.vorbild(kanal, ALLE, reihen, eintraege, alle, 1))
+
+
+def test_zwei_kanaele_zum_selben_partner_bekommen_denselben_satz():
+    """ROT vorher: 50 ppm fuer den vollen, 300 ppm fuer den leeren."""
+    voll, leer = _plan(VOLL), _plan(LEER)
+    assert (voll["stufe"], voll["satz_ppm"]) == (1, 50)
+    assert (leer["stufe"], leer["satz_ppm"]) == (1, 50)
+    assert voll["gemeinsam"] and leer["gemeinsam"]
+    # Der Rabatt fuer den Rueckweg gehoert zur Stufe.
+    assert leer["eingang_ppm"] == 0
+
+
+def test_die_summe_der_beiden_waere_die_falsche_frage():
+    """0,9 Mio von 6 Mio sind 15 % -- zusammen gerechnet waeren beide "fast
+    leer" und teuer, obwohl der eine voll ist."""
+    assert ks.stufe(720_000 / 4_800_000) == 4
+    assert _plan(LEER)["stufe"] == 1
+
+
+def test_der_hoechstbetrag_bleibt_der_des_einzelnen_kanals():
+    assert _plan(VOLL)["hoechstbetrag_sat"] == 350_000
+    assert _plan(LEER)["hoechstbetrag_sat"] == 40_000    # 1 % von 4 Mio
+
+
+def test_ein_kanal_zu_jemand_anderem_bleibt_fuer_sich():
+    plan = _plan(ANDERER)
+    assert plan["stufe"] == 4 and plan["gemeinsam"] is False
+
+
+def test_ein_fester_kanal_gibt_nichts_vor():
+    """Sein Preis ist entschieden. Nach ihm richtet sich keine Automatik."""
+    plan = _plan(LEER, {"aa:0": {"gebuehr": "fest"}})
+    assert plan["stufe"] == 4 and plan["gemeinsam"] is False
+
+
+def test_ohne_messreihe_gibt_ein_kanal_nichts_vor():
+    """Nie nach dem Augenblick -- das gilt auch fuers Vorbild."""
+    reihen = {**REIHEN, "1": {**REIHEN["1"], "messungen": 3}}
+    assert _plan(LEER, reihen=reihen)["stufe"] == 4
+
+
+def test_das_spiel_an_der_grenze_ist_fuer_beide_dasselbe():
+    """Der volle liegt bei 78 % und war auf Stufe 1: er bleibt dort. Der
+    leere darf nicht nach seiner eigenen Stufe 2 anders entscheiden."""
+    reihen = {**REIHEN, "1": {**REIHEN["1"], "anteil": 0.78}}
+    eintraege = {"aa:0": {"stufe": 1}, "bb:0": {"stufe": 2}}
+    assert _plan(VOLL, eintraege, reihen)["stufe"] == 1
+    assert _plan(LEER, eintraege, reihen)["stufe"] == 1
+
+
+def test_ohne_kennung_gehoert_niemand_zusammen():
+    ohne = [{**VOLL, "kennung": ""}, {**LEER, "kennung": ""}]
+    assert ks.vorbild(ohne[1], ohne, REIHEN, {}, True, 1) is None

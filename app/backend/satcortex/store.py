@@ -168,6 +168,25 @@ CREATE TABLE IF NOT EXISTS htlc (
 CREATE INDEX IF NOT EXISTS htlc_nach_zeit ON htlc(zeit_ms);
 CREATE INDEX IF NOT EXISTS htlc_nach_grund ON htlc(grund);
 
+-- Die Versuche der eigenen Umschichtungen: ueber welche Kanaele, wann.
+--
+-- DER BEFUND VOM 17.12.2026: die Liste "Was durch deinen Knoten ging"
+-- erkannte eigenes Umschichten an LNDs Zahlungsliste. LND loescht die
+-- gescheiterten Versuche aber, sobald eine Zahlung zu Ende ist -- danach
+-- standen sie als "von dir" und "an dich" da, wie die Zahlung eines Fremden.
+-- rundweg.py schreibt sie deshalb mit, waehrend sie laufen. So lange
+-- aufbewahrt wie die htlc-Zeilen, zu denen sie gehoeren.
+CREATE TABLE IF NOT EXISTS umschichtversuch (
+    versuch     TEXT PRIMARY KEY,     -- Zahlungskennung:Nummer bei LND
+    von_ms      INTEGER NOT NULL,
+    bis_ms      INTEGER NOT NULL,
+    raus_kanal  TEXT,
+    rein_kanal  TEXT,
+    betrag      INTEGER
+);
+CREATE INDEX IF NOT EXISTS umschichtversuch_nach_zeit
+    ON umschichtversuch(von_ms);
+
 -- Wie voll jeder Kanal auf unserer Seite ist, stuendlich gemessen.
 --
 -- Aus dem Betrieb, 30.09.2026: ein Schwall, der einen Kanal fuer ein paar
@@ -880,6 +899,30 @@ class Ablage:
             "ORDER BY zeit_ms DESC LIMIT ?",
             (int(seit_ms), int(grenze))).fetchall()]
 
+    # ── Die eigenen Umschicht-Versuche ────────────────────────────────
+    def umschicht_merken(self, versuche: List[Dict]) -> None:
+        """Was rundweg.py mitgeschrieben hat. Derselbe Versuch zaehlt nur
+        einmal."""
+        with self._schreibend() as v:
+            v.executemany(
+                "INSERT OR REPLACE INTO umschichtversuch (versuch, von_ms,"
+                " bis_ms, raus_kanal, rein_kanal, betrag) VALUES (:versuch,"
+                " :von_ms, :bis_ms, :raus_kanal, :rein_kanal, :betrag)",
+                versuche)
+
+    def umschicht_versuche(self, seit_ms: int = 0) -> List[Dict]:
+        """In derselben Form wie lnd.umschicht_versuche."""
+        return [dict(r) for r in self.v.execute(
+            "SELECT raus_kanal, rein_kanal, von_ms, bis_ms, betrag"
+            " FROM umschichtversuch WHERE bis_ms >= ? ORDER BY von_ms",
+            (int(seit_ms),)).fetchall()]
+
+    def umschicht_aufraeumen(self, tage: int = NACHRICHTEN_TAGE) -> int:
+        grenze = int((time.time() - max(1, int(tage)) * 86400) * 1000)
+        with self._schreibend() as v:
+            return v.execute("DELETE FROM umschichtversuch WHERE bis_ms < ?",
+                             (grenze,)).rowcount
+
     # ── Der Fuellstand der Kanaele ────────────────────────────────────
     def fuellstand_merken(self, kanaele: List[Dict], zeit_s: int) -> None:
         """Eine Messung je Kanal. Derselbe Zeitpunkt zaehlt nur einmal."""
@@ -1212,6 +1255,14 @@ class LeereAblage:
                                  grenze: int = HTLC_EIGENE_HOECHSTENS
                                  ) -> List[Dict]:
         return []
+
+    umschicht_merken = _nichts
+
+    def umschicht_versuche(self, seit_ms: int = 0) -> List[Dict]:
+        return []
+
+    def umschicht_aufraeumen(self, tage: int = NACHRICHTEN_TAGE) -> int:
+        return 0
 
     fuellstand_merken = _nichts
 

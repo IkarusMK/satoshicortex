@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import fernzugang, netz, ziele
 
@@ -2679,8 +2679,10 @@ def rechnung_lesen(knoten: Knoten, rechnung: str) -> Dict[str, Any]:
     }
 
 
-def _zahlstrom(knoten: Knoten, daten: Dict[str, Any],
-               kennung: str) -> Dict[str, Any]:
+def _zahlstrom(knoten: Knoten, daten: Dict[str, Any], kennung: str,
+               zeitlimit_s: float = ZAHLUNG_ZEITLIMIT_SEKUNDEN,
+               zuhoeren: Optional[Callable[[Dict[str, Any]], None]] = None
+               ) -> Dict[str, Any]:
     """SendPaymentV2 lesen, bis LND sagt, wie es ausging -- die letzte Meldung.
 
     Fuer das Zahlen einer Rechnung und fuers Umschichten derselbe Weg, weil
@@ -2710,13 +2712,18 @@ def _zahlstrom(knoten: Knoten, daten: Dict[str, Any],
     vor der ersten Meldung: die Anfrage kann angekommen sein. Eine abgelehnte
     Verbindung vor der ersten Meldung dagegen heisst, LND hat die Zahlung
     nie gesehen.
+
+    "zeitlimit_s" ist dasselbe Zeitlimit, das in daten["timeout_seconds"] an
+    LND geht. "zuhoeren" bekommt jede Meldung, auch die Zwischenstaende: nur
+    dort stehen die gescheiterten Versuche, am Ende loescht LND sie (Befund
+    vom 17.12.2026, siehe rundweg.py).
     """
     letzte: Dict[str, Any] = {}
     angenommen = False
     try:
         for meldung in knoten.strom(
                 "/v2/router/send", daten, macaroon=EIGENES_MACAROON,
-                zeitlimit=ZAHLUNG_ZEITLIMIT_SEKUNDEN + ZAHLUNG_LUFT_SEKUNDEN):
+                zeitlimit=zeitlimit_s + ZAHLUNG_LUFT_SEKUNDEN):
             if meldung.get("error"):
                 if not angenommen:
                     raise LndFehler(str(meldung["error"]))
@@ -2728,6 +2735,8 @@ def _zahlstrom(knoten: Knoten, daten: Dict[str, Any],
             ergebnis = meldung.get("result") or {}
             if ergebnis:
                 letzte = ergebnis
+                if zuhoeren is not None:
+                    zuhoeren(ergebnis)
             if ergebnis.get("status") in ("SUCCEEDED", "FAILED"):
                 break
     except ZahlungUnterwegs:
@@ -3059,29 +3068,34 @@ def rechnung_stornieren(knoten: Knoten, kennung: str) -> None:
 #       statt es zu verbessern.
 
 
-def rechnung_ausstellen(knoten: Knoten, betrag_sat: int,
-                        zweck: str = "") -> Dict[str, Any]:
+# Wie lange die eigene Rechnung mindestens gilt.
+UMSCHICHTEN_RECHNUNG_MINDESTENS_S = 300
+
+
+def rechnung_ausstellen(knoten: Knoten, betrag_sat: int, zweck: str = "",
+                        zeitlimit_s: float = ZAHLUNG_ZEITLIMIT_SEKUNDEN
+                        ) -> Dict[str, Any]:
     """Die Rechnung fuers Umschichten -- kurz gueltig, eigener Zweck.
 
-    Sie wird in Sekunden bezahlt oder gar nicht; deshalb laeuft sie schnell
-    ab statt eine Stunde lang offen zu stehen. Zurueck kommen die Rechnung
+    Sie wird in Minuten bezahlt oder gar nicht; deshalb laeuft sie schnell
+    ab statt eine Stunde lang offen zu stehen. Aber nie VOR der Suche, die
+    sie bezahlen soll: das Doppelte der Suchzeit, weil ein Versuch kurz vor
+    Schluss noch unterwegs sein kann (17.12.2026). Zurueck kommen die Rechnung
     UND ihre Kennung: mit der laesst sich die Zahlung weiterverfolgen, wenn
     sie in der Frist kein Ergebnis bringt.
     """
     return rechnung_erstellen(
         knoten, betrag_sat, zweck or UMSCHICHTEN_ZWECK,
-        int(ZAHLUNG_ZEITLIMIT_SEKUNDEN * 5))
+        max(UMSCHICHTEN_RECHNUNG_MINDESTENS_S, int(zeitlimit_s * 2)))
 
 
-def umschichten(knoten: Knoten, von_nummer: str, nach_kennung: str,
-                betrag_sat: int, gebuehrengrenze_sat: int) -> Dict[str, Any]:
-    """Liquiditaet von einem eigenen Kanal in einen anderen schieben.
+def umschichten_pruefen(von_nummer: str, nach_kennung: str,
+                        betrag_sat: int) -> Tuple[str, str]:
+    """Die Angaben fuers Umschichten -- geprueft, BEVOR etwas losgeht.
 
-    "von" ist der Kanal, durch den es HINAUSgeht -- der wird leerer.
-    "nach" ist die Gegenstelle, ueber die es ZURUECKkommt -- der wird voller.
-
-    Beides muss vorgegeben werden, sonst sucht LND sich irgendeinen Weg und
-    schichtet womoeglich genau falsch herum um.
+    Seit die Suche im Hintergrund laeuft (17.12.2026), fragt api.py das schon
+    vor dem Start: eine falsche Angabe ist eine Absage auf die Anfrage und
+    kein gescheiterter Versuch, den man sich erst abholen muss.
     """
     nach = (nach_kennung or "").strip().lower()
     if len(nach) != KENNUNG_ZEICHEN or any(
@@ -3094,23 +3108,44 @@ def umschichten(knoten: Knoten, von_nummer: str, nach_kennung: str,
         raise LndFehler("Der Ausgangskanal fehlt.")
     if betrag_sat <= 0:
         raise LndFehler("Ohne Betrag gibt es nichts umzuschichten.")
+    return nummer, nach
 
-    ausgestellt = rechnung_ausstellen(knoten, betrag_sat)
+
+def umschichten(knoten: Knoten, von_nummer: str, nach_kennung: str,
+                betrag_sat: int, gebuehrengrenze_sat: int,
+                zeitlimit_s: int = ZAHLUNG_ZEITLIMIT_SEKUNDEN,
+                zuhoeren: Optional[Callable[[Dict[str, Any]], None]] = None
+                ) -> Dict[str, Any]:
+    """Liquiditaet von einem eigenen Kanal in einen anderen schieben.
+
+    "von" ist der Kanal, durch den es HINAUSgeht -- der wird leerer.
+    "nach" ist die Gegenstelle, ueber die es ZURUECKkommt -- der wird voller.
+
+    Beides muss vorgegeben werden, sonst sucht LND sich irgendeinen Weg und
+    schichtet womoeglich genau falsch herum um.
+
+    EIN Versuch mit EINEM Betrag. Wie lange gesucht wird und was nach einem
+    Fehlschlag kommt, entscheidet rundweg.suchen.
+    """
+    nummer, nach = umschichten_pruefen(von_nummer, nach_kennung, betrag_sat)
+    ausgestellt = rechnung_ausstellen(knoten, betrag_sat,
+                                      zeitlimit_s=zeitlimit_s)
     daten: Dict[str, Any] = {
         "payment_request": ausgestellt["rechnung"],
-        "timeout_seconds": ZAHLUNG_ZEITLIMIT_SEKUNDEN,
+        "timeout_seconds": int(zeitlimit_s),
         "fee_limit_sat": str(int(gebuehrengrenze_sat)),
         # HIER an, und nur hier: das ist der Zweck des Vorgangs.
         "allow_self_payment": True,
         # Ohne diese beiden sucht LND sich einen beliebigen Rundweg.
-        "outgoing_chan_ids": [str(von_nummer).strip()],
+        "outgoing_chan_ids": [nummer],
         "last_hop_pubkey": base64.b64encode(bytes.fromhex(nach)).decode(),
     }
     # Losgeschickt, aber kein Ergebnis: mit der Kennung der eigenen Rechnung
     # laesst sie sich weiterverfolgen, statt dass jemand raten muss
     # (Befund vom 24.09.2026; seit dem 02.12.2026 auch beim Abriss und beim
     # Ende ohne Ergebnis, siehe _zahlstrom).
-    letzte = _zahlstrom(knoten, daten, ausgestellt["kennung"])
+    letzte = _zahlstrom(knoten, daten, ausgestellt["kennung"],
+                        zeitlimit_s=zeitlimit_s, zuhoeren=zuhoeren)
     return {
         "betrag": _zahl(letzte.get("value_sat")),
         "gebuehr": _zahl(letzte.get("fee_sat")),
@@ -3324,9 +3359,12 @@ def htlc_zusammenfassen(zeilen: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 # eines Fremden.
 #
 # Erkannt wird es an LNDs eigener Zahlungsliste (ListPayments, offchain:read
-# -- steckt im readonly.macaroon), nicht an einer eigenen Buchfuehrung: dort
-# steht jeder Versuch mit seinem Weg und seinem Zeitfenster, auch die
-# gescheiterten und auch die von vor diesem Tag. Eine Zahlung an sich selbst
+# -- steckt im readonly.macaroon): dort steht jeder Versuch mit seinem Weg und
+# seinem Zeitfenster. BERICHTIGT AM 17.12.2026: "auch die gescheiterten"
+# stimmte nur, solange die Zahlung laeuft. Ist sie zu Ende, loescht LND sie
+# (keep-failed-payment-attempts ist aus), und zwei gescheiterte Umschichtungen
+# standen wieder als "an dich" da. Was die Anwendung selbst losschickt,
+# schreibt sie deshalb mit (store.umschicht_merken). Eine Zahlung an sich selbst
 # kommt ueber einen EIGENEN Kanal zurueck. Bei einer Zahlung an jemand
 # anderen kann der letzte Kanal nur dann einer von uns sein, wenn der Weg aus
 # genau diesem einen Schritt besteht -- die direkte Zahlung an einen
@@ -3383,26 +3421,36 @@ def umschichtungen(knoten: Knoten, seit_s: int,
     return liste
 
 
+def versuch_lesen(versuch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Ein Versuch einer Zahlung (lnrpc.HTLCAttempt): hinaus ueber welchen
+    Kanal, zurueck ueber welchen, wann, und was ankommen sollte. None, wenn
+    der Weg nur aus einem Schritt besteht -- das ist kein Rundweg."""
+    schritte = (versuch.get("route") or {}).get("hops") or []
+    if len(schritte) < 2:
+        return None
+    return {
+        "raus_kanal": htlc_kanal(schritte[0].get("chan_id")),
+        "rein_kanal": htlc_kanal(schritte[-1].get("chan_id")),
+        "von_ms": _zahl(versuch.get("attempt_time_ns")) // 1_000_000,
+        "bis_ms": _zahl(versuch.get("resolve_time_ns")) // 1_000_000,
+        "betrag": _zahl(schritte[-1].get("amt_to_forward_msat")) // 1000,
+    }
+
+
 def umschicht_versuche(knoten: Knoten, seit_s: int,
                        eigene_kanaele: Set[str]) -> List[Dict[str, Any]]:
-    """Jeder Versuch einer Zahlung an sich selbst seit seit_s: hinaus ueber
-    welchen Kanal, zurueck ueber welchen, wann, und was ankommen sollte."""
+    """Jeder Versuch einer Zahlung an sich selbst seit seit_s.
+
+    Nur was LND noch weiss: die gescheiterten Versuche einer beendeten
+    Zahlung loescht es. Die hat rundweg.py mitgeschrieben, und api.py legt
+    beides zusammen (Befund vom 17.12.2026).
+    """
     versuche = []
     for zahlung in _zahlungen(knoten, seit_s):
         for versuch in zahlung.get("htlcs") or []:
-            schritte = (versuch.get("route") or {}).get("hops") or []
-            if len(schritte) < 2:
-                continue
-            zurueck = htlc_kanal(schritte[-1].get("chan_id"))
-            if zurueck not in eigene_kanaele:
-                continue
-            versuche.append({
-                "raus_kanal": htlc_kanal(schritte[0].get("chan_id")),
-                "rein_kanal": zurueck,
-                "von_ms": _zahl(versuch.get("attempt_time_ns")) // 1_000_000,
-                "bis_ms": _zahl(versuch.get("resolve_time_ns")) // 1_000_000,
-                "betrag": _zahl(schritte[-1].get("amt_to_forward_msat")) // 1000,
-            })
+            zeile = versuch_lesen(versuch)
+            if zeile is not None and zeile["rein_kanal"] in eigene_kanaele:
+                versuche.append(zeile)
     return versuche
 
 
