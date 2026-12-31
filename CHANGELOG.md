@@ -4,7 +4,7 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.12.0] — 2026-12-31
 
 The Mining page shows the right hash rate, and looks like the page of a mining
 pool: a name of your own, a chart of the last 24 hours or seven days, and a
