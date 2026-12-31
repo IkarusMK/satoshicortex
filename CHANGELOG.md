@@ -4,11 +4,11 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.11.1] — 2026-12-31
 
 Solo mining no longer loses a found block when something goes wrong at that
-moment, and a miner gets its work without waiting. The mining image
-(`satcortex-pool`) changes, and the application with it.
+moment, and a miner gets its work without waiting. The mining image and the
+application image change: nothing to do after the update.
 
 ### Fixed: a found block is not lost any more
 
