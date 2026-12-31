@@ -343,8 +343,10 @@ a name you choose: the hash rate over the last day or week, every device — and
 the odds, worked out from your own node's difficulty.
 
 <p align="center">
-  <img src="assets/screenshots/31-mining.png" width="90%"
+  <img src="assets/screenshots/31-mining.png" width="49%"
        alt="Mining: the pool's name, the hash rate now and over 24 hours, a chart of its history, and the devices with best and last share">
+  <img src="assets/screenshots/32-mining-week.png" width="49%"
+       alt="Mining: seven days of hash rate, the devices, the chance of a block, and the values for the miner with copy buttons">
 </p>
 
 **The world map.** Where the peers you are talking to actually sit, and where
