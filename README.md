@@ -338,12 +338,13 @@ you.
 </p>
 
 **Solo mining.** One switch, then the values to type into your miner, named
-exactly as the NerdMiner's setup page names them. Below, what your devices are
-doing — and the odds, worked out from your own node's difficulty.
+exactly as the NerdMiner's setup page names them. Then your own pool, under
+a name you choose: the hash rate over the last day or week, every device — and
+the odds, worked out from your own node's difficulty.
 
 <p align="center">
   <img src="assets/screenshots/31-mining.png" width="90%"
-       alt="Mining: the switch, the values for the miner with copy buttons, and the devices with hash rate, best share and the chance of a block">
+       alt="Mining: the pool's name, the hash rate now and over 24 hours, a chart of its history, and the devices with best and last share">
 </p>
 
 **The world map.** Where the peers you are talking to actually sit, and where

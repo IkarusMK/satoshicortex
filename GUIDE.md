@@ -1413,15 +1413,36 @@ user and `x` as the password. Some miners want it in one line:
 
 ### What the page shows
 
-The number of devices and their combined hash rate, one line per kind of
-device (the name the device sends, such as *NerdMiner* or *bitaxe*) with its
-best share, the best share so far, and the blocks found.
+**The name of your pool** is at the top; *Rename* changes it. Up to 32
+characters: letters without accents, digits, spaces and `. _ - + & ! ' ( ) /`.
+If your miner finds a block, this name is written into it, for good and
+visible to everyone, so choose nothing that gives you away. Left empty, it is
+"SatoshiCortex". Saving restarts the mining service once. The miners reconnect
+by themselves, and measuring the hash rate starts over.
 
-Below that, **the odds**, worked out from your own node's difficulty: the
-chance per block and how many years a block takes on average at this hash
-rate. For a NerdMiner (around 78 kH/s) that is hundreds of billions of years.
-It is a lottery ticket, not an income — and if a share does hit, the whole
-block is yours.
+**Four numbers:** the hash rate now, the average over 24 hours, the devices
+connected, and the best share so far.
+
+**The hash rate is an estimate.** A miner does not report it; the service works
+it out from the shares that come in, averaged over up to an hour. That is
+rough in the first minutes and within about 10 % later on. The miner's own
+display is more exact. The 24-hour average includes breaks: a miner that runs
+half the day shows half its hash rate there.
+
+**The chart** shows the last 24 hours, one point per ten minutes, or the last
+seven days, one point per hour. Zero means that no share came in. Point at the
+chart, or select it and use the arrow keys, to read a single value.
+
+**The devices**, one line per kind and worker name: the name the device sends,
+such as *NerdMiner* or *bitaxe*, and what follows the dot in the user field
+(`address.garage` shows up as *garage*). A device that was here within the last
+day stays in the list as not connected.
+
+Below that are the blocks found and **the odds**, worked out from your own
+node's difficulty: the chance per block and how many years a block takes on
+average at this hash rate. For a NerdMiner (around 78 kH/s) that is hundreds
+of billions of years. It is a lottery ticket, not an income — and if a share
+does hit, the whole block is yours.
 
 ### If a miner finds a block
 
@@ -1446,8 +1467,8 @@ accepted.
   network as well.
 - **Switching off** stops the service. Its login stays in Bitcoin Core's
   configuration, so switching on again does not restart bitcoind.
-- The service keeps a small database of devices and best shares under
-  `DATA_FAST/pool`. It is not needed for a restore.
+- The service keeps a small database of devices, best shares and seven days of
+  hash rate under `DATA_FAST/pool`. It is not needed for a restore.
 
 ## What needs backing up — and what does not
 

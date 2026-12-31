@@ -412,6 +412,10 @@ jobs:
             ls "$d"/patches/*.patch
             grep -q submitFoundBlock /opt/public-pool/dist/models/StratumV1Client.js || {
               echo "The service was built without our patches."; exit 1; }
+            # The last one as well: a patch that is enclosed but not applied
+            # would be a wrong statement about this image.
+            grep -q averageHashRate /opt/public-pool/dist/ORM/client/client.service.js || {
+              echo "The last patch is not built in."; exit 1; }
             if command -v npm >/dev/null 2>&1; then echo "npm is still inside"; exit 1; fi
             test "$(readlink /opt/public-pool/.env)" = /fast/config/pool.conf
             test "$(readlink /opt/public-pool/DB)" = /fast/pool

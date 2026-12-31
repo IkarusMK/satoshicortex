@@ -30,6 +30,10 @@ Datei jetzt auch:
   * Nach einem Neustart von bitcoind kommt die Arbeit von selbst, und ein
     Miner, der sofort wiederkommt, wartet nicht.
   * Als gefunden zaehlt nur, was Core angenommen hat.
+  * Die angezeigte Leistung stimmt mit dem ueberein, was der Miner selbst
+    gezaehlt hat, und jedes Geraet zaehlt genau einmal.
+  * Der eigene Name des Pools steht Zeichen fuer Zeichen im Block, und der
+    Verlauf der Hashrate reicht sieben Tage zurueck.
 
 Laeuft nur mit SATCORTEX_BITCOIND und einem von beiden:
   * SATCORTEX_POOL_ABBILD -- das gebaute Abbild. So macht es die CI
@@ -40,9 +44,11 @@ Laeuft nur mit SATCORTEX_BITCOIND und einem von beiden:
 3333, 3334 und 28332 muessen auf 127.0.0.1 frei sein.
 """
 import contextlib
+import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import time
 
@@ -81,6 +87,14 @@ BLOCKGEWICHT_VOLL = 3_900_000
 # ein Muster darin, bei dem mehrere Bits stehen.
 VERSIONSMASKE = 0x1FFFE000
 VERSIONSBITS = 0x0A5A6000 & VERSIONSMASKE
+# Mit allem, was an einem Namen heikel sein koennte (mining.pruefe_poolname):
+# die .env liest nicht die Anwendung, sondern dotenv in public-pool.
+POOLNAME = "Sam's Pool & Co. +1 (Test)/2_a-b"
+# Fuer die Messung der Leistung: ein Share in Bruchteilen einer Sekunde.
+LEICHTE_SCHWIERIGKEIT = 0.00002
+# So lange muss ein Miner arbeiten, bis seine Leistung in der Datenbank steht:
+# public-pool traegt sie dort hoechstens einmal in der Minute ein.
+MESSDAUER = 75
 # Core lehnt einen Block ab, dessen Zeit mehr als zwei Stunden vorgeht.
 ZU_WEIT_VORAUS = 3 * 3600
 
@@ -122,8 +136,12 @@ def _aus_dem_abbild(fast):
     def node(quelltext):
         return _docker("exec", name, "node", "-e", quelltext, pruefen=False)
 
+    def neu_starten():
+        _docker("restart", "-t", "15", name)
+
     try:
-        yield {"laeuft": laeuft, "protokoll": protokoll, "node": node}
+        yield {"laeuft": laeuft, "protokoll": protokoll, "node": node,
+               "neu_starten": neu_starten}
     finally:
         _docker("rm", "-f", name, pruefen=False)
 
@@ -137,25 +155,46 @@ def _aus_dem_ordner(fast):
     (arbeit / ".env").symlink_to(fast / "config" / "pool.conf")
     (arbeit / "DB").symlink_to(fast / "pool")
     datei = fast / "pool.log"
-    with open(datei, "ab") as ziel:
-        prozess = subprocess.Popen(
-            [NODE, os.path.join(ORDNER, "dist", "main")], cwd=arbeit,
-            stdout=ziel, stderr=ziel)
+
+    def starte():
+        with open(datei, "ab") as ziel:
+            return subprocess.Popen(
+                [NODE, os.path.join(ORDNER, "dist", "main")], cwd=arbeit,
+                stdout=ziel, stderr=ziel)
+
+    def beende():
+        laufend[0].terminate()
+        try:
+            laufend[0].wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            laufend[0].kill()
+            laufend[0].wait()
+
+    def neu_starten():
+        beende()
+        laufend[0] = starte()
+
+    laufend = [starte()]
 
     def node(quelltext):
         return subprocess.run([NODE, "-e", quelltext], cwd=ORDNER,
                               capture_output=True, text=True, timeout=60)
 
     try:
-        yield {"laeuft": lambda: prozess.poll() is None,
+        yield {"laeuft": lambda: laufend[0].poll() is None,
                "protokoll": lambda: datei.read_text(errors="replace"),
-               "node": node}
+               "node": node, "neu_starten": neu_starten}
     finally:
-        prozess.terminate()
-        try:
-            prozess.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            prozess.kill()
+        beende()
+
+
+def _warte_auf_den_dienst(dienst):
+    frist = time.time() + START_FRIST
+    while not _offen(mining.STRATUM_PORT):
+        if not dienst["laeuft"]() or time.time() > frist:
+            pytest.fail("der Dienst kam nicht hoch:\n"
+                        + dienst["protokoll"]()[-20000:])
+        time.sleep(1)
 
 
 @pytest.fixture(scope="module")
@@ -173,18 +212,14 @@ def stapel(tmp_path_factory):
         # Genau die Datei, die die Anwendung schreibt -- nur mit regtest und
         # 127.0.0.1 statt der Adresse von bitcoind im Compose-Netz.
         (fast / "config" / "pool.conf").write_text(mining.baue_conf(
-            "127.0.0.1", knoten["port"], knoten["mining"], "regtest"))
+            "127.0.0.1", knoten["port"], knoten["mining"], "regtest",
+            name=POOLNAME))
         (fast / "config" / "pool.ready").write_text("")
         starte = _aus_dem_abbild if ABBILD and DOCKER else _aus_dem_ordner
         with starte(fast) as dienst:
             try:
-                frist = time.time() + START_FRIST
-                while not _offen(mining.STRATUM_PORT):
-                    if not dienst["laeuft"]() or time.time() > frist:
-                        pytest.fail("der Dienst kam nicht hoch:\n"
-                                    + dienst["protokoll"]()[-20000:])
-                    time.sleep(1)
-                yield {**knoten, **dienst}
+                _warte_auf_den_dienst(dienst)
+                yield {**knoten, **dienst, "datenbank": fast / "pool"}
             finally:
                 # Steht bei einem Fehlschlag unter "Captured stdout teardown".
                 # Ganze Bloecke stehen als Hex darin -- die langen Zeilen weg.
@@ -200,12 +235,12 @@ def _ruf(stapel, methode, *parameter):
 
 
 @contextlib.contextmanager
-def _miner(stapel, versionen=False):
+def _miner(stapel, versionen=False, schwierigkeit=SCHWIERIGKEIT):
     miner = StratumMiner("127.0.0.1", mining.STRATUM_PORT)
     try:
         if versionen:
             assert miner.rolle_versionen() == VERSIONSMASKE
-        miner.anmelden(stapel["adresse"], SCHWIERIGKEIT)
+        miner.anmelden(stapel["adresse"], schwierigkeit)
         yield miner
     finally:
         miner.schliessen()
@@ -233,8 +268,8 @@ def _pruefe_belohnung(stapel, hoehe):
             assert ausgang["scriptPubKey"]["type"] == "nulldata", ausgang
             assert sats == 0, ausgang
     assert an_den_miner == statistik["subsidy"] + statistik["totalfee"]
-    assert (mining.KENNUNG.encode()
-            in bytes.fromhex(coinbase["vin"][0]["coinbase"]))
+    text = bytes.fromhex(coinbase["vin"][0]["coinbase"])
+    assert POOLNAME.encode() in text and mining.KENNUNG.encode() not in text
     return block, statistik
 
 
@@ -261,6 +296,35 @@ def _warte_auf_anzeige(passt, frist=ANZEIGE_FRIST):
             return stand
         assert time.time() < ende, f"die Anzeige sieht nichts: {stand}"
         time.sleep(2)
+
+
+def _verstumme(stapel, miner):
+    """Als haette dieser Miner sich seit zehn Minuten nicht gemeldet, ohne
+    dass die Verbindung zuging: Strom weg oder kein WLAN mehr."""
+    datei = next(stapel["datenbank"].glob("*.sqlite"))
+    kennung = miner.extranonce1.hex()
+    ende = time.time() + 15          # neue Geraete schreibt der Dienst alle 5 s
+    with contextlib.closing(sqlite3.connect(datei, timeout=20)) as db:
+        while not db.execute(
+                "UPDATE client_entity SET updatedAt = "
+                "datetime('now', '-10 minutes') WHERE sessionId = ?",
+                (kennung,)).rowcount:
+            db.commit()
+            assert time.time() < ende, "der Miner steht nicht in der Datenbank"
+            time.sleep(0.5)
+        db.commit()
+
+
+def _mine(stapel, miner, dauer):
+    """Arbeiten und dabei selbst mitzaehlen, wie es ein Miner tut. Gibt die
+    Hashes je Sekunde zurueck, ueber die ganze Zeit samt Wartezeit."""
+    hashes, beginn = 0, time.time()
+    while time.time() < beginn + dauer:
+        share = miner.finde_share(_auftrag_auf_der_spitze(stapel, miner))
+        hashes += int(share[3], 16) + 1
+        # Abgelehnt wird, was waehrend einer neuen Schwierigkeit unterwegs war.
+        miner.reiche_ein(share)
+    return hashes / (time.time() - beginn)
 
 
 def _bitcoind_da(stapel):
@@ -518,3 +582,235 @@ def test_shares_im_selben_augenblick_legen_den_dienst_nicht_lahm(stapel):
     assert lauf.returncode == 0, lauf.stderr[-2000:]
     # null heisst: die Schwierigkeit bleibt, wie sie ist (checkDifficulty).
     assert lauf.stdout.strip() == "Vorschlag null"
+
+
+def test_die_anzeige_stimmt_mit_dem_miner_ueberein(stapel):
+    """BEFUND VOM 31.12.2026: die Seite zeigte fast anderthalbmal so viel
+    wie der Miner selbst. Und ein Geraet, das ohne Abschied verschwand, zaehlte
+    minutenlang weiter mit -- kam es zurueck, stand es doppelt in der Summe."""
+    with _miner(stapel) as stumm:
+        assert stumm.reiche_ein(stumm.finde_share(
+            _auftrag_auf_der_spitze(stapel, stumm)))["result"] is True
+        with _miner(stapel) as fluechtig:
+            # Weg, bevor der Dienst das neue Geraet eingetragen hat.
+            assert fluechtig.reiche_ein(fluechtig.finde_share(
+                _auftrag_auf_der_spitze(stapel, fluechtig)))["result"] is True
+        with _miner(stapel, schwierigkeit=LEICHTE_SCHWIERIGKEIT) as miner:
+            selbst_gezaehlt = _mine(stapel, miner, MESSDAUER)
+            _verstumme(stapel, stumm)
+            stand = _warte_auf_anzeige(
+                lambda s: s["hashrate"] and not s["ungemessen"])
+    assert stand["geraete"] == 1
+    # Aus rund 60 Shares geschaetzt: auf ein Drittel genau, nicht besser.
+    assert 0.6 < stand["hashrate"] / selbst_gezaehlt < 1.6
+
+
+# Ein Miner mit bekannter Leistung an der gebauten Rechnung, mit gestellter
+# Uhr. Zufall mit festem Anfang, damit jeder Lauf dasselbe misst.
+MESSUNG = """
+let jetzt = 1.8e12, saat = 1;
+const Echt = Date;
+global.Date = class extends Echt {
+  constructor(...a) { a.length ? super(...a) : super(jetzt); }
+  static now() { return jetzt; } };
+Object.defineProperty(globalThis, 'performance',
+  {value: {now: () => jetzt - 1.7e12}, configurable: true});
+const {StratumV1ClientStatistics: S} =
+  require('./dist/models/StratumV1ClientStatistics.js');
+const still = {insert: async () => {}, update: async () => {}};
+const zufall = () => { saat = (saat * 48271) % 2147483647;
+  return saat / 2147483647; };
+const MINUTE = 60000, JE_MINUTE = 7.5;
+const wahr = 2 ** 32 * JE_MINUTE / 60;      // Schwierigkeit 1
+const mine = async (s, bis, tempo, abstand) => {
+  for (;;) { const t = jetzt + abstand() * MINUTE / JE_MINUTE / tempo;
+    if (t > bis) { jetzt = bis; return; }
+    jetzt = t; await s.addShares({}, 1); } };
+const wuerfel = () => -Math.log(zufall());
+(async () => {
+  // 1. Gleichmaessige Shares: die groesste Zahl der ersten zehn Minuten.
+  let s = new S(still), anfang = jetzt, hoechstens = 0;
+  while (jetzt < anfang + 10 * MINUTE) {
+    await s.addShares({}, 1);
+    hoechstens = Math.max(hoechstens, s.hashRate / wahr);
+    jetzt += MINUTE / JE_MINUTE; }
+  // 2. Zufaellige Shares, wie im Betrieb: nach zwei Stunden.
+  const spaet = [];
+  for (let i = 0; i < 300; i++) { s = new S(still);
+    await mine(s, jetzt + 120 * MINUTE, 1, wuerfel);
+    spaet.push(s.hashRate / wahr); }
+  spaet.sort((a, b) => a - b);
+  // 3. Viermal so schnell: nach einer Viertelstunde.
+  const schneller = [];
+  for (let i = 0; i < 100; i++) { s = new S(still);
+    await mine(s, jetzt + 120 * MINUTE, 1, wuerfel);
+    await mine(s, jetzt + 15 * MINUTE, 4, wuerfel);
+    schneller.push(s.hashRate / wahr); }
+  console.log(JSON.stringify({hoechstens,
+    mittel: spaet.reduce((a, b) => a + b) / spaet.length,
+    unten: spaet[15], oben: spaet[284],
+    schneller: schneller.reduce((a, b) => a + b) / schneller.length}));
+})();
+"""
+
+
+def test_die_leistung_ist_richtig_geschaetzt(stapel):
+    """BEFUND VOM 31.12.2026: public-pool zaehlte den ersten Share mit, liess
+    die Uhr aber erst bei ihm anlaufen -- nach zwei Shares das Doppelte. Und
+    es mittelte nur ueber zehn bis zwanzig Minuten: eine Schwankung von einem
+    Fuenftel, dauernd."""
+    lauf = stapel["node"](MESSUNG)
+    assert lauf.returncode == 0, lauf.stderr[-2000:]
+    werte = json.loads(lauf.stdout)
+    assert werte["hoechstens"] < 1.001, werte
+    assert 0.99 < werte["mittel"] < 1.01, werte
+    # 90 von 100 Mal nicht weiter weg als das.
+    assert werte["unten"] > 0.88 and werte["oben"] < 1.12, werte
+    # Eine andere Stufe am Miner wartet nicht, bis die Stunde herum ist.
+    assert 3.6 < werte["schneller"] < 4.2, werte
+
+
+# Eine Datenbank im Speicher, an den gebauten Dateien: zwei Geraete, von denen
+# eines nur den halben Tag lief, eines, das vor einer Stunde ging, und eines
+# von vor drei Tagen. Dazu Abschnitte von vor sechs und vor acht Tagen.
+GERAETE = """
+const {DataSource} = require('typeorm');
+const {ClientEntity: C} = require('./dist/ORM/client/client.entity.js');
+const {ClientStatisticsEntity: S} =
+  require('./dist/ORM/client-statistics/client-statistics.entity.js');
+const {ClientService} = require('./dist/ORM/client/client.service.js');
+const {ClientStatisticsService} =
+  require('./dist/ORM/client-statistics/client-statistics.service.js');
+(async () => {
+  const db = new DataSource({type: 'sqlite', database: ':memory:',
+    synchronize: true, entities: [C, S]});
+  await db.initialize();
+  const geraete = new ClientService(db.getRepository(C));
+  const zahlen = new ClientStatisticsService(db.getRepository(S));
+  const MIN = 60000;
+  // Nicht ueber den Wechsel zum naechsten Abschnitt hinweg messen.
+  const rest = 10 * MIN - Date.now() % (10 * MIN);
+  if (rest < 5000) await new Promise(r => setTimeout(r, rest));
+  const jetzt = Date.now();
+  const slot = Math.floor(jetzt / (10 * MIN)) * 10 * MIN;
+  const da = async (userAgent, clientName, sessionId, hashRate) => {
+    const fertig = geraete.insert({address: 'bc1x', clientName, sessionId,
+      userAgent, startTime: new Date()});
+    await geraete.insertClients(); await fertig;
+    await geraete.heartbeat('bc1x', clientName, sessionId, hashRate,
+      new Date()); };
+  // Abschnitte mit einer Leistung, der juengste zuerst; 0 ist der laufende.
+  const lief = async (clientName, sessionId, von, bis, leistung) => {
+    for (let i = von; i <= bis; i++) await zahlen.insert({address: 'bc1x',
+      clientName, sessionId, time: slot - i * 10 * MIN, acceptedCount: 1,
+      shares: leistung * (i ? 600 : (jetzt - slot) / 1000) / 2 ** 32}); };
+  // So fuehrt der Dienst den laufenden Abschnitt eines Geraets nach.
+  const nachgefuehrt = async (clientName, sessionId, leistung) => {
+    const zeile = {address: 'bc1x', clientName, sessionId, time: slot};
+    await zahlen.insert({...zeile, acceptedCount: 1, shares: 0});
+    await db.query("UPDATE client_statistics_entity SET updatedAt = " +
+      "datetime('now', '-9 minutes') WHERE sessionId = ?", [sessionId]);
+    await zahlen.update({...zeile, acceptedCount: 2,
+      shares: leistung * (jetzt - slot) / 1000 / 2 ** 32}); };
+  const weg = async (sessionId, minuten) => {
+    await db.query("UPDATE client_statistics_entity SET updatedAt = " +
+      "datetime('now', '-" + minuten + " minutes') WHERE sessionId = ?",
+      [sessionId]);
+    await geraete.delete(sessionId); };
+  await da('Mac', 'mac', 'aaaaaaaa', 80e6);
+  await nachgefuehrt('mac', 'aaaaaaaa', 80e6);
+  await lief('mac', 'aaaaaaaa', 1, 71, 80e6);
+  await da('Nerd', 'worker', 'bbbbbbbb', 3e5);
+  await lief('worker', 'bbbbbbbb', 0, 144, 3e5);
+  await da('Gast', 'gast', 'cccccccc', 5e6);
+  await lief('gast', 'cccccccc', 6, 8, 5e6); await weg('cccccccc', 60);
+  await da('Alt', 'alt', 'dddddddd', 5e6);
+  await lief('alt', 'dddddddd', 432, 433, 5e6); await weg('dddddddd', 4320);
+  await lief('alt', 'eeeeeeee', 864, 864, 7e6);
+  await lief('alt', 'ffffffff', 1152, 1153, 9e6);
+  const {affected} = await zahlen.deleteOldStatistics();
+  console.log(JSON.stringify({jetzt: jetzt / 1000, geloescht: affected,
+    info: {userAgents: await geraete.getUserAgents()},
+    verlauf: await zahlen.getChartDataForSite()}));
+  process.exit(0);
+})();
+"""
+
+
+def test_die_geraeteliste_und_der_verlauf_stimmen(stapel):
+    """Der Dienst kannte nur, wer gerade verbunden ist, und vergass alles nach
+    einem Tag. Jetzt: der Schnitt ueber 24 Stunden mit den Pausen, wer heute
+    schon da war, und sieben Tage Verlauf."""
+    lauf = stapel["node"](GERAETE)
+    assert lauf.returncode == 0, lauf.stderr[-2000:]
+    roh = json.loads(lauf.stdout)
+    # Nur was aelter ist als sieben Tage, ist weg.
+    assert roh["geloescht"] == 2
+
+    stand = mining.werte_aus(roh["info"])
+    mac, nerd, gast = stand["arten"]
+    assert [(a["name"], a["platz"], a["anzahl"]) for a in stand["arten"]] == [
+        ("Mac", "mac", 1), ("Nerd", "", 1), ("Gast", "gast", 0)]
+    assert stand["geraete"] == 2
+    assert stand["hashrate"] == pytest.approx(80e6 + 3e5)
+    # Der Schnitt beginnt mit einem ganzen Abschnitt: 24 Stunden und das, was
+    # vom laufenden schon vergangen ist -- je nach Uhrzeit bis zu 10 Minuten.
+    laufend = roh["jetzt"] % 600
+    dauer = 144 * 600 + laufend
+    assert mac["schnitt"] == pytest.approx(
+        80e6 * (71 * 600 + laufend) / dauer, rel=0.001)
+    assert nerd["schnitt"] == pytest.approx(3e5, rel=0.001)
+    assert gast["schnitt"] == pytest.approx(5e6 * 3 * 600 / dauer, rel=0.001)
+    assert abs(mac["zuletzt"] - roh["jetzt"]) < 30
+    assert gast["zuletzt"] == pytest.approx(roh["jetzt"] - 3600, abs=30)
+
+    verlauf = mining.werte_verlauf(roh["verlauf"], roh["jetzt"])
+    werte = verlauf["werte"]
+    # Kein angefangener Abschnitt am Ende: der saehe aus wie ein Einbruch.
+    assert werte[-4:] == [80_300_000] * 4, werte[-10:]
+    assert sum(w == 85_300_000 for w in werte) == 3      # mit dem Gast
+    assert werte[0] == 7_000_000 and sum(w == 5_000_000 for w in werte) == 2
+    assert 862 <= len(werte) <= 864
+
+
+def test_der_verlauf_kommt_bis_zur_anwendung(stapel):
+    """Durch den laufenden Dienst: ein Abschnitt von vor drei Tagen in seiner
+    Datenbank steht im Verlauf, den die Anwendung liest."""
+    ab = int(time.time()) // 600 * 600 - 3 * 86400
+    datei = next(stapel["datenbank"].glob("*.sqlite"))
+    with contextlib.closing(sqlite3.connect(datei, timeout=20)) as db:
+        db.execute(
+            "INSERT INTO client_statistics_entity (address, clientName, "
+            "sessionId, time, shares, acceptedCount) VALUES (?,?,?,?,?,?)",
+            ("bc1x", "alt", "00000000", ab * 1000, 600 * 5e6 / 2 ** 32, 1))
+        db.commit()
+    ende = time.time() + ANZEIGE_FRIST
+    while True:
+        verlauf = mining.lies_verlauf("127.0.0.1", time.time())
+        if verlauf and verlauf["ab"] == ab:
+            break
+        assert time.time() < ende, f"der Abschnitt fehlt: {verlauf}"
+        time.sleep(2)
+    assert verlauf["werte"][0] == 5_000_000
+    assert len(verlauf["werte"]) > 3 * 144 - 3
+
+
+def test_nach_einem_neustart_steht_kein_geraet_doppelt_da(stapel):
+    """Ein neuer Name fuer den Pool startet den Dienst neu. public-pool liess
+    die Geraete von vorher angemeldet, und mit derselben Hardware daneben, die
+    sich neu verband, standen drei Minuten lang doppelt so viele da."""
+    with _miner(stapel) as miner:
+        assert miner.reiche_ein(miner.finde_share(
+            _auftrag_auf_der_spitze(stapel, miner)))["result"] is True
+        vorher = _warte_auf_anzeige(lambda s: s["geraete"])
+        stapel["neu_starten"]()
+        _warte_auf_den_dienst(stapel)
+    stand = _warte_auf_anzeige(lambda s: s["arten"])
+    # Noch hat sich keiner wieder verbunden. In der Liste steht er trotzdem.
+    assert (stand["geraete"], stand["hashrate"]) == (0, 0)
+    gemeldet = [a["zuletzt"] for a in stand["arten"]]
+    assert max(gemeldet) >= max(a["zuletzt"] for a in vorher["arten"])
+    # Und die Shares gehen danach weiter ein.
+    with _miner(stapel) as miner:
+        assert miner.reiche_ein(miner.finde_share(
+            _auftrag_auf_der_spitze(stapel, miner)))["result"] is True

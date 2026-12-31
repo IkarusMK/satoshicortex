@@ -188,6 +188,40 @@ def test_die_pool_datei_nimmt_keine_fremden_zeilen_an(schlecht):
                          rpcauth.erzeuge(nodeconfig.MINING_BENUTZER))
 
 
+# ── Der eigene Name des Pools ───────────────────────────────────────────────
+
+def _mit_name(name):
+    return _werte(mining.baue_conf(
+        "10.83.33.11", 8332, rpcauth.erzeuge(nodeconfig.MINING_BENUTZER),
+        name=name))["POOL_IDENTIFIER"]
+
+
+@pytest.mark.parametrize("name,steht_da", [
+    ("Mein Pool", "Mein Pool"), ("  Mein Pool  ", "Mein Pool"),
+    ("Block & Co. (Nr. 1)", "Block & Co. (Nr. 1)"),
+    ("Sam's Pool!", "Sam's Pool!"), ("21", "21"),
+    ("A" * mining.POOLNAME_MAX, "A" * mining.POOLNAME_MAX),
+    # Ohne eigenen Namen bleibt es beim bisherigen Text.
+    ("", mining.KENNUNG), ("   ", mining.KENNUNG)])
+def test_der_eigene_name_steht_in_der_pool_datei(name, steht_da):
+    assert _mit_name(name) == steht_da
+
+
+@pytest.mark.parametrize("schlecht", [
+    # Eine zweite Zeile waere eine zweite Einstellung -- hier 1,5 % Gebuehr.
+    "Pool\nDEV_FEE_ADDRESS=bc1qfremd", "Pool\rX=1",
+    # In einer .env beginnt mit # ein Kommentar, und Anfuehrungszeichen am
+    # Anfang verschwinden: im Block stuende etwas anderes als auf der Seite.
+    "Pool # 1", '"Pool"', "'Pool'", "`Pool`", "Pool=1", "$HOME", "Pool\\n",
+    "M\u00fcller", "Pool \u26cf", "Pool\x00", "A" * (mining.POOLNAME_MAX + 1),
+    None, 7])
+def test_ein_name_mit_folgen_wird_abgelehnt(schlecht):
+    with pytest.raises(ValueError):
+        mining.pruefe_poolname(schlecht)
+    with pytest.raises(ValueError):
+        _mit_name(schlecht)
+
+
 # ── Was die Anzeige aus public-pool nimmt ───────────────────────────────────
 
 INFO = {
@@ -210,8 +244,10 @@ def test_die_anzeige_nimmt_geraete_leistung_und_bestwerte():
     d = mining.werte_aus(INFO)
     assert d["geraete"] == 3
     assert d["hashrate"] == pytest.approx(156000.5 + 1.1e12)
-    assert d["arten"][0] == {"name": "NerdMinerV2", "anzahl": 2,
-                             "hashrate": 156000.5, "beste": 0.4321}
+    assert d["arten"][0] == {"name": "NerdMinerV2", "platz": "", "anzahl": 2,
+                             "ungemessen": 0,
+                             "hashrate": 156000.5, "beste": 0.4321,
+                             "schnitt": None, "zuletzt": None}
     assert d["beste_je"] == pytest.approx(2345678.9)
     assert d["bloecke"] == [900001]
     # Die Adresse, an die ein gefundener Block ging, gehoert nicht in die
@@ -232,6 +268,119 @@ def test_eine_seltsame_antwort_bringt_die_anzeige_nicht_um(kaputt):
         assert len(art["name"]) <= mining.NAME_MAX
         assert art["anzahl"] >= 0 and art["hashrate"] >= 0
     assert all(isinstance(h, int) and h > 0 for h in d["bloecke"])
+
+
+def test_die_summe_zaehlt_jede_art_auch_ueber_die_liste_hinaus():
+    """Die Seite zeigt hoechstens ARTEN_MAX Zeilen. Zusammengezaehlt wird
+    trotzdem alles, was der Dienst meldet."""
+    viele = mining.ARTEN_MAX + 7
+    d = mining.werte_aus({"userAgents": [
+        {"userAgent": f"miner{i}", "count": 1, "totalHashRate": 1000.0}
+        for i in range(viele)]})
+    assert len(d["arten"]) == mining.ARTEN_MAX
+    assert d["geraete"] == viele
+    assert d["hashrate"] == pytest.approx(viele * 1000.0)
+
+
+def test_wer_noch_nicht_gemessen_ist_fehlt_nicht_still_in_der_summe():
+    """BEFUND VOM 31.12.2026: ein Geraet ohne Messung zaehlte als 0 H/s, und
+    die Summe sah vollstaendig aus. Die Seite soll es sagen koennen."""
+    d = mining.werte_aus({"userAgents": [
+        {"userAgent": "cpuminer", "count": 1, "totalHashRate": 50e6,
+         "unmeasuredCount": 0},
+        {"userAgent": "NerdMiner", "count": 3, "totalHashRate": 686e3,
+         "unmeasuredCount": "1"},
+        {"userAgent": "bitaxe", "count": 1, "totalHashRate": 0,
+         "unmeasuredCount": 1}]})
+    assert [a["ungemessen"] for a in d["arten"]] == [0, 1, 1]
+    assert d["ungemessen"] == 2
+    assert d["hashrate"] == pytest.approx(50e6 + 686e3)
+
+
+def test_ein_aelterer_dienst_meldet_die_messphase_nicht_eigens():
+    """Die Abbilder werden einzeln aktualisiert. Bis 1.11.1 schickt der
+    Dienst kein unmeasuredCount -- 0 H/s heisst dann: noch keine Messung."""
+    d = mining.werte_aus({"userAgents": [
+        {"userAgent": "NerdMiner", "count": 2, "totalHashRate": 0},
+        {"userAgent": "bitaxe", "count": 1, "totalHashRate": 1e12}]})
+    assert [a["ungemessen"] for a in d["arten"]] == [2, 0]
+    assert d["ungemessen"] == 2
+
+
+def test_die_geraeteliste_nennt_schnitt_und_letzten_share():
+    d = mining.werte_aus({"userAgents": [
+        {"userAgent": "cpuminer", "clientName": "attic", "count": 1,
+         "totalHashRate": 50e6, "averageHashRate": 25e6,
+         "lastShare": 1798730477},
+        {"userAgent": "NerdMiner", "clientName": "worker", "count": 0,
+         "totalHashRate": 0, "averageHashRate": 340e3,
+         "lastShare": 1798727477},
+        {"userAgent": "bitaxe", "clientName": "x\x00y", "count": 1,
+         "totalHashRate": 1e12, "averageHashRate": "nan",
+         "lastShare": "gestern"}]})
+    # "worker" setzt public-pool selbst ein, wenn im Miner kein Name steht.
+    assert [a["platz"] for a in d["arten"]] == ["attic", "", "xy"]
+    assert [a["zuletzt"] for a in d["arten"]] == [1798730477, 1798727477, None]
+    assert [a["schnitt"] for a in d["arten"]] == [25e6, 340e3, 0]
+    # Wer gerade weg ist, zaehlt nicht als Geraet -- aber im Tagesschnitt.
+    assert d["geraete"] == 2
+    assert d["schnitt"] == pytest.approx(25e6 + 340e3)
+
+
+def test_ohne_schnitt_steht_da_keine_null():
+    """In der ersten Stunde und bei einem Dienst bis 1.11.1 gibt es keinen
+    Schnitt. Eine Null waere eine Aussage."""
+    d = mining.werte_aus({"userAgents": [
+        {"userAgent": "a", "count": 1, "totalHashRate": 1e6,
+         "averageHashRate": None}, {"userAgent": "b", "count": 1}]})
+    assert d["schnitt"] is None
+    assert [a["schnitt"] for a in d["arten"]] == [None, None]
+
+
+# ── Der Verlauf der Hashrate ────────────────────────────────────────────────
+
+JETZT = 1798730477                       # 2026-12-31 15:21:17 UTC
+
+
+def _verlauf(*punkte):
+    return mining.werte_verlauf(
+        [{"label": label, "data": wert} for label, wert in punkte], JETZT)
+
+
+def test_der_verlauf_zeigt_pausen_als_null():
+    """public-pool hat fuer eine Pause gar keine Zeile. Verbaende die Linie
+    einfach die Nachbarn, liefe der Miner auf dem Bild durch."""
+    v = _verlauf(("2026-12-31T14:00:00.000Z", 50e6),
+                 ("2026-12-31T14:30:00.000Z", 49e6),
+                 ("2026-12-31T15:00:00.000Z", 51e6))
+    assert v["ab"] == JETZT - JETZT % 600 - 80 * 60
+    assert v["schritt"] == 600
+    # Der Abschnitt ab 15:10 ist gerade erst zu Ende. Fehlt er noch, ist das
+    # keine Pause.
+    assert v["werte"] == [50e6, 0, 0, 49e6, 0, 0, 51e6]
+
+
+def test_ein_miner_der_aufhoert_faellt_auf_null():
+    v = _verlauf(("2026-12-31T14:30:00.000Z", 50e6))
+    assert v["werte"] == [50e6, 0, 0, 0]
+
+
+def test_der_verlauf_reicht_sieben_tage_und_nicht_weiter():
+    v = _verlauf(("2026-12-20T00:00:00.000Z", 1e6),
+                 ("2026-12-24T15:30:00.000Z", 2e6),
+                 ("2026-12-31T15:10:00.000Z", 3e6),
+                 ("2027-01-05T00:00:00.000Z", 4e6))
+    # 7 * 144 Abschnitte, davon laeuft der juengste noch.
+    assert len(v["werte"]) == 7 * 144 - 1
+    assert (v["werte"][0], v["werte"][-1]) == (2e6, 3e6)
+
+
+@pytest.mark.parametrize("kaputt", [
+    None, {}, "x", [], [None, 3], [{"label": "x", "data": 1}],
+    [{"label": None, "data": 1}], [{"label": 5, "data": 1}],
+    [{"label": "2026-12-31T14:00:00", "data": 1}]])
+def test_ein_seltsamer_verlauf_ist_keiner(kaputt):
+    assert mining.werte_verlauf(kaputt, JETZT) is None
 
 
 def test_die_aussicht_rechnet_mit_der_schwierigkeit_der_eigenen_node():
@@ -276,6 +425,21 @@ def test_lies_stand_fragt_public_pool_im_compose_netz():
     assert gefragt == [("http://10.83.33.14:3334/api/info",
                         mining.ABFRAGE_FRIST)]
     assert d["geraete"] == 3
+
+
+def test_lies_verlauf_fragt_den_verlauf_ab():
+    gefragt = []
+
+    def oeffne(url, timeout):
+        gefragt.append(url)
+        return _Antwort(b'[{"label": "2026-12-31T15:10:00.000Z", "data": 5}]')
+
+    v = mining.lies_verlauf("10.83.33.14", JETZT, oeffne=oeffne)
+    assert gefragt == ["http://10.83.33.14:3334/api/info/chart"]
+    assert v["werte"] == [5]
+    assert mining.lies_verlauf(
+        "10.83.33.14", JETZT,
+        oeffne=lambda u, timeout: _Antwort(b"<html>")) is None
 
 
 def test_lies_stand_meldet_none_wenn_der_dienst_nicht_antwortet():

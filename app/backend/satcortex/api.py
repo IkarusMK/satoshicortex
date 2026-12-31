@@ -20,7 +20,8 @@ from fastapi import (APIRouter, Cookie, Depends, FastAPI, HTTPException,
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.middleware.gzip import GZipMiddleware
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictStr,
+                      field_validator)
 
 import asyncio
 import contextlib
@@ -721,6 +722,13 @@ class Miningwahl(BaseModel):
     """
     model_config = ConfigDict(extra="forbid")
     an: StrictBool
+
+
+class Poolname(BaseModel):
+    """Der eigene Name des Mining-Pools. Welche Zeichen gehen, entscheidet
+    mining.pruefe_poolname -- mit einer Meldung, die die Seite zeigen kann."""
+    model_config = ConfigDict(extra="forbid")
+    name: StrictStr = Field(max_length=256)
 
 
 class Wallettilgung(BaseModel):
@@ -2157,9 +2165,21 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             return wert
         return None
 
+    def _pool_name() -> str:
+        """Der eigene Name aus der Ablage, leer ohne einen. Steht dort etwas,
+        das nicht in die pool.conf darf, gilt die Vorgabe."""
+        try:
+            return mining.pruefe_poolname(
+                (zustand.laden().miningwahl or {}).get("name") or "")
+        except ValueError:
+            log.warning("Der gemerkte Pool-Name ist unbrauchbar -- es gilt "
+                        "die Vorgabe.")
+            return ""
+
     def _mining_conf_soll(zugang: Any) -> str:
         return mining.baue_conf(netz.adresse(konf.netz_praefix, "bitcoind"),
-                                konf.bitcoind_rpc_port, zugang)
+                                konf.bitcoind_rpc_port, zugang,
+                                name=_pool_name())
 
     def mining_nachziehen() -> bool:
         """Die pool.conf auf den Stand bringen, der zu diesem Abbild gehoert
@@ -2199,9 +2219,8 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
               == services.Zustand.FREIGEGEBEN)
         zugang = nodeconfig.hole_mining_zugang(ablage)
         btc = ablage.lies("bitcoind") or ""
-        stand = (mining.lies_stand(netz.adresse(konf.netz_praefix,
-                                                mining.DIENST))
-                 if an else None)
+        dienst = netz.adresse(konf.netz_praefix, mining.DIENST)
+        stand = mining.lies_stand(dienst) if an else None
         lage = lage_ohne_warten()
         schwierigkeit = (lage or {}).get("difficulty")
         return {
@@ -2226,7 +2245,16 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             "im_erstsync": (None if lage is None
                             else bool(lage.get("im_erstsync"))),
             "schwierigkeit": schwierigkeit,
+            # Die Uhr der NAS: danach steht auf der Seite, wie lange der
+            # letzte Share her ist.
+            "jetzt": int(time.time()),
+            "pool_name": _pool_name(),
+            "pool_name_vorgabe": mining.KENNUNG,
             "stand": stand,
+            # Antwortet der Dienst schon auf die erste Frage nicht, wartet die
+            # Seite nicht noch auf eine zweite.
+            "verlauf": (mining.lies_verlauf(dienst, time.time())
+                        if stand else None),
             "aussicht": (mining.aussicht(stand["hashrate"], schwierigkeit)
                          if stand else None),
         }
@@ -2272,6 +2300,27 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                  " -- bitcoind startet einmal neu fuer den eigenen Zugang"
                  if neustart else "")
         return {"ok": True, "an": True, "bitcoind_neustart": neustart}
+
+    @api.post("/mining/name", dependencies=geschuetzt)
+    def mining_benennen(wahl: Poolname) -> Dict:
+        """Dem eigenen Pool einen Namen geben -- leer heisst: wieder die Vorgabe.
+
+        Der Name steht oben auf der Seite und in jedem Block, den ein Miner
+        hier findet. Laeuft Mining, startet der Dienst dafuer einmal neu, und
+        die Miner verbinden sich von selbst wieder.
+        """
+        if not zustand.laden().eingerichtet:
+            raise HTTPException(409, {"meldung": "noch_nicht_eingerichtet"})
+        try:
+            name = mining.pruefe_poolname(wahl.name)
+        except ValueError:
+            raise HTTPException(400, {"meldung": "mi_name_ungueltig"})
+        with zustand.aendern() as e:
+            e.miningwahl = {**(e.miningwahl or {}), "name": name}
+        geaendert = mining_nachziehen()
+        an = (ablage.status(mining.DIENST).zustand
+              == services.Zustand.FREIGEGEBEN)
+        return {"ok": True, "pool_name": name, "neustart": geaendert and an}
 
     @api.post("/knoten/adresse", dependencies=geschuetzt)
     def adresse_setzen(wahl: Adresswahl) -> Dict:

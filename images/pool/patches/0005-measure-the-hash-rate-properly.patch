@@ -1,0 +1,354 @@
+Measure the hash rate properly, and count every device once
+
+SatoshiCortex changes public-pool here. Date of the change: 2026-12-31.
+Applies to commit 96a9202c11de2c6fc8d41155e2e779912a476dc7. Licence: GPL-3.0,
+like public-pool itself.
+
+The hash rate of a miner is estimated from its shares. The first share was
+counted, but the clock only started with it: twice the real speed after two
+shares, and still 20 to 40 % too much after two or three minutes. After that the
+average ran over 10 to 20 minutes, which leaves the figure swinging by a fifth.
+
+- The first share starts the clock and is not counted itself. The average runs
+  over an hour. When the miner changes its speed, it starts again from there.
+- Below 20 shares there is no figure. How many devices are still without one is
+  reported as unmeasuredCount, because they are missing in the sum.
+- A device that lost power or WiFi stayed in the list for up to ten minutes. If
+  it came back, it was counted twice. Now it has to report every three minutes.
+- A miner that left within seconds of its first share was entered afterwards and
+  stayed in the list as well.
+- After a restart of the service, the devices from before stayed in the list next to
+  the same ones reconnecting. Now all of them are signed off at the start.
+
+diff --git a/src/ORM/client/client.service.ts b/src/ORM/client/client.service.ts
+index 43478f4..784bef8 100644
+--- a/src/ORM/client/client.service.ts
++++ b/src/ORM/client/client.service.ts
+@@ -8,6 +8,10 @@ import { ClientEntity } from './client.entity';
+ 
+ 
+ 
++// SatoshiCortex: a connected miner reports once a minute. Without a report for this
++// long it is gone, even if its connection was never closed (power cut, no WiFi).
++const REPORT_LIMIT_MS = 3 * 60 * 1000;
++
+ @Injectable()
+ export class ClientService {
+ 
+@@ -150,15 +154,21 @@ export class ClientService {
+         return await this.clientRepository
+             .createQueryBuilder()
+             .softDelete()
++            // SatoshiCortex: those that are gone already keep the day they left
++            .where('deletedAt IS NULL')
+             .execute();
+     }
+ 
+     public async getUserAgents() {
++        const reportedSince = new Date(Date.now() - REPORT_LIMIT_MS).toISOString();
+         const result = await this.clientRepository.createQueryBuilder('client')
+             .select('client.userAgent as userAgent')
+             .addSelect('COUNT(client.userAgent)', 'count')
+             .addSelect('MAX(client.bestDifficulty)', 'bestDifficulty')
+             .addSelect('SUM(client.hashRate)', 'totalHashRate')
++            // SatoshiCortex: devices without a measured speed yet, missing in the sum
++            .addSelect('SUM(CASE WHEN client.hashRate > 0 THEN 0 ELSE 1 END)', 'unmeasuredCount')
++            .where('client.updatedAt >= DATETIME(:reportedSince)', { reportedSince })
+             .groupBy('client.userAgent')
+             .orderBy('count', 'DESC')
+             .getRawMany();
+diff --git a/src/models/HashRateEstimate.spec.ts b/src/models/HashRateEstimate.spec.ts
+new file mode 100644
+index 0000000..9c7f838
+--- /dev/null
++++ b/src/models/HashRateEstimate.spec.ts
+@@ -0,0 +1,51 @@
++import { HashRateEstimate } from './HashRateEstimate';
++
++const MINUTE = 60 * 1000;
++const HASHES_PER_DIFFICULTY = 2 ** 32;
++
++describe('HashRateEstimate', () => {
++    // One share of difficulty 1 every six seconds
++    const RATE = HASHES_PER_DIFFICULTY / 6;
++    let estimate: HashRateEstimate;
++
++    const mine = (from: number, to: number, every: number) => {
++        for (let now = from; now < to; now += every) {
++            estimate.add(1, now);
++        }
++    };
++
++    beforeEach(() => {
++        estimate = new HashRateEstimate();
++    });
++
++    it('should not name a speed before there are enough shares', () => {
++        expect(estimate.hashRate(0)).toBe(0);
++        mine(0, 20 * 6000, 6000);
++        expect(estimate.hashRate(20 * 6000)).toBe(0);
++    });
++
++    it('should not count the share that starts the clock', () => {
++        mine(0, 21 * 6000, 6000);
++        expect(estimate.hashRate(20 * 6000)).toBeCloseTo(RATE);
++    });
++
++    it('should weigh shares by their difficulty', () => {
++        mine(0, 5 * MINUTE, 6000);
++        for (let now = 5 * MINUTE; now <= 10 * MINUTE; now += 12000) {
++            estimate.add(2, now);
++        }
++        expect(estimate.hashRate(10 * MINUTE) / RATE).toBeCloseTo(1, 1);
++    });
++
++    it('should follow within minutes when a miner is set to four times its speed', () => {
++        mine(0, 120 * MINUTE, 6000);
++        mine(120 * MINUTE, 130 * MINUTE, 1500);
++        expect(estimate.hashRate(130 * MINUTE) / RATE).toBeCloseTo(4, 0);
++    });
++
++    it('should fall when the shares stop', () => {
++        mine(0, 60 * MINUTE, 6000);
++        expect(estimate.hashRate(70 * MINUTE)).toBeLessThan(RATE / 2);
++        expect(estimate.hashRate(24 * 60 * MINUTE)).toBe(0);
++    });
++});
+diff --git a/src/models/HashRateEstimate.ts b/src/models/HashRateEstimate.ts
+new file mode 100644
+index 0000000..3abc693
+--- /dev/null
++++ b/src/models/HashRateEstimate.ts
+@@ -0,0 +1,112 @@
++const MINUTE_MS = 60 * 1000;
++const WINDOW_MINUTES = 60;
++// Fewer shares than this are luck, not a measurement.
++const MIN_SHARES = 20;
++// How clearly two parts of the window must differ (in standard deviations) before
++// it counts as a change of speed, and how long each part must be. Simulated on
++// 2026-12-31 at 7.5 shares a minute: twice the speed is noticed after about ten
++// minutes, half the speed after about fifteen. One false alarm in about a week; it
++// only makes the figure rougher for a while.
++const CHANGE_SIGMA = 4.5;
++const MIN_PART_MINUTES = 3;
++
++interface IMinute {
++    difficulty: number;
++    // Sum of the squares: the variance of `difficulty` for shares that come at random
++    variance: number;
++    count: number;
++}
++
++/**
++ * SatoshiCortex: the speed of one miner, estimated from its shares.
++ *
++ * - The first share only starts the clock. Counting it as well gives n shares for
++ *   n - 1 intervals, far too much in the first minutes.
++ * - The average runs over an hour. When the miner changes its speed, everything
++ *   before the change is dropped, so that the estimate follows within minutes.
++ * - 0 means "not measured yet".
++ *
++ * `now` comes from a clock that never jumps, unlike Date.
++ */
++export class HashRateEstimate {
++
++    private minutes: IMinute[] = [];
++    // When the first of `minutes` began
++    private start: number = null;
++
++    public add(difficulty: number, now: number = performance.now()) {
++        if (this.start == null) {
++            this.start = now;
++            this.minutes = [this.emptyMinute()];
++            return;
++        }
++        this.advance(now);
++        const current = this.minutes[this.minutes.length - 1];
++        current.difficulty += difficulty;
++        current.variance += difficulty * difficulty;
++        current.count++;
++    }
++
++    public hashRate(now: number = performance.now()): number {
++        if (this.start == null) {
++            return 0;
++        }
++        this.advance(now);
++        const seconds = (now - this.start) / 1000;
++        const count = this.minutes.reduce((sum, minute) => sum + minute.count, 0);
++        if (count < MIN_SHARES || seconds <= 0) {
++            return 0;
++        }
++        const difficulty = this.minutes.reduce((sum, minute) => sum + minute.difficulty, 0);
++        return difficulty * 2 ** 32 / seconds;
++    }
++
++    private emptyMinute(): IMinute {
++        return { difficulty: 0, variance: 0, count: 0 };
++    }
++
++    private advance(now: number) {
++        while (now - this.start >= this.minutes.length * MINUTE_MS) {
++            this.dropBeforeChange();
++            this.minutes.push(this.emptyMinute());
++            if (this.minutes.length > WINDOW_MINUTES) {
++                this.drop(1);
++            }
++        }
++    }
++
++    private drop(count: number) {
++        this.minutes = this.minutes.slice(count);
++        this.start += count * MINUTE_MS;
++    }
++
++    // All minutes are complete here. Every possible moment of a change is tried; the
++    // one that separates the two parts most clearly wins.
++    private dropBeforeChange() {
++        const total = this.minutes.length;
++        const difficulty = this.minutes.reduce((sum, minute) => sum + minute.difficulty, 0);
++        const variance = this.minutes.reduce((sum, minute) => sum + minute.variance, 0);
++        if (variance === 0) {
++            return;
++        }
++
++        let clearest = CHANGE_SIGMA;
++        let change = 0;
++        let before = 0;
++        for (let i = 1; i <= total - MIN_PART_MINUTES; i++) {
++            before += this.minutes[i - 1].difficulty;
++            if (i < MIN_PART_MINUTES) {
++                continue;
++            }
++            const difference = Math.abs((difficulty - before) / (total - i) - before / i);
++            const sigma = difference * Math.sqrt(i * (total - i) / variance);
++            if (sigma > clearest) {
++                clearest = sigma;
++                change = i;
++            }
++        }
++        if (change > 0) {
++            this.drop(change);
++        }
++    }
++}
+diff --git a/src/models/StratumV1Client.ts b/src/models/StratumV1Client.ts
+index a2fa2b2..bcb1c6e 100644
+--- a/src/models/StratumV1Client.ts
++++ b/src/models/StratumV1Client.ts
+@@ -62,6 +62,8 @@ export class StratumV1Client {
+ 
+     private buffer: string = '';
+     private connectionClosed = false;
++    // SatoshiCortex: destroy() has run, the miner is no longer connected
++    private destroyed = false;
+     private lastSentMiningJobTimestamp: number = null;
+ 
+     private miningSubmissionHashes = new Set<string>()
+@@ -107,6 +109,8 @@ export class StratumV1Client {
+ 
+     public async destroy() {
+ 
++        this.destroyed = true;
++
+         if (this.extraNonceAndSessionId) {
+             await this.clientService.delete(this.extraNonceAndSessionId);
+         }
+@@ -603,6 +607,12 @@ export class StratumV1Client {
+                 console.log(e);
+             }
+ 
++            // SatoshiCortex: the miner left while its share was being stored. Without
++            // this it would stay in the list of connected devices.
++            if (this.destroyed) {
++                await this.clientService.delete(this.extraNonceAndSessionId);
++            }
++
+             if (submissionDifficulty > this.entity.bestDifficulty) {
+                 await this.clientService.updateBestDifficultyIfHigher(this.extraNonceAndSessionId, submissionDifficulty);
+                 this.entity.bestDifficulty = submissionDifficulty;
+diff --git a/src/models/StratumV1ClientStatistics.ts b/src/models/StratumV1ClientStatistics.ts
+index 0c79079..b8179d2 100644
+--- a/src/models/StratumV1ClientStatistics.ts
++++ b/src/models/StratumV1ClientStatistics.ts
+@@ -1,5 +1,6 @@
+ import { ClientStatisticsService } from '../ORM/client-statistics/client-statistics.service';
+ import { ClientEntity } from '../ORM/client/client.entity';
++import { HashRateEstimate } from './HashRateEstimate';
+ 
+ const CACHE_SIZE = 30;
+ const TARGET_SUBMISSION_PER_SECOND = 10;
+@@ -14,13 +15,14 @@ export class StratumV1ClientStatistics {
+ 
+     private currentTimeSlot: number = null;
+     private lastSave: number = null;
+-	
+-	public hashRate = 0;
+ 
+-    private previousTimeSlotTime: Date;
+-    private currentTimeSlotTime: Date;
++    // SatoshiCortex: replaces an average over 10 to 20 minutes that counted the
++    // first share without the time it took.
++    private readonly estimate = new HashRateEstimate();
+ 
+-    private previousShares: number = 0;
++    public get hashRate(): number {
++        return this.estimate.hashRate();
++    }
+ 
+     constructor(
+         private readonly clientStatisticsService: ClientStatisticsService
+@@ -33,6 +35,8 @@ export class StratumV1ClientStatistics {
+     // awhile with saveShares()
+     public async addShares(client: ClientEntity, targetDifficulty: number) {
+ 
++        this.estimate.add(targetDifficulty);
++
+         // 10 min
+         var coeff = 1000 * 60 * 10;
+         var date = new Date();
+@@ -49,8 +53,6 @@ export class StratumV1ClientStatistics {
+ 
+         if (this.currentTimeSlot == null) {
+             // First record, insert it
+-			this.previousTimeSlotTime = new Date();
+-            this.currentTimeSlotTime = new Date();
+             this.currentTimeSlot = timeSlot;
+             this.shares += targetDifficulty;
+             this.acceptedCount++;
+@@ -74,9 +76,6 @@ export class StratumV1ClientStatistics {
+                 clientName: client.clientName,
+                 sessionId: client.sessionId
+             });
+-			 this.previousShares = this.shares;
+-            this.previousTimeSlotTime = this.currentTimeSlotTime;
+-            this.currentTimeSlotTime = new Date();
+             // Set the new time slot and add incoming shares then insert it
+             this.currentTimeSlot = timeSlot;
+             this.shares = targetDifficulty;
+@@ -108,10 +107,6 @@ export class StratumV1ClientStatistics {
+             // saving to memory for storing later
+             this.shares += targetDifficulty;
+             this.acceptedCount++;
+-			if(this.shares > 0) {
+-            const time = new Date().getTime() - this.previousTimeSlotTime.getTime();
+-            this.hashRate = ((this.previousShares + this.shares) * 4294967296) / (time / 1000);
+-        }
+         }
+ 
+     }
+diff --git a/src/services/stratum-v1.service.ts b/src/services/stratum-v1.service.ts
+index bed9f11..eb5ca05 100644
+--- a/src/services/stratum-v1.service.ts
++++ b/src/services/stratum-v1.service.ts
+@@ -52,7 +52,9 @@ export class StratumV1Service implements OnModuleInit {
+ 
+     async onModuleInit(): Promise<void> {
+ 
+-        if (process.env.NODE_APP_INSTANCE == '0' || process.env.MASTER == 'true') {
++        // SatoshiCortex: also without a process manager, the way it runs here. Nobody is
++        // connected yet. Without this, every miner stood there twice after a restart.
++        if (process.env.NODE_APP_INSTANCE == null || process.env.NODE_APP_INSTANCE == '0' || process.env.MASTER == 'true') {
+             await this.clientService.deleteAll();
+         }
+ 

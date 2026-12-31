@@ -4,6 +4,51 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+The Mining page shows the right hash rate, and looks like the page of a mining
+pool: a name of your own, a chart of the last 24 hours or seven days, and a
+list of your devices. The mining image and the application image change:
+nothing to do after the update.
+
+### Fixed: the hash rate was too high
+
+The page could show half as much again as the miner itself. The number comes
+from public-pool, and three things were wrong with it; they are corrected in
+our image (`images/pool/patches`).
+
+- **Counted from the first share.** public-pool counted the first share but
+  started the clock only when it came in. Right after connecting, that made
+  the number up to twice as high.
+- **Averaged over up to an hour** instead of ten to twenty minutes. The number
+  jumped by a fifth up and down all the time; now it settles to within about
+  10 %. A miner whose speed doubles or halves shows it within a quarter of an
+  hour, smaller changes take up to an hour.
+- **Every device counts once.** A miner that vanished without saying goodbye
+  stayed in the sum for up to ten minutes, and was in it twice when it came
+  back. Now it drops out after three. After a restart of the mining service the
+  devices from before no longer stand next to the same ones reconnecting.
+
+A device whose hash rate is not measured yet says so instead of showing zero.
+The hash rate remains an estimate from the shares; the miner itself knows it
+more exactly.
+
+### New: your pool has a name
+
+*Rename* on the Mining page gives your pool a name of its own, up to 32
+characters. If your miner finds a block, that name is in it, for good and
+visible to everyone. Without one it stays "SatoshiCortex". Saving restarts the
+mining service once; the miners reconnect by themselves.
+
+### New: hash rate history and device list
+
+- **A chart** of the last 24 hours or seven days. Breaks show as zero. Point at
+  it, or use the arrow keys, to read a single value. The seven days fill up
+  from this update on.
+- **A line per device** with its hash rate now, its average over 24 hours, its
+  best and its last share. A device that was here within the last day stays in
+  the list and is marked as not connected.
+
 ## [1.11.1] — 2026-12-31
 
 Solo mining no longer loses a found block when something goes wrong at that

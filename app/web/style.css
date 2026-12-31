@@ -2582,3 +2582,32 @@ h5.el-weg { margin: 16px 0 2px; font-size: 13px; font-weight: 600; color: var(--
 }
 .aktionszeile > .btn { flex-shrink: 0; }
 .aktionszeile > span { flex: 1 1 16em; min-width: 0; }
+
+/* ── Der eigene Mining-Pool (31.12.2026) ─────────────────────────────────── */
+.mi-kopf, .mi-verlauf-kopf {
+  display: flex; justify-content: space-between; align-items: flex-start;
+  flex-wrap: wrap; gap: 10px 16px;
+}
+.mi-kopf { margin-bottom: 18px; }
+.mi-kopf h2 { font-size: 24px; line-height: 1.25; overflow-wrap: anywhere; }
+#mi-name-form { margin: -6px 0 18px; }
+/* Vier Zahlen: am Rechner nebeneinander, auf dem Handy zwei und zwei. */
+#mi-stand .lu-zahlen { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); }
+#mi-name-meldung { margin-bottom: 14px; }
+#mi-name-meldung:empty { display: none; }
+#mi-verlauf-kasten { margin: 22px 0; }
+.mi-verlauf-kopf { align-items: center; margin-bottom: 8px; }
+.mi-verlauf-kopf h3, .mi-verlauf-kopf .segmente { margin: 0; }
+/* Seitlich wischen liest ab, nach oben und unten rollt weiter die Seite. */
+.mi-bild { display: block; max-width: 100%; touch-action: pan-y; }
+.mi-bild:focus-visible { outline: 2px solid var(--btc); outline-offset: 4px;
+                         border-radius: 6px; }
+.mi-linie {
+  fill: none; stroke: var(--btc); stroke-width: 2;
+  stroke-linejoin: round; stroke-linecap: round;
+}
+.mi-flaeche { fill: var(--btc); opacity: .12; }
+.mi-punkt { fill: var(--btc); stroke: var(--bg); stroke-width: 2; }
+/* Feste Hoehe: beim Ablesen darf die Liste darunter nicht springen. */
+#mi-ablesen { min-height: 1.6em; margin-top: 4px; }
+#mi-geschaetzt, #mi-aussicht { margin-top: 10px; }

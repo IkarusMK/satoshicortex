@@ -96,6 +96,9 @@ class Einrichtung:
     # jede Adresse des Kontos, und diese Datei ist fuer die Gruppe lesbar.
     # Er liegt in Cores Wallet, und nur dort.
     electrumwahl: Dict = field(default_factory=dict)
+    # Der eigene Name des Mining-Pools (seit dem 31.12.2026). Ob Mining laeuft,
+    # steht nicht hier, sondern in der Freigabe des Dienstes (services.py).
+    miningwahl: Dict = field(default_factory=dict)
 
     # ------------------------------------------------------------ Ablauf
     @property
@@ -233,6 +236,7 @@ class Ablage:
                 gebuehrenwahl=roh.get("gebuehrenwahl", {}),
                 fernzugang=roh.get("fernzugang", {}),
                 electrumwahl=roh.get("electrumwahl", {}),
+                miningwahl=roh.get("miningwahl", {}),
             )
         except (json.JSONDecodeError, ValueError):
             # Lieber von vorn anfangen als mit kaputtem Zustand weitermachen.
@@ -351,6 +355,7 @@ class Ablage:
                     "gebuehrenwahl": e.gebuehrenwahl,
                     "fernzugang": e.fernzugang,
                     "electrumwahl": e.electrumwahl,
+                    "miningwahl": e.miningwahl,
                 },
                 indent=2, ensure_ascii=False,
             ))

@@ -31,6 +31,7 @@ import logging
 import math
 import re
 import urllib.request
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 log = logging.getLogger(__name__)
@@ -46,10 +47,12 @@ API_PORT = 3334
 # fuer die Auswertung (bitcoin.conf.tmpl). An der bitcoind.conf aendert sich
 # dafuer nichts.
 ZMQ_BLOCK_PORT = 28332
-# Steht in jedem Block, den ein Miner hier findet, in der Coinbase. public-pool
-# laesst den Text weg, wenn er die Coinbase zu gross machen wuerde
-# (MiningJob.ts).
+# Steht in jedem Block, den ein Miner hier findet, in der Coinbase -- oder der
+# eigene Name des Pools, wenn es einen gibt. public-pool laesst den Text weg,
+# wenn er die Coinbase zu gross machen wuerde (MiningJob.ts); mit
+# POOLNAME_MAX passt er immer.
 KENNUNG = "SatoshiCortex"
+POOLNAME_MAX = 32
 
 ABFRAGE_FRIST = 3.0
 # Die Antwort auf /api/info ist bei einer Handvoll Geraete ein paar hundert
@@ -59,10 +62,26 @@ ANTWORT_MAX = 256 * 1024
 NAME_MAX = 64
 ARTEN_MAX = 50
 BLOECKE_MAX = 100
+# So nennt public-pool ein Geraet, in dem hinter der Adresse kein Name steht
+# (AuthorizationMessage.ts).
+PLATZ_OHNE_NAMEN = "worker"
+
+# Der Verlauf: public-pool zaehlt in Abschnitten von zehn Minuten und hebt sie
+# sieben Tage auf (images/pool/patches/0006). Einen Abschnitt liefert er erst,
+# wenn er vollstaendig ist, und haelt seine Antwort eine Minute. So lange nach
+# seinem Ende gilt ein fehlender noch nicht als Pause.
+VERLAUF_SCHRITT = 600
+VERLAUF_DAUER = 7 * 86400
+VERLAUF_NACHLAUF = 300
 
 _PASSWORT = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 _BENUTZER = re.compile(r"^[a-z]{1,32}$")
 _STEUERZEICHEN = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Nur Zeichen, die in der .env und im Block dasselbe bleiben: kein Umbruch
+# (eine zweite Einstellung), kein # (dahinter beginnt ein Kommentar), kein
+# Anfuehrungszeichen am Anfang (faellt weg) und keine Umlaute -- im Block
+# stehen Bytes, und Block-Explorer zeigen davon nur ASCII richtig an.
+_POOLNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+&!'()/-]*")
 
 
 def _pruefe_adresse(wert: str) -> str:
@@ -71,8 +90,19 @@ def _pruefe_adresse(wert: str) -> str:
     return str(ipaddress.ip_address(str(wert)))
 
 
+def pruefe_poolname(name: Any) -> str:
+    """Der eigene Name des Pools, ohne Leerzeichen am Rand. Leer heisst: keiner
+    -- dann steht KENNUNG im Block."""
+    if not isinstance(name, str):
+        raise ValueError("der Name ist kein Text")
+    name = name.strip(" ")
+    if name and not (len(name) <= POOLNAME_MAX and _POOLNAME.fullmatch(name)):
+        raise ValueError("der Name passt nicht in die pool.conf")
+    return name
+
+
 def baue_conf(bitcoind: str, rpc_port: int, zugang: Any,
-              netz: str = "mainnet") -> str:
+              netz: str = "mainnet", name: str = "") -> str:
     """Die .env fuer public-pool.
 
     Ohne Zeitstempel: der Waechter im Container vergleicht Pruefsummen, und
@@ -110,7 +140,7 @@ def baue_conf(bitcoind: str, rpc_port: int, zugang: Any,
         "API_SECURE=false",
         f"STRATUM_PORT={STRATUM_PORT}",
         f"NETWORK={netz}",
-        f"POOL_IDENTIFIER={KENNUNG}",
+        f"POOL_IDENTIFIER={pruefe_poolname(name) or KENNUNG}",
         "DEV_FEE_ADDRESS=",
     ]
     return "\n".join(zeilen) + "\n"
@@ -137,6 +167,11 @@ def _name(wert: Any) -> str:
     return text[:NAME_MAX] or "?"
 
 
+def _schnitt(wert: Any) -> Optional[float]:
+    """None bleibt None: noch kein Schnitt ist etwas anderes als 0 H/s."""
+    return None if wert is None else _zahl(wert)
+
+
 def werte_aus(info: Any) -> Dict[str, Any]:
     """Was die Anzeige aus /api/info nimmt -- und nur das.
 
@@ -148,15 +183,29 @@ def werte_aus(info: Any) -> Dict[str, Any]:
         info = {}
     arten: List[Dict[str, Any]] = []
     roh = info.get("userAgents")
-    for eintrag in (roh if isinstance(roh, list) else [])[:ARTEN_MAX]:
+    for eintrag in roh if isinstance(roh, list) else []:
         if not isinstance(eintrag, dict):
             continue
+        anzahl = int(_zahl(eintrag.get("count")))
+        hashrate = _zahl(eintrag.get("totalHashRate"))
+        platz = _name(eintrag.get("clientName") or PLATZ_OHNE_NAMEN)
         arten.append({
             "name": _name(eintrag.get("userAgent")),
-            "anzahl": int(_zahl(eintrag.get("count"))),
-            "hashrate": _zahl(eintrag.get("totalHashRate")),
+            # Der Name, den jemand dem Geraet im Miner gegeben hat.
+            "platz": "" if platz == PLATZ_OHNE_NAMEN else platz,
+            # 0 heisst: heute schon da gewesen, gerade nicht verbunden.
+            "anzahl": anzahl,
+            # Wie viele davon noch keine Messung haben und in der Leistung
+            # fehlen. Ein Dienst bis 1.11.1 meldet das nicht; 0 H/s heisst
+            # dort dasselbe.
+            "ungemessen": (int(_zahl(eintrag.get("unmeasuredCount")))
+                           if hashrate else anzahl),
+            "hashrate": hashrate,
             "beste": _zahl(eintrag.get("bestDifficulty")),
+            "schnitt": _schnitt(eintrag.get("averageHashRate")),
+            "zuletzt": int(_zahl(eintrag.get("lastShare"))) or None,
         })
+    schnitte = [a["schnitt"] for a in arten if a["schnitt"] is not None]
     beste_je = 0.0
     roh = info.get("highScores")
     for eintrag in roh if isinstance(roh, list) else []:
@@ -171,7 +220,10 @@ def werte_aus(info: Any) -> Dict[str, Any]:
     return {
         "geraete": sum(a["anzahl"] for a in arten),
         "hashrate": sum(a["hashrate"] for a in arten),
-        "arten": arten,
+        "ungemessen": sum(a["ungemessen"] for a in arten),
+        "schnitt": sum(schnitte) if schnitte else None,
+        # Nur die Liste ist begrenzt, gezaehlt ist alles.
+        "arten": arten[:ARTEN_MAX],
         # Die beste Schwierigkeit, die je ein Share hier erreicht hat -- die
         # Zahl, die ein NerdMiner auch auf seinem Bildschirm zeigt.
         "beste_je": beste_je,
@@ -179,12 +231,48 @@ def werte_aus(info: Any) -> Dict[str, Any]:
     }
 
 
-def lies_stand(host: str, port: int = API_PORT,
-               oeffne: Callable = urllib.request.urlopen
-               ) -> Optional[Dict[str, Any]]:
-    """Den Stand von public-pool abfragen. None heisst: keine Auskunft --
-    der Dienst startet noch, ist aus oder antwortet Unsinn."""
-    url = f"http://{_pruefe_adresse(host)}:{int(port)}/api/info"
+def _abschnitt(label: Any) -> Optional[int]:
+    """Der Beginn eines Abschnitts in Sekunden -- oder None."""
+    try:
+        zeit = datetime.fromisoformat(label)
+    except (TypeError, ValueError):
+        return None
+    if zeit.tzinfo is None:
+        return None
+    return int(zeit.timestamp()) // VERLAUF_SCHRITT * VERLAUF_SCHRITT
+
+
+def werte_verlauf(roh: Any, jetzt: float) -> Optional[Dict[str, Any]]:
+    """Die Hashrate je Abschnitt, lueckenlos vom ersten bis zum letzten.
+
+    Fuer einen Abschnitt ohne Share hat public-pool keine Zeile. Hier steht
+    dann 0: es kam nichts an. Vor dem ersten Abschnitt ist nichts bekannt,
+    und dort steht auch nichts.
+    """
+    punkte = {}
+    for eintrag in roh if isinstance(roh, list) else []:
+        if not isinstance(eintrag, dict):
+            continue
+        ab = _abschnitt(eintrag.get("label"))
+        if ab is not None and jetzt - VERLAUF_DAUER <= ab <= jetzt:
+            punkte[ab] = round(_zahl(eintrag.get("data")))
+    if not punkte:
+        return None
+    fertig = int(jetzt - VERLAUF_NACHLAUF) // VERLAUF_SCHRITT * VERLAUF_SCHRITT
+    erster = min(punkte)
+    letzter = max(max(punkte), fertig - VERLAUF_SCHRITT)
+    return {
+        "ab": erster,
+        "schritt": VERLAUF_SCHRITT,
+        "werte": [punkte.get(ab, 0) for ab in
+                  range(erster, letzter + 1, VERLAUF_SCHRITT)],
+    }
+
+
+def _frage(host: str, port: int, pfad: str, oeffne: Callable) -> Any:
+    """Eine Antwort von public-pool. None heisst: keine Auskunft -- der Dienst
+    startet noch, ist aus oder antwortet Unsinn."""
+    url = f"http://{_pruefe_adresse(host)}:{int(port)}{pfad}"
     try:
         with oeffne(url, timeout=ABFRAGE_FRIST) as antwort:  # nosec B310
             rumpf = antwort.read(ANTWORT_MAX + 1)
@@ -196,9 +284,24 @@ def lies_stand(host: str, port: int = API_PORT,
                     ANTWORT_MAX)
         return None
     try:
-        return werte_aus(json.loads(rumpf))
+        return json.loads(rumpf)
     except ValueError:
         return None
+
+
+def lies_stand(host: str, port: int = API_PORT,
+               oeffne: Callable = urllib.request.urlopen
+               ) -> Optional[Dict[str, Any]]:
+    """Geraete, Leistung, Bestwerte und Bloecke -- oder None."""
+    info = _frage(host, port, "/api/info", oeffne)
+    return None if info is None else werte_aus(info)
+
+
+def lies_verlauf(host: str, jetzt: float, port: int = API_PORT,
+                 oeffne: Callable = urllib.request.urlopen
+                 ) -> Optional[Dict[str, Any]]:
+    """Die Hashrate der letzten sieben Tage -- oder None."""
+    return werte_verlauf(_frage(host, port, "/api/info/chart", oeffne), jetzt)
 
 
 def aussicht(hashrate: Any, schwierigkeit: Any) -> Optional[Dict[str, float]]:

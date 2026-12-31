@@ -589,6 +589,53 @@
           </details>
         </div>
 
+        <!-- Der eigene Pool, wie man es von den grossen kennt (31.12.2026):
+             Name, Kennzahlen, Verlauf, Geraete. Er steht ueber den Werten
+             zum Eintragen: die braucht man einmal, das hier jeden Tag. -->
+        <div class="panel hidden" id="mi-stand-panel">
+          <div class="mi-kopf">
+            <div>
+              <h2 id="mi-pool-name"></h2>
+              <p class="dim small" data-i18n="mi_pool_solo"></p>
+            </div>
+            <button type="button" class="btn ghost schmal" id="mi-name-aendern"
+                    aria-expanded="false" aria-controls="mi-name-form"
+                    data-i18n="mi_name_aendern"></button>
+          </div>
+          <form id="mi-name-form" class="hidden">
+            <label class="feld">
+              <b data-i18n="mi_name"></b>
+              <span class="dim small" data-i18n="mi_name_d"></span>
+              <input type="text" id="mi-name" maxlength="32"
+                     autocomplete="off" spellcheck="false">
+            </label>
+            <div class="aktionszeile">
+              <button type="submit" class="btn schmal" id="mi-name-speichern"
+                      data-i18n="mi_name_speichern"></button>
+              <button type="button" class="btn ghost schmal" id="mi-name-abbrechen"
+                      data-i18n="a_ad_abbrechen"></button>
+            </div>
+          </form>
+          <p class="dim small" id="mi-name-meldung" aria-live="polite"></p>
+          <div id="mi-stand"></div>
+          <div class="hidden" id="mi-verlauf-kasten">
+            <div class="mi-verlauf-kopf">
+              <h3 data-i18n="mi_verlauf"></h3>
+              <div class="segmente" id="mi-zeitraum" role="group"
+                   data-i18n-attr="aria-label=le_zeitraum">
+                <button type="button" data-stunden="24" data-i18n="mi_24_stunden"></button>
+                <button type="button" data-stunden="168" data-i18n="mi_7_tage"></button>
+              </div>
+            </div>
+            <div id="mi-verlauf"></div>
+            <p class="dim small" id="mi-ablesen" aria-live="polite"></p>
+          </div>
+          <div id="mi-geraete"></div>
+          <div id="mi-bloecke"></div>
+          <p class="dim small hidden" id="mi-geschaetzt" data-i18n="mi_geschaetzt"></p>
+          <p class="dim small" id="mi-aussicht"></p>
+        </div>
+
         <div class="panel hidden" id="mi-eintragen">
           <h3 data-i18n="mi_eintragen_titel"></h3>
           <p class="dim small" data-i18n="mi_eintragen_lead"></p>
@@ -630,11 +677,6 @@
           </details>
         </div>
 
-        <div class="panel hidden" id="mi-stand-panel">
-          <h3 data-i18n="mi_stand_titel"></h3>
-          <div id="mi-stand"></div>
-          <p class="dim small" id="mi-aussicht"></p>
-        </div>
       </section>
 
       <section data-ansicht="ln-wallet" class="hidden">

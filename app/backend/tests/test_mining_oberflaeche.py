@@ -10,10 +10,15 @@ import re
 
 import pytest
 
+from satcortex import mining
 from test_oberflaeche import (_block, _funktionen_ausfuehren,  # noqa: F401
                               _ohne_js_kommentare, html, js)
 
-HILFEN = ["miOrt", "miLeistung", "miZahl", "miIstIp"]
+HILFEN = ["miStufe", "miOrt", "miLeistung", "miZahl", "miIstIp"]
+MESSUNG = """const TEXTE = {mi_wird_gemessen: "wird gemessen",
+  mi_noch_ungemessen: "{leistung}, {anzahl} offen"};
+const t = (k, w = {}) => TEXTE[k].replace(/{(\\w+)}/g, (_, n) => w[n]);
+const zahl = String; let LANG = "de";"""
 
 
 @pytest.mark.parametrize("sprache,erwartet", [
@@ -30,6 +35,210 @@ def test_die_leistung_steht_in_lesbaren_einheiten(js, sprache, erwartet):
         "[0, 999, 78000, 512e6, 1.234e12, 7.8e15].map(miLeistung)",
         vorspann=f"let LANG = {json.dumps(sprache)};")
     assert ergebnis == erwartet
+
+
+def test_ohne_messung_steht_da_keine_leistung(js):
+    """BEFUND VOM 31.12.2026: in den ersten Minuten stand dort eine Zahl, die
+    fast um die Haelfte zu hoch war. Jetzt steht dort, dass gemessen wird --
+    auch in der Summe, wenn ein Geraet darin noch fehlt."""
+    ergebnis = _funktionen_ausfuehren(
+        js, HILFEN + ["miMessung"],
+        "[[0, 1], [50.3e6, 0], [50e6, 2]].map((x) => miMessung(...x))",
+        vorspann=MESSUNG)
+    assert ergebnis == ["wird gemessen", "50,3 MH/s", "50 MH/s, 2 offen"]
+
+
+def test_die_zeilen_ergeben_zusammen_die_angezeigte_summe(js):
+    """Wer die Zeilen im Kopf addiert, kommt auf die Summe darueber."""
+    teile, summe = _funktionen_ausfuehren(
+        js, HILFEN, "[[52.2e6, 310e3].map(miLeistung), "
+                    "miLeistung(52.2e6 + 310e3)]",
+        vorspann='let LANG = "de";')
+    assert teile == ["52,2 MH/s", "310 kH/s"]
+    assert summe == "52,5 MH/s"
+
+
+def test_die_seite_sagt_dass_die_leistung_geschaetzt_ist(js, html):
+    """SatoshiCortex sieht nur Shares. Der Miner zaehlt selbst mit und weiss
+    es genauer -- das gehoert neben eine Zahl, die davon abweicht."""
+    assert 'id="mi-geschaetzt" data-i18n="mi_geschaetzt"' in html
+    assert js.count("mi_geschaetzt:") == 2
+    stand = _ohne_js_kommentare(_block(js, "function miStand("))
+    assert '$("#mi-geschaetzt").classList.toggle("hidden"' in stand
+
+
+# ── Der eigene Pool: Name, Verlauf, Geraete (31.12.2026) ────────────────────
+
+LISTE = """const TEXTE = {mi_wird_gemessen: "wird gemessen",
+  mi_noch_ungemessen: "{leistung}, {anzahl} offen", mi_weg: "weg",
+  mi_gerade_eben: "gerade eben", dauer_min: "{n} Minuten",
+  dauer_std: "{n} Stunden", kurs_vor: "vor {spanne}"};
+const t = (k, w = {}) => TEXTE[k].replace(/{(\\w+)}/g, (_, n) => w[n]);
+const zahl = String; let LANG = "de";"""
+ZEILE = ["miMessung", "miSchnitt", "miZuletzt", "miGeraet"]
+
+
+def test_eine_zeile_der_geraeteliste(js):
+    zeilen = _funktionen_ausfuehren(js, HILFEN + ZEILE, """[
+      {name: "cpuminer", platz: "attic", anzahl: 1, ungemessen: 0,
+       hashrate: 50.1e6, schnitt: 31.8e6, beste: 62.1, zuletzt: 9960},
+      {name: "NerdMiner", platz: "", anzahl: 2, ungemessen: 1,
+       hashrate: 310e3, schnitt: null, beste: 0, zuletzt: null},
+      {name: "bitaxe", platz: "", anzahl: 0, ungemessen: 0, hashrate: 0,
+       schnitt: 0, beste: 5, zuletzt: 10000 - 3 * 3600}
+    ].map((a) => miGeraet(a, 10000).map(([text]) => text))""", vorspann=LISTE)
+    assert zeilen == [
+        ["cpuminer · attic", "50,1 MH/s", "31,8 MH/s", "62,1", "gerade eben"],
+        # Kein Schnitt und kein Share ist etwas anderes als eine Null.
+        ["NerdMiner (2×)", "310 kH/s, 1 offen", "—", "—", "—"],
+        ["bitaxe", "weg", "0 H/s", "5", "vor 3 Stunden"]]
+
+
+def test_der_letzte_share_taeuscht_keine_sekunden_vor(js):
+    """Der Dienst schreibt hoechstens einmal in der Minute mit. Auf die
+    Sekunde genau waere erfunden -- und mit einer Uhr, die nachgeht, stuende
+    dort eine Zeit in der Zukunft."""
+    texte = _funktionen_ausfuehren(
+        js, ZEILE[2:3], "[-90, 5, 130, 200, 3600, 7199, 7200, 86000]"
+                        ".map((s) => miZuletzt(1e6 - s, 1e6))", vorspann=LISTE)
+    assert texte == ["gerade eben"] * 3 + [
+        "vor 3 Minuten", "vor 60 Minuten", "vor 2 Stunden", "vor 2 Stunden",
+        "vor 24 Stunden"]
+
+
+def test_der_tag_hat_zehn_minuten_je_punkt_die_woche_eine_stunde(js):
+    # Vier Tage zu je 144 Abschnitten; der Wert ist die Nummer des Abschnitts.
+    tag, woche = _funktionen_ausfuehren(js, ["miPunkte"], """[24, 168].map(
+      (h) => miPunkte({ab: 600000, schritt: 600,
+        werte: Array.from({length: 4 * 144}, (_, i) => i)}, h))""")
+    ende = 600000 + 4 * 144 * 600
+    assert (tag["ab"], tag["ende"]) == (ende - 86400, ende)
+    assert [p["wert"] for p in tag["punkte"]] == list(range(3 * 144, 4 * 144))
+    # Die Woche ist erst halb voll: links bleibt Platz, die Linie faengt dort
+    # an, wo die Aufzeichnung anfaengt.
+    assert woche["ab"] == ende - 7 * 86400
+    assert len(woche["punkte"]) == 4 * 24
+    assert woche["punkte"][0] == {"von": 600000, "bis": 603600, "wert": 2.5}
+    assert woche["punkte"][-1]["bis"] == ende
+
+
+def test_eine_pause_zieht_das_bild_auf_null(js):
+    punkte = _funktionen_ausfuehren(js, ["miPunkte"], """miPunkte({ab: 0,
+      schritt: 600, werte: [5, 5, 0, 0, 5]}, 24).punkte.map((p) => p.wert)""")
+    assert punkte == [5, 5, 0, 0, 5]
+
+
+def test_die_zeitachse_zaehlt_volle_stunden_und_tage(js):
+    tag, handy, woche = _funktionen_ausfuehren(
+        js, ["miOrt", "miZeitmarken"], """[[24, 900], [24, 320], [168, 900]].map(
+          ([h, b]) => { const ende = new Date(2026, 11, 31, 16, 10) / 1000;
+            return miZeitmarken(ende - h * 3600, ende, h, b)
+              .map((m) => m.text); })""", vorspann='let LANG = "de";')
+    assert tag == ["18:00", "21:00", "00:00", "03:00", "06:00", "09:00",
+                   "12:00", "15:00"]
+    assert handy == ["18:00", "00:00", "06:00", "12:00"]
+    assert woche == ["Fr", "Sa", "So", "Mo", "Di", "Mi", "Do"]
+
+
+def test_auf_englisch_ist_die_uhrzeit_kurz(js):
+    """Am 31.12.2026 auf 320 Punkten Breite angesehen: "12:00 AM", "06:00 AM"
+    und "12:00 PM" liefen ineinander."""
+    texte = _funktionen_ausfuehren(
+        js, ["miOrt", "miZeitmarken"], """((ende) =>
+          miZeitmarken(ende - 86400, ende, 24, 320).map((m) => m.text)
+        )(new Date(2026, 11, 31, 16, 10) / 1000)""", vorspann='let LANG = "en";')
+    # ICU setzt vor AM/PM ein schmales, geschuetztes Leerzeichen.
+    assert [re.sub(r"\s", " ", x) for x in texte] == [
+        "6 PM", "12 AM", "6 AM", "12 PM"]
+
+
+# Gerade so viel Browser, wie das Zeichnen braucht.
+BROWSER = """
+const TEXTE = {mi_verlauf_bild: "zuletzt {zuletzt}, hoch {hoch}, tief {tief}",
+  mi_punkt: "{zeit}: {leistung}", mi_verlauf_stunden: "ruhe",
+  mi_verlauf_leer: "leer"};
+const t = (k, w = {}) => TEXTE[k].replace(/{(\\w+)}/g, (_, n) => w[n]);
+let LANG = "de", MI_STUNDEN = 24, MI_BILD = null, MI_DATEN = null;
+const MI_HOEHE = 220, MI_RAND = {oben: 24, unten: 26, links: 44, rechts: 10};
+const document = {activeElement: null};
+const neu = (merkmale = {}) => ({merkmale, kinder: [], text: "",
+  clientWidth: 900,
+  append(...k) { this.kinder.push(...k); },
+  setAttribute(k, v) { this.merkmale[k] = v; },
+  querySelector() { return this.kinder[1]; },
+  focus() { document.activeElement = this; },
+  get textContent() { return this.text; },
+  set textContent(x) { this.text = x;
+    // Wer aus der Seite faellt, verliert auch den Tastaturfokus.
+    if (this.kinder.includes(document.activeElement))
+      document.activeElement = null;
+    this.kinder = []; }});
+const teile = {"#mi-verlauf": neu(), "#mi-ablesen": neu()};
+const $ = (s) => teile[s], $$ = () => [];
+const kursEl = (_, m) => neu({...m}), kursStufe = (h) => h / 4;
+const hinweis = (x) => ({...neu(), text: x});
+const verlauf = (werte, ab = 1.7e9) => {
+  MI_DATEN = {verlauf: {ab, schritt: 600, werte}}; zeichneMiVerlauf(); };
+"""
+BILD = ["miStufe", "miOrt", "miLeistung", "miPunkte", "miZeitmarken",
+        "miPunktText", "miAblesenAus", "miAblesen", "zeichneMiVerlauf"]
+
+
+def test_ein_neuer_punkt_wirft_niemanden_aus_dem_bild(js):
+    """Durchsicht vom 31.12.2026: alle zehn Minuten entstand das Bild neu. Wer
+    mit den Pfeiltasten ablas, stand danach am Anfang der Seite."""
+    vorher, nachher, fokus = _funktionen_ausfuehren(js, BILD, """(() => {
+      verlauf([1e6, 2e6, 3e6]); MI_BILD.svg.focus(); miAblesen(1);
+      const vorher = teile["#mi-ablesen"].text;
+      verlauf([1e6, 2e6, 3e6, 4e6]);
+      return [vorher, teile["#mi-ablesen"].text,
+        document.activeElement === MI_BILD.svg]; })()""", vorspann=BROWSER)
+    assert vorher.endswith(": 2 MH/s")
+    assert (nachher, fokus) == (vorher, True)
+
+
+def test_das_neue_bild_nimmt_den_fokus_nicht_von_woanders(js):
+    ruhe, fokus = _funktionen_ausfuehren(js, BILD, """(() => {
+      verlauf([1e6, 2e6]); verlauf([1e6, 2e6, 3e6]);
+      return [teile["#mi-ablesen"].text, document.activeElement]; })()""",
+                                         vorspann=BROWSER)
+    assert (ruhe, fokus) == ("ruhe", None)
+
+
+def test_steht_alles_still_wird_kein_hoechstwert_erfunden(js):
+    text = _funktionen_ausfuehren(js, BILD, """(() => { verlauf([0, 0, 0]);
+      return MI_BILD.svg.merkmale["aria-label"]; })()""", vorspann=BROWSER)
+    assert text == "zuletzt 0 H/s, hoch 0 H/s, tief 0 H/s"
+
+
+def test_der_name_steht_als_text_auf_der_seite(js, html):
+    stand = _ohne_js_kommentare(_block(js, "function miStand("))
+    assert '$("#mi-pool-name").textContent = name;' in stand
+    # Dieselbe Laenge wie im Backend (mining.POOLNAME_MAX).
+    feld = re.search(r'<input type="text" id="mi-name" maxlength="(\d+)"', html)
+    assert int(feld.group(1)) == mining.POOLNAME_MAX
+    speichern = _ohne_js_kommentare(
+        _block(js, "async function miNameSpeichern("))
+    assert 'api("/mining/name", "POST"' in speichern
+
+
+def test_vor_dem_speichern_steht_da_was_der_name_bedeutet(js):
+    """Im Block ist er fuer immer und fuer jeden zu lesen. Das gehoert vor
+    den Knopf, nicht in die Anleitung."""
+    texte = re.findall(r'mi_name_d: "([^"]*)"', js)
+    assert len(texte) == 2
+    assert "für immer und für jeden sichtbar" in texte[0]
+    assert "for good, and visible to everyone" in texte[1]
+    for text in texte:
+        assert str(mining.POOLNAME_MAX) in text and mining.KENNUNG in text
+
+
+def test_die_seite_verspricht_kein_einkommen(js):
+    """Auszahlungen, Einnahmen und Ranglisten gibt es bei grossen Pools. Hier
+    gibt es nichts zu verteilen -- die Chance steht da, sonst nichts."""
+    for text in re.findall(r'mi_aussicht: "([^"]*)"', js):
+        assert "Lotterielos, kein Einkommen" in text or (
+            "lottery ticket, not an income" in text)
 
 
 @pytest.mark.parametrize("sprache,erwartet", [
@@ -70,7 +279,8 @@ def test_die_felder_heissen_wie_im_nerdminer(js):
 def test_der_name_eines_geraets_wird_nie_als_html_gesetzt(js):
     """Den Namen sendet das Geraet selbst (mining.subscribe). Er geht ueber
     zeile() als Text auf die Seite."""
-    for name in ("miStand", "miWerte", "zeichneMining"):
+    for name in ("miStand", "miWerte", "zeichneMining", "miGeraet",
+                 "zeichneMiVerlauf", "miNameZeigen"):
         teil = _ohne_js_kommentare(_block(js, f"function {name}("))
         assert "innerHTML" not in teil and "insertAdjacentHTML" not in teil
 

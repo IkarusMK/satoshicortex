@@ -165,6 +165,8 @@ def test_der_stand_kommt_vom_dienst_und_die_aussicht_von_der_node(
                 "bloecke": []}
 
     monkeypatch.setattr(mining, "lies_stand", stand)
+    verlauf = {"ab": 1798727400, "schritt": 600, "werte": [78_000]}
+    monkeypatch.setattr(mining, "lies_verlauf", lambda *_a, **_k: verlauf)
     lage = rpc.kettenlage(None)
     monkeypatch.setattr(rpc, "kettenlage",
                         lambda *_a, **_k: {**lage, "difficulty": 1.5e14})
@@ -176,6 +178,7 @@ def test_der_stand_kommt_vom_dienst_und_die_aussicht_von_der_node(
     d = knoten.get("/api/mining").json()
     assert gefragt == [("10.83.33.14", 3334)]
     assert d["stand"]["geraete"] == 1
+    assert d["verlauf"] == verlauf
     assert d["aussicht"]["jahre"] == pytest.approx(
         mining.aussicht(78_000, 1.5e14)["jahre"])
 
@@ -185,6 +188,8 @@ def test_ohne_anmeldung_geht_nichts(knoten):
     fremd = TestClient(knoten.app)
     assert fremd.get("/api/mining").status_code == 401
     assert fremd.post("/api/mining", json={"an": True}).status_code == 401
+    assert fremd.post("/api/mining/name",
+                      json={"name": "Fremd"}).status_code == 401
     assert _conf(knoten, "pool") is None
 
 
@@ -206,3 +211,92 @@ def test_die_seite_kennt_die_adresse_der_nas_im_heimnetz(knoten):
                           json={"host": "192.168.1.20"})
     assert antwort.status_code == 200
     assert knoten.get("/api/mining").json()["heimnetz_host"] == "192.168.1.20"
+
+
+# ── Der eigene Name des Pools (31.12.2026) ──────────────────────────────────
+
+def _nenne(knoten, name):
+    return knoten.post("/api/mining/name", json={"name": name})
+
+
+@MIT_POOL
+def test_der_pool_name_kommt_in_die_datei_und_der_dienst_startet_neu(knoten):
+    knoten.post("/api/mining", json={"an": True})
+    d = knoten.get("/api/mining").json()
+    assert (d["pool_name"], d["pool_name_vorgabe"]) == ("", mining.KENNUNG)
+
+    antwort = _nenne(knoten, " Mein Pool ").json()
+    assert antwort == {"ok": True, "pool_name": "Mein Pool", "neustart": True}
+    assert _werte(_conf(knoten, "pool"))["POOL_IDENTIFIER"] == "Mein Pool"
+    assert _bereit(knoten, "pool")
+    assert knoten.get("/api/mining").json()["pool_name"] == "Mein Pool"
+    # Derselbe Name noch einmal aendert nichts, also auch kein Neustart.
+    assert _nenne(knoten, "Mein Pool").json()["neustart"] is False
+
+
+@MIT_POOL
+def test_der_pool_name_bleibt(knoten):
+    """Der Waechter baut die Datei in jedem Durchgang nach. Kennte er den
+    Namen nicht, stuende nach einer Minute wieder die Vorgabe darin."""
+    knoten.post("/api/mining", json={"an": True})
+    _nenne(knoten, "Mein Pool")
+    vorher = _conf(knoten, "pool")
+    assert _werte(vorher)["POOL_IDENTIFIER"] == "Mein Pool"
+    knoten.app.state.einmal_nachsehen()
+    assert _conf(knoten, "pool") == vorher
+    knoten.post("/api/mining", json={"an": False})
+    knoten.post("/api/mining", json={"an": True})
+    assert _conf(knoten, "pool") == vorher
+
+
+@MIT_POOL
+def test_leer_heisst_wieder_die_vorgabe(knoten):
+    knoten.post("/api/mining", json={"an": True})
+    vorher = _conf(knoten, "pool")
+    _nenne(knoten, "Mein Pool")
+    assert _nenne(knoten, "").json()["pool_name"] == ""
+    assert _conf(knoten, "pool") == vorher
+
+
+@MIT_POOL
+def test_der_name_geht_auch_bei_ausgeschaltetem_mining(knoten):
+    """Gemerkt, aber nichts eingeschaltet und nichts neu gestartet."""
+    antwort = _nenne(knoten, "Mein Pool").json()
+    assert antwort["neustart"] is False
+    assert _conf(knoten, "pool") is None and not _bereit(knoten, "pool")
+    knoten.post("/api/mining", json={"an": True})
+    assert _werte(_conf(knoten, "pool"))["POOL_IDENTIFIER"] == "Mein Pool"
+    knoten.post("/api/mining", json={"an": False})
+    assert _nenne(knoten, "Anders").json()["neustart"] is False
+    assert not _bereit(knoten, "pool")
+
+
+@MIT_POOL
+@pytest.mark.parametrize("schlecht", [
+    "Pool\nDEV_FEE_ADDRESS=bc1qfremd", "M\u00fcller", "Pool #1", "A" * 33])
+def test_ein_unbrauchbarer_name_aendert_nichts(knoten, schlecht):
+    knoten.post("/api/mining", json={"an": True})
+    vorher = _conf(knoten, "pool")
+    antwort = _nenne(knoten, schlecht)
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"]["meldung"] == "mi_name_ungueltig"
+    assert _conf(knoten, "pool") == vorher
+
+
+@MIT_POOL
+def test_ein_unbrauchbarer_name_in_der_ablage_haelt_mining_nicht_an(knoten):
+    """Die Ablage ist eine Datei. Steht dort etwas, das nicht in die .env
+    darf, gilt die Vorgabe -- und Mining laeuft weiter."""
+    with knoten.app.state.electrum.zustand.aendern() as e:
+        e.miningwahl = {"name": "x\nDEV_FEE_ADDRESS=bc1qfremd"}
+    knoten.post("/api/mining", json={"an": True})
+    werte = _werte(_conf(knoten, "pool"))
+    assert werte["POOL_IDENTIFIER"] == mining.KENNUNG
+    assert werte["DEV_FEE_ADDRESS"] == ""
+
+
+@MIT_POOL
+@pytest.mark.parametrize("rumpf", [{}, {"name": 7}, {"name": None},
+                                   {"name": "x", "an": True}])
+def test_nur_ein_name_und_sonst_nichts(knoten, rumpf):
+    assert knoten.post("/api/mining/name", json=rumpf).status_code == 422

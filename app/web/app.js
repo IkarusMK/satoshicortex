@@ -431,7 +431,7 @@ const I18N = {
     el_heim_host_fehlt: "Trag oben die Adresse deiner NAS im Heimnetz ein, dann stehen hier die Zeilen für die Apps.",
     el_heim_host_ungueltig: "Das nimmt keine App an. Bitte nur die IP-Adresse oder den Namen im Heimnetz – ohne http:// und ohne Port.",
     mi_titel: "Solo-Mining an deiner Node",
-    mi_lead: "Ein Miner in deinem Heimnetz – ein NerdMiner, eine Bitaxe – holt seine Arbeit direkt bei deiner Node. Kein Pool dazwischen, keine Gebühr: Findet er einen Block, geht die ganze Belohnung an die Adresse, die im Miner steht.",
+    mi_lead: "Ein Miner in deinem Heimnetz – ein NerdMiner, eine Bitaxe – holt seine Arbeit direkt bei deiner Node. Kein fremder Pool dazwischen, keine Gebühr: Findet er einen Block, geht die ganze Belohnung an die Adresse, die im Miner steht.",
     compose_ohne_mining: "Deine docker-compose.yml kennt den Mining-Dienst noch nicht. Hol dir die neue Fassung aus dem Repository und starte den Stapel neu. Dann steht hier der Schalter.",
     mi_schalter: "Mining einschalten",
     mi_neustart: "Beim ersten Einschalten bekommt der Mining-Dienst einen eigenen Zugang zu bitcoind – nur für die vier Befehle, die er braucht. Dafür startet bitcoind einmal neu.",
@@ -454,13 +454,38 @@ const I18N = {
     mi_nerdminer_4: "Speichern. Der NerdMiner startet neu, verbindet sich mit deinem WLAN und erscheint hier unten, sobald er seinen ersten Share abgegeben hat – der Dienst gibt seine Auskunft einmal pro Minute, also meist nach ein bis zwei Minuten.",
     mi_andere_titel: "Bitaxe und andere Miner",
     mi_andere_d: "Jeder Miner, der Stratum spricht, geht genauso: als Server oder Stratum-Host die Adresse deiner NAS, dazu der Port von oben, als Benutzer deine Bitcoin-Adresse und als Passwort x. Manche Miner wollen alles in einer Zeile: stratum+tcp://Adresse:Port.",
-    mi_stand_titel: "Was dein Miner tut",
+    mi_pool_solo: "Solo-Mining an deiner eigenen Node",
+    mi_name_aendern: "Umbenennen",
+    mi_name: "Name deines Pools",
+    mi_name_d: "Bis zu 32 Zeichen: Buchstaben ohne Umlaute, Ziffern, Leerzeichen und . _ - + & ! ' ( ) /. Findet dein Miner einen Block, steht der Name darin – für immer und für jeden sichtbar. Nimm also nichts, was dich verrät. Bleibt das Feld leer, steht dort „SatoshiCortex“. Beim Speichern startet der Mining-Dienst einmal neu, und die Messung der Leistung beginnt von vorn.",
+    mi_name_speichern: "Namen speichern",
+    mi_name_gespeichert: "Gespeichert.",
+    mi_name_neustart: "Gespeichert. Der Mining-Dienst startet einmal neu; deine Miner verbinden sich von selbst wieder.",
+    mi_name_ungueltig: "Dieser Name geht nicht: höchstens 32 Zeichen, vorn ein Buchstabe oder eine Ziffer, keine Umlaute, kein # und kein Anführungszeichen.",
+    mi_jetzt: "Hashrate jetzt",
+    mi_schnitt: "Schnitt 24 h",
+    mi_fehlt_noch: "Noch in Messung und deshalb nicht mitgezählt – Geräte: {anzahl}.",
+    mi_verlauf: "Verlauf der Hashrate",
+    mi_24_stunden: "24 Stunden",
+    mi_7_tage: "7 Tage",
+    mi_verlauf_leer: "Der Verlauf beginnt gerade. Die erste Linie steht nach etwa einer halben Stunde hier, bei 7 Tagen nach anderthalb Stunden.",
+    mi_verlauf_stunden: "Je Punkt zehn Minuten. Null heißt: Es kam kein Share an.",
+    mi_verlauf_tage: "Je Punkt das Mittel einer Stunde. Aufgezeichnet seit {seit}.",
+    mi_verlauf_bild: "Verlauf der Hashrate: zuletzt {zuletzt}, höchstens {hoch}, mindestens {tief}.",
+    mi_punkt: "{zeit}: {leistung}",
+    mi_t_geraet: "Gerät",
+    mi_t_jetzt: "Jetzt",
+    mi_t_beste: "Bester Share",
+    mi_t_zuletzt: "Letzter Share",
+    mi_weg: "nicht verbunden",
+    mi_gerade_eben: "gerade eben",
     mi_wert_adresse: "deine eigene Bitcoin-Adresse",
     mi_keine_auskunft: "Der Mining-Dienst gibt noch keine Auskunft – er startet gerade. Nach dem ersten Einschalten startet auch bitcoind einmal neu; dann kann es ein paar Minuten dauern.",
     mi_kein_geraet: "Noch kein Miner verbunden. Ein Miner erscheint hier, sobald er seinen ersten Share abgegeben hat.",
     mi_geraete: "Geräte",
-    mi_leistung: "Leistung zusammen",
-    mi_art_zeile: "{anzahl}× · {leistung} · bester Share {beste}",
+    mi_wird_gemessen: "wird noch gemessen",
+    mi_noch_ungemessen: "{leistung} · {anzahl} noch in Messung",
+    mi_geschaetzt: "Die Hashrate ist aus den Shares geschätzt und über bis zu eine Stunde gemittelt: am Anfang grob, später auf etwa 10 % genau. Der Miner selbst weiß es genauer. Im Schnitt über 24 Stunden zählen auch die Pausen mit.",
     mi_beste: "Bester Share bisher",
     mi_bloecke: "Gefundene Blöcke",
     mi_keine_bloecke: "noch keiner",
@@ -2193,7 +2218,7 @@ const I18N = {
     el_heim_host_fehlt: "Enter your NAS's home network address above, and the lines for the apps appear here.",
     el_heim_host_ungueltig: "No app accepts that. Just the IP address or the name on your home network, please – no http:// and no port.",
     mi_titel: "Solo mining on your node",
-    mi_lead: "A miner on your home network – a NerdMiner, a Bitaxe – gets its work straight from your node. No pool in between, no fee: if it finds a block, the whole reward goes to the address set in the miner.",
+    mi_lead: "A miner on your home network – a NerdMiner, a Bitaxe – gets its work straight from your node. No one else's pool in between, no fee: if it finds a block, the whole reward goes to the address set in the miner.",
     compose_ohne_mining: "Your docker-compose.yml does not know the mining service yet. Get the new version from the repository and restart the stack. Then the switch appears here.",
     mi_schalter: "Switch mining on",
     mi_neustart: "The first time you switch it on, the mining service gets its own access to bitcoind – limited to the four commands it needs. bitcoind restarts once for that.",
@@ -2216,13 +2241,38 @@ const I18N = {
     mi_nerdminer_4: "Save. The NerdMiner restarts, joins your Wi-Fi and shows up down here as soon as it has submitted its first share – the service reports once a minute, so usually within a minute or two.",
     mi_andere_titel: "Bitaxe and other miners",
     mi_andere_d: "Any miner that speaks Stratum works the same way: your NAS's address as the server or stratum host, the port from above, your bitcoin address as the user and x as the password. Some miners want it all in one line: stratum+tcp://address:port.",
-    mi_stand_titel: "What your miner is doing",
+    mi_pool_solo: "Solo mining on your own node",
+    mi_name_aendern: "Rename",
+    mi_name: "Name of your pool",
+    mi_name_d: "Up to 32 characters: unaccented letters, digits, spaces and . _ - + & ! ' ( ) /. If your miner finds a block, the name is written into it – for good, and visible to everyone. So pick nothing that gives you away. Left empty, it says “SatoshiCortex”. Saving restarts the mining service once, and the hash rate is measured afresh.",
+    mi_name_speichern: "Save name",
+    mi_name_gespeichert: "Saved.",
+    mi_name_neustart: "Saved. The mining service restarts once; your miners reconnect by themselves.",
+    mi_name_ungueltig: "That name does not work: 32 characters at most, a letter or digit first, no accented letters, no # and no quotation marks.",
+    mi_jetzt: "Hash rate now",
+    mi_schnitt: "24 h average",
+    mi_fehlt_noch: "Still being measured and therefore not counted – devices: {anzahl}.",
+    mi_verlauf: "Hash rate history",
+    mi_24_stunden: "24 hours",
+    mi_7_tage: "7 days",
+    mi_verlauf_leer: "The history is just starting. The first line shows up after about half an hour, for 7 days after an hour and a half.",
+    mi_verlauf_stunden: "Ten minutes per point. Zero means no share came in.",
+    mi_verlauf_tage: "Each point is the average of one hour. Recorded since {seit}.",
+    mi_verlauf_bild: "Hash rate history: latest {zuletzt}, highest {hoch}, lowest {tief}.",
+    mi_punkt: "{zeit}: {leistung}",
+    mi_t_geraet: "Device",
+    mi_t_jetzt: "Now",
+    mi_t_beste: "Best share",
+    mi_t_zuletzt: "Last share",
+    mi_weg: "not connected",
+    mi_gerade_eben: "just now",
     mi_wert_adresse: "your own bitcoin address",
     mi_keine_auskunft: "The mining service is not answering yet – it is starting. After the first switch-on bitcoind restarts once too; then it can take a few minutes.",
     mi_kein_geraet: "No miner connected yet. A miner shows up here as soon as it has submitted its first share.",
     mi_geraete: "Devices",
-    mi_leistung: "Combined hash rate",
-    mi_art_zeile: "{anzahl}× · {leistung} · best share {beste}",
+    mi_wird_gemessen: "still measuring",
+    mi_noch_ungemessen: "{leistung} · {anzahl} still measuring",
+    mi_geschaetzt: "The hash rate is estimated from the shares and averaged over up to an hour: rough at first, later within about 10%. The miner itself knows it more exactly. The 24 h average includes the breaks.",
     mi_beste: "Best share so far",
     mi_bloecke: "Blocks found",
     mi_keine_bloecke: "none yet",
@@ -12692,17 +12742,33 @@ function miOrt() {
   return LANG === "de" ? "de-DE" : "en-US";
 }
 
-// 78000 -> "78 kH/s". Drei Stellen genuegen, die Leistung schwankt ohnehin.
-function miLeistung(h) {
+// Welche Einheit zu einer Leistung passt, und wodurch man dafuer teilt.
+function miStufe(h) {
   const einheiten = ["H/s", "kH/s", "MH/s", "GH/s", "TH/s", "PH/s"];
-  let wert = Number(h) || 0;
+  let teiler = 1;
   let stufe = 0;
-  while (wert >= 1000 && stufe < einheiten.length - 1) {
-    wert /= 1000;
+  while (h / teiler >= 1000 && stufe < einheiten.length - 1) {
+    teiler *= 1000;
     stufe += 1;
   }
-  return wert.toLocaleString(miOrt(), { maximumSignificantDigits: 3 })
-    + " " + einheiten[stufe];
+  return { teiler, einheit: einheiten[stufe] };
+}
+
+// 78000 -> "78 kH/s". Drei Stellen genuegen, die Leistung schwankt ohnehin.
+function miLeistung(h) {
+  const wert = Number(h) || 0;
+  const { teiler, einheit } = miStufe(wert);
+  return (wert / teiler).toLocaleString(miOrt(),
+    { maximumSignificantDigits: 3 }) + " " + einheit;
+}
+
+// Ohne Messung keine Zahl: die ersten Shares sagen fast nichts. Fehlt in
+// einer Summe noch ein Geraet, steht das dabei (31.12.2026).
+function miMessung(h, ungemessen) {
+  if (!h) return t("mi_wird_gemessen");
+  if (!ungemessen) return miLeistung(h);
+  return t("mi_noch_ungemessen", {
+    leistung: miLeistung(h), anzahl: zahl(ungemessen) });
 }
 
 // Von 0,0005 (ein Share eines NerdMiners) bis zu Billionen (Jahre bis zum
@@ -12786,36 +12852,297 @@ function miWerte(d) {
 }
 
 function miStand(d) {
+  const name = d.pool_name || d.pool_name_vorgabe || "";
+  $("#mi-pool-name").textContent = name;
   const kasten = $("#mi-stand");
+  const geraete = $("#mi-geraete");
+  const bloecke = $("#mi-bloecke");
   const aussicht = $("#mi-aussicht");
-  kasten.textContent = "";
-  aussicht.textContent = "";
+  for (const teil of [kasten, geraete, bloecke, aussicht]) teil.textContent = "";
   const s = d.stand;
+  $("#mi-geschaetzt").classList.toggle("hidden", !(s && s.geraete));
+  $("#mi-verlauf-kasten").classList.toggle("hidden", !s);
   if (!s) {
     kasten.append(hinweis(t("mi_keine_auskunft"), ""));
     return;
   }
-  if (!s.geraete) {
-    kasten.append(hinweis(t("mi_kein_geraet"), ""));
-  } else {
-    kasten.append(zeile(t("mi_geraete"), zahl(s.geraete)));
-    kasten.append(zeile(t("mi_leistung"), miLeistung(s.hashrate)));
-    // Der Name kommt vom Geraet -- als Text gesetzt, nie als HTML.
-    for (const a of s.arten || []) {
-      kasten.append(zeile(a.name, t("mi_art_zeile", {
-        anzahl: zahl(a.anzahl), leistung: miLeistung(a.hashrate),
-        beste: miZahl(a.beste) })));
-    }
+  if (!s.geraete) kasten.append(hinweis(t("mi_kein_geraet"), ""));
+  kasten.append(kennzahlenLeiste([
+    [t("mi_jetzt"), s.hashrate ? miLeistung(s.hashrate) : "—"],
+    [t("mi_schnitt"), miSchnitt(s.schnitt)],
+    [t("mi_geraete"), zahl(s.geraete)],
+    [t("mi_beste"), s.beste_je ? miZahl(s.beste_je) : "—"]]));
+  if (s.hashrate && s.ungemessen) {
+    const fehlt = document.createElement("p");
+    fehlt.className = "dim small";
+    fehlt.textContent = t("mi_fehlt_noch", { anzahl: zahl(s.ungemessen) });
+    kasten.append(fehlt);
   }
-  kasten.append(zeile(t("mi_beste"), s.beste_je ? miZahl(s.beste_je) : "—"));
-  const bloecke = s.bloecke || [];
-  kasten.append(zeile(t("mi_bloecke"), bloecke.length
-    ? bloecke.map(zahl).join(", ") : t("mi_keine_bloecke")));
+  if ((s.arten || []).length) {
+    geraete.append(htlcTabelle(
+      ["mi_t_geraet", "mi_t_jetzt", "mi_schnitt", "mi_t_beste", "mi_t_zuletzt"],
+      s.arten.map((a) => miGeraet(a, d.jetzt))));
+  }
+  const gefunden = s.bloecke || [];
+  bloecke.append(zeile(t("mi_bloecke"), gefunden.length
+    ? gefunden.map(zahl).join(", ") : t("mi_keine_bloecke")));
   if (d.aussicht) {
     aussicht.textContent = t("mi_aussicht", {
       jahre: miZahl(d.aussicht.jahre), eins_zu: miZahl(d.aussicht.eins_zu) });
   } else if (s.geraete) {
     aussicht.textContent = t("mi_aussicht_spaeter");
+  }
+  zeichneMiVerlauf();
+}
+
+// Noch kein Schnitt (die erste Stunde) ist etwas anderes als 0 H/s.
+function miSchnitt(h) {
+  return h === null || h === undefined ? "—" : miLeistung(h);
+}
+
+// Der Dienst schreibt hoechstens einmal in der Minute mit und haelt seine
+// Auskunft eine weitere -- "vor 6 Sekunden" waere geraten. Verglichen wird
+// mit der Uhr der NAS (jetzt), nicht mit der des Telefons.
+function miZuletzt(zuletzt, jetzt) {
+  if (!zuletzt) return "—";
+  const minuten = Math.round((jetzt - zuletzt) / 60);
+  if (minuten < 3) return t("mi_gerade_eben");
+  const spanne = minuten < 120 ? t("dauer_min", { n: minuten })
+    : t("dauer_std", { n: Math.round(minuten / 60) });
+  return t("kurs_vor", { spanne });
+}
+
+// Eine Zeile der Liste. Die Namen kommen vom Geraet -- sie gehen als Text
+// auf die Seite, nie als HTML.
+function miGeraet(a, jetzt) {
+  const name = a.platz ? `${a.name} · ${a.platz}` : a.name;
+  return [
+    [a.anzahl > 1 ? `${name} (${zahl(a.anzahl)}×)` : name, "text"],
+    [a.anzahl ? miMessung(a.hashrate, a.ungemessen) : t("mi_weg"), "zahl"],
+    [miSchnitt(a.schnitt), "zahl"],
+    [a.beste ? miZahl(a.beste) : "—", "zahl"],
+    [miZuletzt(a.zuletzt, jetzt), "zahl"],
+  ];
+}
+
+/* ── Der Verlauf der Hashrate (31.12.2026) ─────────────────────────────────
+   24 Stunden in Punkten zu zehn Minuten, sieben Tage in Punkten zu einer
+   Stunde. Der Dienst zaehlt in Abschnitten von zehn Minuten; ohne Share
+   steht dort 0 (mining.werte_verlauf), damit eine Pause auch als Pause zu
+   sehen ist. */
+let MI_STUNDEN = 24;
+// Was die letzte Zeichnung hinterlaesst: die Punkte fuers Ablesen, und woran
+// zu erkennen ist, dass sich nichts geaendert hat.
+let MI_BILD = null;
+const MI_HOEHE = 220;
+const MI_RAND = { oben: 24, unten: 26, links: 44, rechts: 10 };
+
+function miPunkte(v, stunden) {
+  const je = stunden > 24 ? 6 : 1;
+  const ende = v.ab + v.werte.length * v.schritt;
+  const punkte = [];
+  // Von hinten gruppiert: so ist die juengste Stunde immer eine ganze.
+  for (let bis = v.werte.length; bis > 0; bis -= je) {
+    const von = Math.max(0, bis - je);
+    const beginn = v.ab + von * v.schritt;
+    if (beginn < ende - stunden * 3600) break;
+    const teil = v.werte.slice(von, bis);
+    punkte.unshift({ von: beginn, bis: v.ab + bis * v.schritt,
+                     wert: teil.reduce((a, b) => a + b, 0) / teil.length });
+  }
+  return { ab: ende - stunden * 3600, ende, punkte };
+}
+
+// Volle Stunden oder Tage nach der Uhr dessen, der hinsieht.
+function miZeitmarken(ab, ende, stunden, breite) {
+  const tage = stunden > 24;
+  const schritt = tage ? 24 : breite < 560 ? 6 : 3;
+  const marken = [];
+  // "18:00", aber "6 PM": drei "06:00 PM" laufen auf dem Handy ineinander.
+  const form = LANG === "de" ? { hour: "2-digit", minute: "2-digit" }
+    : { hour: "numeric" };
+  const d = new Date(ab * 1000);
+  d.setMinutes(0, 0, 0);
+  for (let ms = d.getTime(); ms <= ende * 1000; ms += 3600000) {
+    const uhr = new Date(ms);
+    if (ms < ab * 1000 || uhr.getHours() % schritt) continue;
+    marken.push({ zeit: ms / 1000, text: tage
+      ? uhr.toLocaleDateString(miOrt(), { weekday: "short" })
+      : uhr.toLocaleTimeString(miOrt(), form) });
+  }
+  return marken;
+}
+
+function miPunktText(p) {
+  const von = new Date(p.von * 1000).toLocaleString(miOrt(), {
+    weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const bis = new Date(p.bis * 1000).toLocaleTimeString(miOrt(), {
+    hour: "2-digit", minute: "2-digit" });
+  return t("mi_punkt", { zeit: `${von} – ${bis}`, leistung: miLeistung(p.wert) });
+}
+
+function miAblesenAus() {
+  if (!MI_BILD) return;
+  MI_BILD.index = -1;
+  if (MI_BILD.kreuz) MI_BILD.kreuz.setAttribute("visibility", "hidden");
+  $("#mi-ablesen").textContent = MI_BILD.ruhetext;
+}
+
+function miAblesen(stelle) {
+  if (!MI_BILD || !MI_BILD.kreuz) return;
+  const { punkte, x, y, kreuz } = MI_BILD;
+  const i = Math.max(0, Math.min(punkte.length - 1, stelle));
+  MI_BILD.index = i;
+  kreuz.setAttribute("visibility", "visible");
+  kreuz.setAttribute("transform", `translate(${x(punkte[i]).toFixed(1)},0)`);
+  kreuz.querySelector("circle").setAttribute("cy", y(punkte[i].wert).toFixed(1));
+  $("#mi-ablesen").textContent = miPunktText(punkte[i]);
+}
+
+function miZeigerBewegt(ereignis) {
+  if (!MI_BILD || !MI_BILD.kreuz) return;
+  const { punkte, x, svg } = MI_BILD;
+  const px = ereignis.clientX - svg.getBoundingClientRect().left;
+  let naechster = 0;
+  punkte.forEach((p, i) => {
+    if (Math.abs(x(p) - px) < Math.abs(x(punkte[naechster]) - px)) naechster = i;
+  });
+  miAblesen(naechster);
+}
+
+function miTaste(ereignis) {
+  if (!MI_BILD || !MI_BILD.kreuz) return;
+  const letzte = MI_BILD.punkte.length - 1;
+  const stelle = MI_BILD.index < 0 ? letzte + 1 : MI_BILD.index;
+  const ziel = { ArrowLeft: stelle - 1, ArrowRight: stelle + 1,
+                 Home: 0, End: letzte }[ereignis.key];
+  if (ereignis.key === "Escape") { miAblesenAus(); return; }
+  if (ziel === undefined) return;
+  ereignis.preventDefault();
+  miAblesen(ziel);
+}
+
+function zeichneMiVerlauf() {
+  $$("#mi-zeitraum button").forEach((b) => {
+    const an = Number(b.dataset.stunden) === MI_STUNDEN;
+    b.classList.toggle("an", an);
+    b.setAttribute("aria-pressed", String(an));
+  });
+  const v = MI_DATEN && MI_DATEN.verlauf;
+  const kasten = $("#mi-verlauf");
+  // Die Breite messen und daraus zeichnen, eins zu eins -- eine gestreckte
+  // viewBox streckt die Schrift mit. Unsichtbar: spaeter noch einmal.
+  const B = Math.round(kasten.clientWidth);
+  if (!B) return;
+  // Alle 30 Sekunden kommt derselbe Stand. Neu gezeichnet wird nur, was sich
+  // geaendert hat -- sonst verschwaende das Fadenkreuz unter dem Finger.
+  const kennung = JSON.stringify([v && v.ab, v && v.werte.length,
+    v && v.werte[v.werte.length - 1], MI_STUNDEN, LANG, B]);
+  const vorher = MI_BILD;
+  if (vorher && vorher.kennung === kennung) return;
+  // Alle zehn Minuten kommt ein Punkt dazu. Wer gerade mit den Pfeiltasten
+  // abliest, bleibt im Bild und an seiner Stelle.
+  const imBild = Boolean(vorher && vorher.svg
+    && document.activeElement === vorher.svg);
+  const gelesen = vorher && vorher.index >= 0
+    ? vorher.punkte[vorher.index].von : null;
+  kasten.textContent = "";
+  const { ab, ende, punkte } = v ? miPunkte(v, MI_STUNDEN)
+    : { ab: 0, ende: 0, punkte: [] };
+  if (punkte.length < 2) {
+    MI_BILD = { kennung, punkte: [], kreuz: null, index: -1, ruhetext: "" };
+    $("#mi-ablesen").textContent = "";
+    kasten.append(hinweis(t("mi_verlauf_leer"), ""));
+    return;
+  }
+
+  const werte = punkte.map((p) => p.wert);
+  const spitze = Math.max(...werte);
+  const hoch = spitze || 1;                // nur Nullen: trotzdem eine Achse
+  const x0 = MI_RAND.links, x1 = B - MI_RAND.rechts;
+  const y0 = MI_RAND.oben, y1 = MI_HOEHE - MI_RAND.unten;
+  const xZeit = (s) => x0 + (s - ab) / (ende - ab) * (x1 - x0);
+  const x = (p) => xZeit((p.von + p.bis) / 2);
+  const y = (w) => y1 - w / hoch * (y1 - y0);
+  const svg = kursEl("svg", { viewBox: `0 0 ${B} ${MI_HOEHE}`, width: B,
+    height: MI_HOEHE, role: "img", tabindex: 0, class: "mi-bild",
+    "aria-label": t("mi_verlauf_bild", {
+      zuletzt: miLeistung(werte[werte.length - 1]), hoch: miLeistung(spitze),
+      tief: miLeistung(Math.min(...werte)) }) });
+  const beschrifte = (text, merkmale) => {
+    const el = kursEl("text", { ...merkmale, class: "kurs-achse" });
+    el.textContent = text;
+    svg.append(el);
+  };
+
+  // Die Einheit steht einmal ueber der Achse, daneben nur die Zahlen.
+  const { teiler, einheit } = miStufe(hoch);
+  beschrifte(einheit, { x: x0 - 8, y: 10, "text-anchor": "end" });
+  const stufe = kursStufe(hoch);
+  for (let w = 0; w <= hoch * 1.001; w += stufe) {
+    svg.append(kursEl("line", { x1: x0, x2: x1, y1: y(w), y2: y(w),
+                                class: "kurs-raster" }));
+    beschrifte((w / teiler).toLocaleString(miOrt(),
+      { maximumSignificantDigits: 3 }),
+      { x: x0 - 8, y: y(w) + 3.5, "text-anchor": "end" });
+  }
+  for (const marke of miZeitmarken(ab, ende, MI_STUNDEN, B)) {
+    const px = xZeit(marke.zeit);
+    if (px < x0 + 14 || px > x1 - 14) continue;
+    beschrifte(marke.text, { x: px, y: MI_HOEHE - 8, "text-anchor": "middle" });
+  }
+
+  const linie = punkte.map((p) => `${x(p).toFixed(1)},${y(p.wert).toFixed(1)}`);
+  svg.append(kursEl("path", { class: "mi-flaeche",
+    d: `M${x(punkte[0]).toFixed(1)},${y1} L${linie.join(" L")} `
+       + `L${x(punkte[punkte.length - 1]).toFixed(1)},${y1} Z` }));
+  svg.append(kursEl("path", { d: `M${linie.join(" L")}`, class: "mi-linie" }));
+  const kreuz = kursEl("g", { visibility: "hidden" });
+  kreuz.append(kursEl("line", { x1: 0, x2: 0, y1: y0, y2: y1,
+                                class: "kurs-kreuz-strich" }));
+  kreuz.append(kursEl("circle", { cx: 0, cy: y1, r: 4.5, class: "mi-punkt" }));
+  svg.append(kreuz);
+  kasten.append(svg);
+
+  MI_BILD = { kennung, svg, punkte, x, y, kreuz, index: -1,
+    ruhetext: MI_STUNDEN > 24
+      ? t("mi_verlauf_tage", { seit: datumZeit(punkte[0].von * 1000) })
+      : t("mi_verlauf_stunden") };
+  miAblesenAus();
+  if (imBild) svg.focus({ preventScroll: true });
+  const stelle = gelesen === null ? -1
+    : punkte.findIndex((p) => p.von <= gelesen && gelesen < p.bis);
+  if (stelle >= 0) miAblesen(stelle);
+}
+
+function miNameZeigen(auf) {
+  $("#mi-name-form").classList.toggle("hidden", !auf);
+  $("#mi-name-aendern").setAttribute("aria-expanded", String(auf));
+  if (!auf) return;
+  $("#mi-name-meldung").textContent = "";
+  const feld = $("#mi-name");
+  feld.value = (MI_DATEN && MI_DATEN.pool_name) || "";
+  feld.focus();
+}
+
+async function miNameSpeichern(ereignis) {
+  ereignis.preventDefault();
+  const knopf = $("#mi-name-speichern");
+  const meldung = $("#mi-name-meldung");
+  knopf.disabled = true;
+  meldung.textContent = "";
+  try {
+    const r = await api("/mining/name", "POST", { name: $("#mi-name").value });
+    miNameZeigen(false);
+    meldung.textContent = t(r.neustart ? "mi_name_neustart"
+                                       : "mi_name_gespeichert");
+    await miningLaden();
+  } catch (e) {
+    if (e && e.abgemeldet) return;
+    const d = e.detail || {};
+    meldung.textContent = t(d.meldung || "e_fehler");
+  } finally {
+    knopf.disabled = false;
   }
 }
 
@@ -15978,6 +16305,29 @@ async function start() {
   $("#el-heim-host-speichern").addEventListener("click", electrumHeimHostSpeichern);
   $("#mi-an").addEventListener("change", miningSchalten);
   $("#mi-host-speichern").addEventListener("click", miningHostSpeichern);
+  $("#mi-name-aendern").addEventListener("click", () => miNameZeigen(
+    $("#mi-name-form").classList.contains("hidden")));
+  $("#mi-name-abbrechen").addEventListener("click", () => {
+    miNameZeigen(false);
+    $("#mi-name-aendern").focus();
+  });
+  $("#mi-name-form").addEventListener("submit", miNameSpeichern);
+  $("#mi-zeitraum").addEventListener("click", (ereignis) => {
+    const knopf = ereignis.target.closest("button[data-stunden]");
+    if (!knopf) return;
+    MI_STUNDEN = Number(knopf.dataset.stunden);
+    zeichneMiVerlauf();
+  });
+  const miKasten = $("#mi-verlauf");
+  miKasten.addEventListener("pointermove", miZeigerBewegt);
+  miKasten.addEventListener("pointerdown", miZeigerBewegt);
+  miKasten.addEventListener("pointerleave", miAblesenAus);
+  miKasten.addEventListener("focusout", miAblesenAus);
+  miKasten.addEventListener("keydown", miTaste);
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => { if (MI_DATEN) zeichneMiVerlauf(); })
+      .observe(miKasten);
+  }
   $("#el-pem-kopieren").addEventListener("click", () => kopiere(
     $("#el-pem"), $("#el-pem-meldung"), "lgi_kopiert"));
   $("#fz-fertig").addEventListener("click", fzErgebnisWeg);
