@@ -407,6 +407,11 @@ jobs:
             commit=$(cat "$d/COMMIT")
             tar -tzf "$d/public-pool-$commit.tar.gz" | grep -q "^public-pool/src/main.ts$" || {
               echo "The source archive does not hold the source."; exit 1; }
+            # Our changes to public-pool, enclosed as the GPL asks -- and really
+            # built in, not just lying next to it.
+            ls "$d"/patches/*.patch
+            grep -q submitFoundBlock /opt/public-pool/dist/models/StratumV1Client.js || {
+              echo "The service was built without our patches."; exit 1; }
             if command -v npm >/dev/null 2>&1; then echo "npm is still inside"; exit 1; fi
             test "$(readlink /opt/public-pool/.env)" = /fast/config/pool.conf
             test "$(readlink /opt/public-pool/DB)" = /fast/pool
@@ -418,7 +423,9 @@ jobs:
       # with exactly the mining access from nodeconfig -- and in front of it a
       # miner that speaks Stratum like a NerdMiner. It has to find a block,
       # the whole reward has to go to the miner's address, and the service
-      # has to hear about the new block over ZMQ. See
+      # has to hear about the new block over ZMQ. Since 2026-12-31 also with
+      # full blocks, with version rolling like a Bitaxe, and with things going
+      # wrong: the miner gone, bitcoind restarting. See
       # app/backend/tests/test_mining_stapel.py.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
         if: matrix.name == 'satcortex-pool'

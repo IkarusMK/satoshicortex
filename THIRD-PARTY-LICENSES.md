@@ -55,6 +55,12 @@ stays on GitHub. How the image is built from it is the Dockerfile in this
 repository. CI checks on every build that the archive is there and contains
 the source.
 
+**SatoshiCortex changes public-pool** in a few places, so that a found block is
+not lost and a miner gets its work without waiting (first on 2026-12-31). The
+changes are the files in `images/pool/patches/`, each with its reason and date.
+They are under the GPL-3.0 as well and ship in the image under
+`/usr/share/licenses/public-pool/patches/`.
+
 public-pool runs as a program of its own in a container of its own and talks
 to the rest only over the network (Stratum, its own HTTP interface, Bitcoin
 Core's RPC). SatoshiCortex itself stays Apache-2.0; the image `satcortex-pool`

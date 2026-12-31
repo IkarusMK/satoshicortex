@@ -19,11 +19,27 @@ Gemessen wird, was im Betrieb zaehlt:
     einem Block, den es nicht mehr zu finden gibt.
   * Die Anzeige (mining.lies_stand) sieht das Geraet und den Block.
 
-Laeuft nur mit SATCORTEX_BITCOIND und SATCORTEX_POOL_ABBILD -- die CI baut
-das Abbild dafuer (check.yml) --, sonst uebersprungen. Braucht Docker. Der
-Container laeuft im Netz des Rechners; 3333, 3334 und 28332 muessen auf
-127.0.0.1 frei sein.
+NACHGETRAGEN AM 31.12.2026. Bis dahin fand der Miner hier einen LEEREN Block,
+ohne gedrehte Version, und bitcoind lief immer durch. Beim Durchspielen mit
+vollen Bloecken und mit Stoerungen zeigten sich sechs Schwaechen von
+public-pool; behoben sind sie in images/pool/patches. Deshalb misst diese
+Datei jetzt auch:
+  * Volle Bloecke, vom NerdMiner und von einer Bitaxe (mining.configure).
+  * Ein Fund ist nicht verloren, wenn der Miner im selben Augenblick weg ist
+    oder bitcoind gerade neu startet.
+  * Nach einem Neustart von bitcoind kommt die Arbeit von selbst, und ein
+    Miner, der sofort wiederkommt, wartet nicht.
+  * Als gefunden zaehlt nur, was Core angenommen hat.
+
+Laeuft nur mit SATCORTEX_BITCOIND und einem von beiden:
+  * SATCORTEX_POOL_ABBILD -- das gebaute Abbild. So macht es die CI
+    (check.yml). Braucht Docker; der Container laeuft im Netz des Rechners.
+  * SATCORTEX_POOL_ORDNER -- ein gebautes public-pool (mit dist/ und
+    node_modules/), gestartet mit dem node dieses Rechners. Fuer den Mac ohne
+    Docker und fuer die Gegenprobe gegen den Stand ohne unsere Patches.
+3333, 3334 und 28332 muessen auf 127.0.0.1 frei sein.
 """
+import contextlib
 import os
 import shutil
 import socket
@@ -32,31 +48,41 @@ import time
 
 import pytest
 
-from mining_hilfe import StratumMiner
+from mining_hilfe import StratumMiner, fuelle_mempool
 from regtest_kette import nur_mit_core
 from satcortex import mining
 from test_mining_core import laufender_knoten
 
 ABBILD = os.environ.get("SATCORTEX_POOL_ABBILD", "")
+ORDNER = os.environ.get("SATCORTEX_POOL_ORDNER", "")
 DOCKER = shutil.which("docker") or ""
+NODE = shutil.which("node") or ""
 
 pytestmark = [
     nur_mit_core,
-    pytest.mark.skipif(not (ABBILD and DOCKER),
-                       reason="SATCORTEX_POOL_ABBILD oder docker fehlt"),
+    pytest.mark.skipif(not ((ABBILD and DOCKER) or (ORDNER and NODE)),
+                       reason="weder SATCORTEX_POOL_ABBILD mit docker noch "
+                              "SATCORTEX_POOL_ORDNER mit node"),
 ]
 
 # Klein genug, dass Python einen Share in rund einer Sekunde findet -- und
 # riesig gegen die Schwierigkeit von regtest (rund 4,7e-10): jeder Share ist
 # dort auch ein Block.
 SCHWIERIGKEIT = 0.0001
-# Neue Arbeit nach einem Fund kommt ueber ZMQ in Sekunden. Die Frist liegt
-# deutlich unter der Auffrischung nach 60 s -- sonst bestuende auch ein
-# Dienst, bei dem ZMQ nicht ankommt.
+# Neue Arbeit nach einem Fund kommt in Sekunden, deutlich unter der
+# Auffrischung nach 60 s.
 ZMQ_FRIST = 20
 START_FRIST = 120
 # /api/info haelt seine Antwort eine Minute (app.controller.ts).
 ANZEIGE_FRIST = 90
+# So viel wiegt ein Block hoechstens; "voll" heisst hier: fast das.
+BLOCKGEWICHT_VOLL = 3_900_000
+# Was ein Miner an der Version drehen darf (ConfigurationMessage.ts) -- und
+# ein Muster darin, bei dem mehrere Bits stehen.
+VERSIONSMASKE = 0x1FFFE000
+VERSIONSBITS = 0x0A5A6000 & VERSIONSMASKE
+# Core lehnt einen Block ab, dessen Zeit mehr als zwei Stunden vorgeht.
+ZU_WEIT_VORAUS = 3 * 3600
 
 
 def _offen(port):
@@ -72,15 +98,74 @@ def _docker(*argumente, pruefen=True):
                           text=True, check=pruefen, timeout=120)
 
 
-def _protokoll(name):
-    lauf = _docker("logs", name, pruefen=False)
-    return (lauf.stdout + lauf.stderr)[-20000:]
+@contextlib.contextmanager
+def _aus_dem_abbild(fast):
+    name = f"satcortex-pool-test-{os.getpid()}"
+    _docker("run", "-d", "--name", name, "--network", "host",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            # Wie in der Compose-Datei: schreibgeschuetzt, ohne Rechte.
+            # Absichtlich OHNE Neustart-Regel: stuerzt der Dienst ab, soll
+            # der Test das sehen.
+            "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges:true",
+            "-e", "CONFIG_DIR=/fast/config",
+            "-v", f"{fast}:/fast", ABBILD)
+
+    def laeuft():
+        return _docker("inspect", "-f", "{{.State.Status}}", name,
+                       pruefen=False).stdout.strip() == "running"
+
+    def protokoll():
+        lauf = _docker("logs", name, pruefen=False)
+        return lauf.stdout + lauf.stderr
+
+    def node(quelltext):
+        return _docker("exec", name, "node", "-e", quelltext, pruefen=False)
+
+    try:
+        yield {"laeuft": laeuft, "protokoll": protokoll, "node": node}
+    finally:
+        _docker("rm", "-f", name, pruefen=False)
+
+
+@contextlib.contextmanager
+def _aus_dem_ordner(fast):
+    # Dieselben zwei Verweise wie im Dockerfile: public-pool liest ./.env und
+    # legt seine Datenbank unter ./DB an.
+    arbeit = fast / "arbeit"
+    arbeit.mkdir()
+    (arbeit / ".env").symlink_to(fast / "config" / "pool.conf")
+    (arbeit / "DB").symlink_to(fast / "pool")
+    datei = fast / "pool.log"
+    with open(datei, "ab") as ziel:
+        prozess = subprocess.Popen(
+            [NODE, os.path.join(ORDNER, "dist", "main")], cwd=arbeit,
+            stdout=ziel, stderr=ziel)
+
+    def node(quelltext):
+        return subprocess.run([NODE, "-e", quelltext], cwd=ORDNER,
+                              capture_output=True, text=True, timeout=60)
+
+    try:
+        yield {"laeuft": lambda: prozess.poll() is None,
+               "protokoll": lambda: datei.read_text(errors="replace"),
+               "node": node}
+    finally:
+        prozess.terminate()
+        try:
+            prozess.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            prozess.kill()
 
 
 @pytest.fixture(scope="module")
 def stapel(tmp_path_factory):
     wurzel = tmp_path_factory.mktemp("miningstapel")
     zmq = f"zmqpubrawblock=tcp://127.0.0.1:{mining.ZMQ_BLOCK_PORT}\n"
+    # Lauscht dort schon jemand, sprachen die Tests mit einem FREMDEN Dienst.
+    # Am 31.12.2026 genau so passiert, mit dem Rest eines Laufs davor.
+    for port in (mining.STRATUM_PORT, mining.API_PORT, mining.ZMQ_BLOCK_PORT):
+        assert not _offen(port), f"Port {port} ist schon belegt"
     with laufender_knoten(wurzel / "core", zusatz=zmq) as knoten:
         fast = wurzel / "fast"
         (fast / "config").mkdir(parents=True)
@@ -90,36 +175,99 @@ def stapel(tmp_path_factory):
         (fast / "config" / "pool.conf").write_text(mining.baue_conf(
             "127.0.0.1", knoten["port"], knoten["mining"], "regtest"))
         (fast / "config" / "pool.ready").write_text("")
-        name = f"satcortex-pool-test-{os.getpid()}"
-        _docker("run", "-d", "--name", name, "--network", "host",
-                "--user", f"{os.getuid()}:{os.getgid()}",
-                # Wie in der Compose-Datei: schreibgeschuetzt, ohne Rechte.
-                "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges:true",
-                "-e", "CONFIG_DIR=/fast/config",
-                "-v", f"{fast}:/fast", ABBILD)
-        try:
-            frist = time.time() + START_FRIST
-            while not _offen(mining.STRATUM_PORT):
-                zustand = _docker("inspect", "-f", "{{.State.Status}}",
-                                  name, pruefen=False).stdout.strip()
-                if zustand != "running" or time.time() > frist:
-                    pytest.fail(f"der Dienst kam nicht hoch ({zustand}):\n"
-                                + _protokoll(name))
-                time.sleep(1)
-            yield {**knoten, "name": name}
-        finally:
-            # Steht bei einem Fehlschlag unter "Captured stdout teardown".
-            print(_protokoll(name))
-            _docker("rm", "-f", name, pruefen=False)
+        starte = _aus_dem_abbild if ABBILD and DOCKER else _aus_dem_ordner
+        with starte(fast) as dienst:
+            try:
+                frist = time.time() + START_FRIST
+                while not _offen(mining.STRATUM_PORT):
+                    if not dienst["laeuft"]() or time.time() > frist:
+                        pytest.fail("der Dienst kam nicht hoch:\n"
+                                    + dienst["protokoll"]()[-20000:])
+                    time.sleep(1)
+                yield {**knoten, **dienst}
+            finally:
+                # Steht bei einem Fehlschlag unter "Captured stdout teardown".
+                # Ganze Bloecke stehen als Hex darin -- die langen Zeilen weg.
+                print("\n".join(z[:300] for z in
+                                dienst["protokoll"]().splitlines()[-200:]))
 
 
-def _warte_auf_hoehe(stapel, hoehe, frist=30):
-    als, app = stapel["als"], stapel["app"]
+def _ruf(stapel, methode, *parameter):
+    """Den Knoten als Anwendung fragen."""
+    status, antwort = stapel["als"](stapel["app"], methode, *parameter)
+    assert status == 200, (methode, antwort)
+    return antwort["result"]
+
+
+@contextlib.contextmanager
+def _miner(stapel, versionen=False):
+    miner = StratumMiner("127.0.0.1", mining.STRATUM_PORT)
+    try:
+        if versionen:
+            assert miner.rolle_versionen() == VERSIONSMASKE
+        miner.anmelden(stapel["adresse"], SCHWIERIGKEIT)
+        yield miner
+    finally:
+        miner.schliessen()
+
+
+def _auftrag_auf_der_spitze(stapel, miner, frist=ZMQ_FRIST):
+    """Der juengste Auftrag auf dem neuesten Block."""
+    return miner.warte_auf_auftrag_auf(_ruf(stapel, "getbestblockhash"),
+                                       frist)
+
+
+def _pruefe_belohnung(stapel, hoehe):
+    """Die ganze Belohnung an den Miner. Daneben darf nur die
+    Witness-Verpflichtung stehen: OP_RETURN, null Satoshi."""
+    kopf = _ruf(stapel, "getblockhash", hoehe)
+    block = _ruf(stapel, "getblock", kopf, 1)
+    coinbase = _ruf(stapel, "getrawtransaction", block["tx"][0], 1, kopf)
+    statistik = _ruf(stapel, "getblockstats", hoehe, ["subsidy", "totalfee"])
+    an_den_miner = 0
+    for ausgang in coinbase["vout"]:
+        sats = round(ausgang["value"] * 100_000_000)
+        if ausgang["scriptPubKey"].get("address") == stapel["adresse"]:
+            an_den_miner += sats
+        else:
+            assert ausgang["scriptPubKey"]["type"] == "nulldata", ausgang
+            assert sats == 0, ausgang
+    assert an_den_miner == statistik["subsidy"] + statistik["totalfee"]
+    assert (mining.KENNUNG.encode()
+            in bytes.fromhex(coinbase["vin"][0]["coinbase"]))
+    return block, statistik
+
+
+def _warte_auf_hoehe(stapel, hoehe, frist=30, was="der Block"):
     ende = time.time() + frist
-    while als(app, "getblockcount")[1]["result"] < hoehe:
-        assert time.time() < ende, f"Hoehe {hoehe} kam nicht an"
+    while _ruf(stapel, "getblockcount") < hoehe:
+        assert time.time() < ende, f"{was}: Hoehe {hoehe} kam nicht an"
         time.sleep(0.5)
+
+
+def _warte_auf_protokoll(stapel, text, frist=15):
+    ende = time.time() + frist
+    while text not in stapel["protokoll"]():
+        assert time.time() < ende, f"{text!r} steht nicht im Protokoll"
+        time.sleep(0.5)
+
+
+def _warte_auf_anzeige(passt, frist=ANZEIGE_FRIST):
+    """Der Stand, wie ihn die Anwendung liest -- sobald er passt."""
+    ende = time.time() + frist
+    while True:
+        stand = mining.lies_stand("127.0.0.1")
+        if stand and passt(stand):
+            return stand
+        assert time.time() < ende, f"die Anzeige sieht nichts: {stand}"
+        time.sleep(2)
+
+
+def _bitcoind_da(stapel):
+    try:
+        return stapel["als"](stapel["app"], "getblockcount")[0] == 200
+    except OSError:
+        return False
 
 
 def test_ein_miner_findet_hier_einen_block_und_bekommt_alles(stapel):
@@ -139,38 +287,21 @@ def test_ein_miner_findet_hier_einen_block_und_bekommt_alles(stapel):
         # Der Block steht in der Kette.
         _warte_auf_hoehe(stapel, hoehe)
         kopf = als(app, "getbestblockhash")[1]["result"]
-        coinbase = als(app, "getblock", kopf, 2)[1]["result"]["tx"][0]
-        statistik = als(app, "getblockstats", hoehe,
-                        ["subsidy", "totalfee"])[1]["result"]
-
-        # Die ganze Belohnung an den Miner. Daneben darf nur die
-        # Witness-Verpflichtung stehen: OP_RETURN, null Satoshi.
-        an_den_miner = 0
-        for ausgang in coinbase["vout"]:
-            sats = round(ausgang["value"] * 100_000_000)
-            if ausgang["scriptPubKey"].get("address") == stapel["adresse"]:
-                an_den_miner += sats
-            else:
-                assert ausgang["scriptPubKey"]["type"] == "nulldata", ausgang
-                assert sats == 0, ausgang
-        assert an_den_miner == statistik["subsidy"] + statistik["totalfee"]
-        assert (mining.KENNUNG.encode()
-                in bytes.fromhex(coinbase["vin"][0]["coinbase"]))
+        _pruefe_belohnung(stapel, hoehe)
 
         # ZMQ: gleich neue Arbeit auf dem neuen Kopf, mit clean_jobs -- das
         # setzt public-pool nur, wenn er die neue Hoehe erfahren hat.
         neu = miner.warte_auf_auftrag_auf(kopf, frist=ZMQ_FRIST)
         assert neu[8] is True, neu
+        # Seit dem 31.12.2026 fragt der Dienst auch von sich aus alle zehn
+        # Sekunden nach. Dass die Meldung ueber ZMQ ankommt, zeigt deshalb nur
+        # noch diese Zeile: public-pool schreibt sie bei jeder Meldung.
+        _warte_auf_protokoll(stapel, "New Block")
 
         # Und die Anzeige der Anwendung sieht Geraet und Block.
-        ende = time.time() + ANZEIGE_FRIST
-        while True:
-            stand = mining.lies_stand("127.0.0.1")
-            if (stand and hoehe in stand["bloecke"]
-                    and any(a["beste"] > 0 for a in stand["arten"])):
-                break
-            assert time.time() < ende, f"die Anzeige sieht nichts: {stand}"
-            time.sleep(2)
+        stand = _warte_auf_anzeige(
+            lambda s: hoehe in s["bloecke"]
+            and any(a["beste"] > 0 for a in s["arten"]))
         assert stand["geraete"] == 1
         # "satcortex-test/1.0" wird bei public-pool zu "satcortex"
         # (SubscriptionMessage.refineUserAgent) -- ein NerdMiner zu
@@ -178,3 +309,212 @@ def test_ein_miner_findet_hier_einen_block_und_bekommt_alles(stapel):
         assert [a["name"] for a in stand["arten"]] == ["satcortex"]
     finally:
         miner.schliessen()
+
+
+def test_volle_bloecke_vom_nerdminer_und_von_der_bitaxe(stapel):
+    """Auf der echten Kette ist kein Block leer: Tausende Transaktionen, mit
+    Merkle-Zweigen und Witness-Verpflichtung. Der erste Block hier ist voll,
+    der zweite nimmt den Rest -- und ihn findet ein Miner, der wie eine
+    Bitaxe die Version dreht."""
+    fuelle_mempool(lambda *a: _ruf(stapel, *a), stapel["adresse"])
+    # Ein leerer Block darueber: jetzt MUSS Core eine neue Vorlage bauen.
+    # Sonst reicht er bis zu 5 s lang die alte weiter.
+    _ruf(stapel, "generateblock", stapel["adresse"], [])
+    gefunden = []
+    for versionen in (False, True):
+        hoehe = _ruf(stapel, "getblockcount") + 1
+        with _miner(stapel, versionen) as miner:
+            auftrag = _auftrag_auf_der_spitze(stapel, miner)
+            share = miner.finde_share(auftrag,
+                                      VERSIONSBITS if versionen else 0)
+            antwort = miner.reiche_ein(share)
+            assert antwort.get("result") is True, antwort
+            _warte_auf_hoehe(stapel, hoehe)
+        block, statistik = _pruefe_belohnung(stapel, hoehe)
+        assert statistik["totalfee"] > 0
+        gedreht = (block["version"] ^ int(auftrag[5], 16)) & 0xFFFFFFFF
+        assert gedreht == (VERSIONSBITS if versionen else 0)
+        gefunden.append(block)
+    assert gefunden[0]["weight"] > BLOCKGEWICHT_VOLL
+    assert min(len(b["tx"]) for b in gefunden) > 20
+
+
+def test_ein_fund_zaehlt_auch_wenn_der_miner_sofort_weg_ist(stapel):
+    """BEFUND VOM 31.12.2026: public-pool antwortete erst dem Miner und
+    reichte den Block danach ein. Kam die Antwort nicht mehr durch, wurde
+    der Block NIE eingereicht -- in zehn von zehn Faellen.
+
+    In jedem zweiten Lauf steht vor dem Fund noch ein anderer Share im selben
+    Paket: scheitert die Antwort auf den, darf der Fund dahinter nicht
+    liegen bleiben."""
+    for lauf in range(6):
+        hoehe = _ruf(stapel, "getblockcount") + 1
+        with _miner(stapel) as miner:
+            auftrag = _auftrag_auf_der_spitze(stapel, miner)
+            fund = miner.finde_share(auftrag)
+            davor = [("ffffff", *fund[1:])] if lauf % 2 else []
+            miner.reiche_ein_und_reisse_ab(*davor, fund)
+        _warte_auf_hoehe(stapel, hoehe, was=f"Lauf {lauf}: der Fund")
+
+
+def test_eine_spaete_meldung_wirft_keine_gueltige_arbeit_weg(stapel):
+    """BEFUND VOM 31.12.2026: Core meldet einen neuen Block manchmal erst
+    Sekunden spaeter -- hier, als seine Wallet hunderte eigene Transaktionen
+    daraus zu verbuchen hatte. Bis dahin rechnete der Miner laengst auf dem
+    neuen Block, und public-pool warf bei der Meldung seine Auftraege weg: ein
+    Fund darauf war "Job not found".
+
+    Direkt an der gebauten Datei gemessen, denn auf Bestellung kommt die
+    Meldung nicht zu spaet."""
+    lauf = stapel["node"](
+        "const {BehaviorSubject} = require('rxjs');"
+        "const {StratumV1JobsService: D} = "
+        "require('./dist/services/stratum-v1-jobs.service.js');"
+        "const vorlage = {version: 536870912, bits: '207fffff', height: 101,"
+        " previousblockhash: 'aa'.repeat(32), coinbasevalue: 1, mintime: 1,"
+        " transactions: []};"
+        "const meldung = new BehaviorSubject({blocks: 99});"
+        "const d = new D({newBlock$: meldung,"
+        " getBlockTemplate: async () => ({...vorlage})});"
+        "const pause = () => new Promise(r => setTimeout(r, 100));"
+        "const da = () => d.getJobById('fund') ? 'da' : 'weg';"
+        "(async () => {"
+        " d.newMiningJob$.subscribe(() => {}); await pause();"
+        " d.addJob({jobId: 'fund', creation: Date.now()});"
+        # Dieselbe Arbeit, nur die Meldung kommt nach.
+        " meldung.next({blocks: 100}); await pause(); const spaet = da();"
+        # Und jetzt wirklich ein neuer Block.
+        " vorlage.height = 102; vorlage.previousblockhash = 'bb'.repeat(32);"
+        " meldung.next({blocks: 101}); await pause();"
+        " console.log('ERGEBNIS', spaet, da()); process.exit(0); })();")
+    assert "ERGEBNIS da weg" in lauf.stdout, lauf.stdout + lauf.stderr[-2000:]
+
+
+def test_wer_sofort_wiederkommt_bekommt_sofort_arbeit(stapel):
+    """BEFUND VOM 31.12.2026: verband sich der einzige Miner in derselben
+    Sekunde neu, hielt public-pool die Arbeit fuer eine Wiederholung und
+    schickte nichts -- 60 s lang."""
+    # Mehrmals: nimmt der Dienst den Abschied des ersten zu spaet wahr, bekaeme
+    # der zweite dessen Arbeit -- und der eine Lauf bewiese nichts.
+    for _ in range(3):
+        # Am Anfang einer Sekunde beginnen, damit beide Verbindungen
+        # hineinpassen. Vorher eine Pause: der Vergleich soll nicht am Lauf
+        # davor haengen.
+        time.sleep(2 - time.time() % 1)
+        with _miner(stapel) as erster:
+            erster.warte_auf_auftrag(frist=5)
+        time.sleep(0.05)
+        with _miner(stapel) as zweiter:
+            _auftrag_auf_der_spitze(stapel, zweiter, frist=5)
+
+
+def test_nach_einem_neustart_von_bitcoind_kommt_die_arbeit_von_selbst(stapel):
+    """BEFUND VOM 31.12.2026: ohne bitcoind stuerzte public-pool ab, und
+    danach bekam ein Miner erst mit dem naechsten Block wieder Arbeit -- im
+    Mittel zehn Minuten nach jedem Update."""
+    stapel["anhalten"]()
+    try:
+        with _miner(stapel) as miner:
+            time.sleep(3)
+            assert stapel["laeuft"](), "der Dienst ist abgestuerzt"
+            stapel["starten"]()
+            # KEIN neuer Block: die Arbeit muss trotzdem kommen.
+            _auftrag_auf_der_spitze(stapel, miner, frist=30)
+    finally:
+        if not _bitcoind_da(stapel):
+            stapel["starten"]()
+
+
+def test_ein_fund_waehrend_bitcoind_neu_startet_geht_nicht_verloren(stapel):
+    """Ein Block, der nicht eingereicht werden kann, wird wieder versucht --
+    ein Update von bitcoind dauert eine Minute, ein Block ist fuer immer."""
+    hoehe = _ruf(stapel, "getblockcount") + 1
+    with _miner(stapel) as miner:
+        share = miner.finde_share(_auftrag_auf_der_spitze(stapel, miner))
+        stapel["anhalten"]()
+        try:
+            miner.reiche_ein(share)
+        finally:
+            stapel["starten"]()
+        _warte_auf_hoehe(stapel, hoehe)
+    _pruefe_belohnung(stapel, hoehe)
+
+
+def test_eingereicht_wird_bis_core_wirklich_geantwortet_hat(stapel):
+    """Ein Neustart, ein voller Dienst, ein innerer Fehler: das alles geht
+    vorbei, also wird wieder versucht. Endgueltig ist nur eine Antwort zum
+    Block selbst -- oder dass Core ihn gar nicht lesen kann (-22)."""
+    lauf = stapel["node"](
+        "const {BitcoinRpcService: B} = "
+        "require('./dist/services/bitcoin-rpc.service.js');"
+        "const rpc = code => ({response: {data: {error: {code}}}});"
+        "const warte = setTimeout; global.setTimeout = f => warte(f, 1);"
+        "const probe = async (...antworten) => { const b = new B({}, {});"
+        " let n = 0; b.callRpc = async () => { const a = antworten[n++];"
+        " if (a && typeof a === 'object') throw a; return a; };"
+        " await b.SUBMIT_BLOCK('00'); return n; };"
+        "(async () => { const n = ["
+        "await probe(new Error('timeout'), rpc(-28), rpc(-1), rpc(-32603),"
+        " null), await probe('duplicate'), await probe('time-too-new'),"
+        " await probe(rpc(-22))]; console.log('VERSUCHE', n.join(' '));"
+        " process.exit(0); })();")
+    assert "VERSUCHE 5 1 1 1" in lauf.stdout, lauf.stdout + lauf.stderr[-2000:]
+
+
+def test_ohne_arbeit_bleibt_die_schwierigkeit_wie_sie_ist(stapel):
+    """Wer noch keinen Auftrag hat, kann keine Shares liefern. public-pool
+    hielt das fuer einen langsamen Miner und teilte die Schwierigkeit jede
+    Minute durch sechs. Seit der Dienst auf bitcoind wartet, statt
+    abzustuerzen, waere sie nach einem langen Abgleich bei null -- und eine
+    Bitaxe haette ihn danach mit Shares ueberschuettet."""
+    lauf = stapel["node"](
+        "const {NEVER} = require('rxjs');"
+        "const {StratumV1Client: C} = "
+        "require('./dist/models/StratumV1Client.js');"
+        "const c = Object.create(C.prototype); let gesendet = 0;"
+        "Object.assign(c, {sessionDifficulty: 64,"
+        " lastSentMiningJobTimestamp: null,"
+        " statistics: {getSuggestedDifficulty: d => d / 8},"
+        " socket: {write: () => { gesendet++; return true; }},"
+        " stratumV1JobsService: {newMiningJob$: NEVER}});"
+        "c.checkDifficulty(); console.log('OHNE', c.sessionDifficulty,"
+        " gesendet); c.lastSentMiningJobTimestamp = 1; c.checkDifficulty();"
+        "console.log('MIT', c.sessionDifficulty, gesendet); process.exit(0);")
+    assert "OHNE 64 0" in lauf.stdout, lauf.stdout + lauf.stderr[-2000:]
+    assert "MIT 8 1" in lauf.stdout, lauf.stdout
+
+
+def test_als_gefunden_zaehlt_nur_was_core_angenommen_hat(stapel):
+    """BEFUND VOM 31.12.2026: public-pool vermerkte jeden Fund, auch einen
+    abgelehnten. Die Seite haette einen Block gefeiert, den es nicht gibt."""
+    angenommen = _ruf(stapel, "getblockcount") + 1
+    with _miner(stapel) as miner:
+        miner.reiche_ein(miner.finde_share(
+            _auftrag_auf_der_spitze(stapel, miner)))
+        _warte_auf_hoehe(stapel, angenommen)
+        auftrag = _auftrag_auf_der_spitze(stapel, miner)
+        antwort = miner.reiche_ein(miner.finde_share(
+            auftrag, zeitversatz=ZU_WEIT_VORAUS))
+        assert antwort.get("result") is True, antwort
+        _warte_auf_protokoll(stapel, "time-too-new")
+        assert _ruf(stapel, "getblockcount") == angenommen
+        stand = _warte_auf_anzeige(
+            lambda s: angenommen in s["bloecke"])
+    assert angenommen + 1 not in stand["bloecke"]
+
+
+def test_shares_im_selben_augenblick_legen_den_dienst_nicht_lahm(stapel):
+    """Der Fehler 181 von public-pool: lagen alle gemerkten Shares in
+    derselben Millisekunde, rief sich die Rechnung endlos selbst auf und riss
+    den Dienst mit. Hier direkt an der gebauten Datei gemessen -- ueber das
+    Netz laesst sich dieselbe Millisekunde nicht zuverlaessig treffen."""
+    lauf = stapel["node"](
+        "const {StratumV1ClientStatistics: S} = "
+        "require('./dist/models/StratumV1ClientStatistics.js');"
+        "const s = new S({}), jetzt = new Date();"
+        "s.submissionCache = Array.from({length: 6}, "
+        "() => ({time: jetzt, difficulty: 0.0014}));"
+        "console.log('Vorschlag', s.getSuggestedDifficulty(0.0014));")
+    assert lauf.returncode == 0, lauf.stderr[-2000:]
+    # null heisst: die Schwierigkeit bleibt, wie sie ist (checkDifficulty).
+    assert lauf.stdout.strip() == "Vorschlag null"

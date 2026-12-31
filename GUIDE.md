@@ -382,7 +382,8 @@ All built ourselves, no third-party images, no `:latest` tags:
   native modules are built against Debian's libraries instead of downloading
   anything no checksum covers. public-pool is GPL-3.0, so the source of
   exactly that commit ships inside the image, under
-  `/usr/share/licenses/public-pool/`.
+  `/usr/share/licenses/public-pool/` — together with our few corrections to it
+  (`images/pool/patches`), each with its reason.
 
 ### Building yourself instead of pulling
 
@@ -1353,7 +1354,8 @@ A miner on your home network can take its work straight from your node. No
 pool in between and no fee: if it finds a block, the whole reward goes to the
 address set in the miner. The service behind it is
 [public-pool](https://github.com/benjamin-wilson/public-pool), a Stratum
-server, built from a pinned commit of its source (see *The images*).
+server, built from a pinned commit of its source with a few corrections of our
+own (see *The images*).
 
 ### Switching it on
 
@@ -1362,9 +1364,9 @@ Open **Mining** in the sidebar and switch it on.
 - **The first time, bitcoind restarts once.** The mining service gets an RPC
   login of its own, and that line has to go into Bitcoin Core's configuration.
   Switching off and on again later does not restart it.
-- **The first work comes with the next block** — on average ten minutes.
-  The service asks your node for work when it starts and whenever a new block
-  arrives, and on the first start bitcoind is still restarting.
+- **The first work comes by itself** once bitcoind is running again. The same
+  goes for every later restart or update of bitcoind: leave the miner alone, it
+  gets its work within seconds of your node being ready.
 - **While your node is still catching up with the chain,** a miner gets no
   work. The page says so.
 
@@ -1420,6 +1422,14 @@ chance per block and how many years a block takes on average at this hash
 rate. For a NerdMiner (around 78 kH/s) that is hundreds of billions of years.
 It is a lottery ticket, not an income — and if a share does hit, the whole
 block is yours.
+
+### If a miner finds a block
+
+The service hands it to your node right away. If bitcoind does not answer at
+that moment, because it is restarting for instance, the service keeps trying
+for up to an hour, as long as it keeps running itself. The block is also
+written to its log. *Blocks found* on the page lists only blocks your node
+accepted.
 
 ### What it can and cannot do
 

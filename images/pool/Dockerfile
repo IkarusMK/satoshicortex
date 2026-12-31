@@ -56,13 +56,31 @@ RUN git -C public-pool archive --format=tar.gz --prefix=public-pool/ \
         -o "/bau/public-pool-${PUBLIC_POOL_COMMIT}.tar.gz" HEAD \
     && echo "${PUBLIC_POOL_COMMIT}" > /bau/COMMIT
 
+# Unsere Korrekturen an public-pool (31.12.2026). DER BEFUND: beim Durchspielen
+# mit vollen Bloecken und mit Stoerungen konnte ein gefundener Block verloren
+# gehen -- wenn die Verbindung zum Miner im selben Augenblick abriss, wenn
+# bitcoind gerade neu startete oder wenn er einen neuen Block zu spaet meldete.
+# Warum es jede einzelne gibt, steht oben in der jeweiligen Datei; gemessen
+# werden sie in app/backend/tests/test_mining_stapel.py. Upstream gab es an
+# diesem Tag keinen juengeren Commit.
+#
+# "git apply" bricht ab, wenn eine nicht genau passt. Wer den Commit oben
+# anhebt, merkt also hier, was Upstream inzwischen selbst geaendert hat.
+# Die Dateien gehen neben dem Quelltext mit ins Abbild (GPL-3.0, Abschnitt 5:
+# Aenderungen kenntlich machen, mit Datum).
+COPY images/pool/patches/ /bau/patches/
+RUN for korrektur in /bau/patches/*.patch; do \
+         git -C public-pool apply --verbose "${korrektur}" || exit 1; \
+       done
+
 WORKDIR /bau/public-pool
 ENV npm_config_update_notifier=false
 
 # Ganz installieren (TypeScript braucht die Entwicklungspakete) und bauen,
 # spaeter nur behalten, was zur Laufzeit gebraucht wird. Kein fremdes
 # Installationsskript laeuft: das postinstall von public-pool selbst ist
-# patch-package, und es gibt keine Patches ("No patch files found").
+# patch-package, und public-pool bringt dafuer keine Patches mit ("No patch
+# files found"). Unsere eigenen sind oben schon eingespielt.
 RUN npm ci --ignore-scripts --no-audit --no-fund \
     && npm run build \
     && test -f dist/main.js
@@ -104,7 +122,7 @@ RUN node -e "require('zeromq'); require('sqlite3'); console.log('native Module l
 FROM ${NODE_ABBILD}
 
 LABEL org.opencontainers.image.title="satcortex-pool" \
-      org.opencontainers.image.description="public-pool fuer Solo-Mining an der eigenen Node, aus einem festgenagelten Commit gebaut" \
+      org.opencontainers.image.description="public-pool fuer Solo-Mining an der eigenen Node, aus einem festgenagelten Commit gebaut, mit eigenen Korrekturen" \
       org.opencontainers.image.licenses="GPL-3.0-only AND Apache-2.0" \
       org.opencontainers.image.source="https://github.com/IkarusMK/satoshicortex"
 
@@ -125,6 +143,7 @@ COPY --from=bau /bau/public-pool/node_modules ./node_modules
 COPY --from=bau /bau/public-pool/package.json ./package.json
 COPY --from=bau /bau/public-pool/LICENSE.txt  /usr/share/licenses/public-pool/LICENSE.txt
 COPY --from=bau /bau/public-pool-*.tar.gz /bau/COMMIT /usr/share/licenses/public-pool/
+COPY --from=bau /bau/patches /usr/share/licenses/public-pool/patches
 
 # public-pool liest seine Einstellungen aus ./.env (@nestjs/config) und legt
 # seine Datenbank unter ./DB an (app.module.ts). Beides zeigt auf das Volume:

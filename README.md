@@ -241,14 +241,16 @@ ticker, the map and the analysis all run as background tasks **inside** the
 application, not as extra services.
 
 **Solo mining** runs through `pool`: [public-pool](https://github.com/benjamin-wilson/public-pool),
-a Stratum server, built from a pinned commit. It takes its block templates
+a Stratum server, built from a pinned commit with a few corrections of our own
+([images/pool/patches](images/pool/patches)). It takes its block templates
 from your node with an RPC login of its own that may use exactly four
 commands — `getblocktemplate`, `getmininginfo`, `getrpcinfo` and
 `submitblock` — hears about every new block over ZMQ, and hands a found block
 back to your node. No developer fee, nothing reported to anyone else's
-server. Tested end to end in CI: a miner speaking Stratum like a NerdMiner
-finds a block on regtest through the real image, and the whole reward lands at
-its address.
+server. Tested end to end in CI: miners speaking Stratum like a NerdMiner and
+like a Bitaxe find blocks on regtest through the real image, a full one
+included, and the whole reward lands at their address — also when the miner
+vanishes at that very moment or `bitcoind` is restarting.
 
 Sparrow connects straight to Bitcoin Core (Settings → Server → Bitcoin Core),
 and with `txindex` it gains functions that would otherwise need an Electrum

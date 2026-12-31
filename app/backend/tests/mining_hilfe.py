@@ -23,7 +23,7 @@ import json
 import socket
 import struct
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 ZWEI_HOCH_32 = 2 ** 32
 # Die Ziel-Schwelle bei Schwierigkeit 1 (difficulty-1 target, "bdiff").
@@ -101,6 +101,63 @@ def p2wpkh_skript(adressinfo: Dict[str, Any]) -> bytes:
     return bytes.fromhex(adressinfo["scriptPubKey"])
 
 
+# ---------------------------------------------------------------- Volle Bloecke
+
+SAT = 100_000_000
+# 60 Ausgaenge je Transaktion sind rund 8.000 Gewichtseinheiten. 600 davon
+# ergeben mehr, als in einen Block passt (4 Mio.) -- so ist der erste Block
+# voll, und fuer den zweiten bleibt auch noch etwas uebrig.
+VOLLE_ANZAHL = 600
+AUSGAENGE_JE_TX = 60
+MUENZE = 120_000
+GEBUEHR_JE_TX = 10_000
+
+
+def rohe_transaktion(eingang: Tuple[str, int],
+                     ausgaenge: List[Tuple[int, bytes]]) -> str:
+    """Eine noch nicht unterschriebene Transaktion mit einem Eingang."""
+    txid, nummer = eingang
+    return (struct.pack("<i", 2) + varint(1) + bytes.fromhex(txid)[::-1]
+            + struct.pack("<I", nummer) + b"\x00" + b"\xff\xff\xff\xff"
+            + varint(len(ausgaenge))
+            + b"".join(struct.pack("<q", wert) + varint(len(skript)) + skript
+                       for wert, skript in ausgaenge)
+            + struct.pack("<I", 0)).hex()
+
+
+def fuelle_mempool(ruf: Callable[..., Any], adresse: str,
+                   anzahl: int = VOLLE_ANZAHL) -> None:
+    """Mehr Transaktionen in den Mempool legen, als in einen Block passen.
+
+    `ruf(methode, *parameter)` fragt den Knoten als Anwendung und gibt das
+    Ergebnis zurueck. Erst entstehen `anzahl` Muenzen in EINEM Block, dann
+    gibt jede Transaktion genau eine davon aus -- keine haengt an einer
+    anderen, die Grenzen fuer Ketten im Mempool greifen also nicht.
+
+    Zum Abschicken ist die Wallet entladen: sie schriebe sonst jede
+    Transaktion einzeln auf die Platte, und das dauert laenger als der Rest.
+    """
+    skript = bytes.fromhex(ruf("validateaddress", adresse)["scriptPubKey"])
+    fremd = bytes.fromhex("0014") + b"\x11" * 20
+    muenze = next(m for m in ruf("listunspent")
+                  if round(m["amount"] * SAT) > anzahl * MUENZE + SAT)
+    rest = round(muenze["amount"] * SAT) - anzahl * MUENZE - SAT // 1000
+    faecher = ruf("signrawtransactionwithwallet", rohe_transaktion(
+        (muenze["txid"], muenze["vout"]),
+        [(MUENZE, skript)] * anzahl + [(rest, skript)]))
+    assert faecher["complete"], faecher
+    txid = ruf("sendrawtransaction", faecher["hex"])
+    ruf("generatetoaddress", 1, adresse)
+    je_ausgang = (MUENZE - GEBUEHR_JE_TX) // AUSGAENGE_JE_TX
+    fertig = [ruf("signrawtransactionwithwallet", rohe_transaktion(
+        (txid, n), [(je_ausgang, fremd)] * AUSGAENGE_JE_TX))["hex"]
+        for n in range(anzahl)]
+    ruf("unloadwallet", "belohnung")
+    for roh in fertig:
+        ruf("sendrawtransaction", roh)
+    ruf("loadwallet", "belohnung")
+
+
 # ---------------------------------------------------------------- Stratum
 
 def _wortweise(daten: bytes) -> bytes:
@@ -119,12 +176,15 @@ class StratumMiner:
         self.schwierigkeit: Optional[float] = None
         self.auftraege: List[List[Any]] = []
 
-    def _sende(self, methode: str, params: List[Any]) -> int:
+    def _zeile(self, methode: str, params: List[Any]) -> Tuple[int, bytes]:
         kennung = self.naechste_id
         self.naechste_id += 1
-        zeile = json.dumps({"id": kennung, "method": methode,
-                            "params": params}) + "\n"
-        self.sock.sendall(zeile.encode())
+        return kennung, (json.dumps({"id": kennung, "method": methode,
+                                     "params": params}) + "\n").encode()
+
+    def _sende(self, methode: str, params: List[Any]) -> int:
+        kennung, zeile = self._zeile(methode, params)
+        self.sock.sendall(zeile)
         return kennung
 
     def _lies(self) -> Dict[str, Any]:
@@ -146,6 +206,14 @@ class StratumMiner:
             nachricht = self._lies()
             if nachricht.get("id") == kennung and "method" not in nachricht:
                 return nachricht
+
+    def rolle_versionen(self) -> int:
+        """Wie eine Bitaxe: fragen, welche Bits der Version der Miner selbst
+        drehen darf (BIP 310). Gibt die erlaubte Maske zurueck."""
+        antwort = self._antwort(self._sende("mining.configure", [
+            ["version-rolling"], {"version-rolling.mask": "ffffffff"}]))
+        assert antwort["result"]["version-rolling"] is True, antwort
+        return int(antwort["result"]["version-rolling.mask"], 16)
 
     def anmelden(self, adresse: str, schwierigkeit: float) -> None:
         antwort = self._antwort(self._sende("mining.subscribe",
@@ -176,9 +244,12 @@ class StratumMiner:
         """Bis ein Auftrag auf dem Block `kopf` kommt -- etwa nach einem
         Fund, wenn der Pool den neuen Block mitbekommen hat."""
         ende = time.time() + frist
+        sonst = self.sock.gettimeout()
         while True:
             for auftrag in reversed(self.auftraege):
                 if self.kopf_von(auftrag) == kopf:
+                    # Der Rest dieser Frist gilt nur fuer dieses Warten.
+                    self.sock.settimeout(sonst)
                     return auftrag
             rest = ende - time.time()
             if rest <= 0:
@@ -189,7 +260,11 @@ class StratumMiner:
             except socket.timeout:
                 pass
 
-    def finde_share(self, auftrag: List[Any]) -> Tuple[str, str, str, str]:
+    def finde_share(self, auftrag: List[Any], versionsbits: int = 0,
+                    zeitversatz: int = 0) -> Tuple[str, ...]:
+        """Einen Share suchen. versionsbits: was der Miner an der Version
+        dreht (mining.configure). zeitversatz: Sekunden auf die Zeit im Kopf
+        -- damit laesst sich ein Block bauen, den Core ablehnt."""
         (auftrag_id, prevhash, coinb1, coinb2, zweige, version, nbits,
          ntime, _neu) = auftrag[:9]
         extranonce2 = b"\x00" * self.extranonce2_groesse
@@ -200,7 +275,8 @@ class StratumMiner:
             wurzel = sha256d(wurzel + bytes.fromhex(zweig))
         # Als Zahl lesen, nicht als Bytes: public-pool schickt die drei mit
         # toString(16), also ohne fuehrende Nullen (MiningJob.response).
-        vorne = (struct.pack("<I", int(version, 16))
+        ntime = f"{int(ntime, 16) + zeitversatz:08x}"
+        vorne = (struct.pack("<I", int(version, 16) ^ versionsbits)
                  + _wortweise(bytes.fromhex(prevhash))
                  + wurzel + struct.pack("<I", int(ntime, 16))
                  + struct.pack("<I", int(nbits, 16)))
@@ -208,14 +284,27 @@ class StratumMiner:
         for nonce in range(ZWEI_HOCH_32):
             nonce_roh = struct.pack("<I", nonce)
             if int.from_bytes(sha256d(vorne + nonce_roh), "little") <= ziel:
-                return (auftrag_id, extranonce2.hex(), ntime,
-                        nonce_roh[::-1].hex())
+                share = (auftrag_id, extranonce2.hex(), ntime,
+                         nonce_roh[::-1].hex())
+                # Ohne gedrehte Version bleiben es fuenf Angaben, wie beim
+                # NerdMiner; eine Bitaxe schickt die Bits als sechste.
+                return (share + (f"{versionsbits:08x}",) if versionsbits
+                        else share)
         raise AssertionError("keine Nonce gefunden")
 
-    def reiche_ein(self, share: Tuple[str, str, str, str]) -> Dict[str, Any]:
-        auftrag_id, extranonce2, ntime, nonce = share
-        return self._antwort(self._sende("mining.submit", [
-            "test", auftrag_id, extranonce2, ntime, nonce]))
+    def reiche_ein(self, share: Tuple[str, ...]) -> Dict[str, Any]:
+        return self._antwort(self._sende("mining.submit", ["test", *share]))
+
+    def reiche_ein_und_reisse_ab(self, *shares: Tuple[str, ...]) -> None:
+        """Abgeben und im selben Augenblick weg sein -- mit RST statt eines
+        geordneten Abschieds, wie ein Geraet, das neu startet. Mehrere
+        Shares gehen in EINEM Paket hinaus."""
+        self.sock.sendall(b"".join(
+            self._zeile("mining.submit", ["test", *share])[1]
+            for share in shares))
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                             struct.pack("ii", 1, 0))
+        self.sock.close()
 
     def schliessen(self) -> None:
         self.sock.close()

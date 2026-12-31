@@ -64,33 +64,44 @@ def laufender_knoten(verzeichnis, zusatz=""):
     conf.write_text("regtest=1\n[regtest]\n"
                     f"rpcbind=127.0.0.1\nrpcport={port}\n"
                     f"{block}\nrpcauth={app.rpcauth}\n{zusatz}")
-    prozess = subprocess.Popen([
-        BITCOIND, f"-datadir={verzeichnis}", f"-conf={conf}", "-server",
-        "-listen=0", "-connect=0", "-dnsseed=0", "-fixedseeds=0",
-        "-fallbackfee=0.0002", "-printtoconsole=0",
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    frist = time.time() + 60
-    while True:
-        try:
-            status, _ = _anfrage(port, app.benutzer, app.passwort,
-                                 _ruf("getblockchaininfo"))
-            if status == 200:
-                break
-            if status == 403:
+    lauf = {}
+
+    def starten():
+        """bitcoind starten und warten, bis er antwortet."""
+        prozess = lauf["prozess"] = subprocess.Popen([
+            BITCOIND, f"-datadir={verzeichnis}", f"-conf={conf}", "-server",
+            "-listen=0", "-connect=0", "-dnsseed=0", "-fixedseeds=0",
+            "-fallbackfee=0.0002", "-printtoconsole=0",
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        frist = time.time() + 60
+        while True:
+            try:
+                status, _ = _anfrage(port, app.benutzer, app.passwort,
+                                     _ruf("getblockchaininfo"))
+                if status == 200:
+                    break
+                if status == 403:
+                    prozess.kill()
+                    pytest.fail("bitcoind weist die Anwendung ab (403) -- "
+                                "fehlt rpcwhitelistdefault=0?")
+            except (urllib.error.URLError, ConnectionError, OSError):
+                pass
+            if time.time() > frist or prozess.poll() is not None:
                 prozess.kill()
-                pytest.fail("bitcoind weist die Anwendung ab (403) -- "
-                            "fehlt rpcwhitelistdefault=0?")
-        except (urllib.error.URLError, ConnectionError, OSError):
-            pass
-        if time.time() > frist or prozess.poll() is not None:
-            prozess.kill()
-            pytest.fail("bitcoind kam nicht hoch")
-        time.sleep(0.3)
+                pytest.fail("bitcoind kam nicht hoch")
+            time.sleep(0.3)
+
+    def anhalten():
+        """bitcoind geordnet beenden, wie bei einem Update."""
+        als(app, "stop")
+        lauf["prozess"].wait(timeout=30)
 
     def als(zugang, methode, *params):
         status, antwort = _anfrage(port, zugang.benutzer, zugang.passwort,
                                    _ruf(methode, params))
         return status, antwort
+
+    starten()
 
     # Eine Kette, auf der gemined werden kann: ueber Hoehe 16 hinaus (dort
     # wechselt die Schreibweise der Hoehe in der Coinbase) und mit einer
@@ -106,13 +117,15 @@ def laufender_knoten(verzeichnis, zusatz=""):
     try:
         yield {"port": port, "app": app, "sparrow": sparrow, "mining": mining,
                "als": als, "adresse": adresse,
+               # Fuer die Frage, was ein Neustart von bitcoind anrichtet
+               # (test_mining_stapel.py).
+               "anhalten": anhalten, "starten": starten,
                "cookie": verzeichnis / "regtest" / ".cookie"}
     finally:
         try:
-            als(app, "stop")
-            prozess.wait(timeout=30)
+            anhalten()
         except Exception:  # noqa: BLE001 -- aufgeraeumt wird trotzdem
-            prozess.kill()
+            lauf["prozess"].kill()
 
 
 @pytest.fixture(scope="module")

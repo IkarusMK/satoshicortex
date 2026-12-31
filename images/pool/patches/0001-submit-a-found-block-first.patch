@@ -1,0 +1,186 @@
+Submit a found block first, and until bitcoind has answered
+
+SatoshiCortex changes public-pool here. Date of the change: 2026-12-31.
+Applies to commit 96a9202c11de2c6fc8d41155e2e779912a476dc7. Licence: GPL-3.0,
+like public-pool itself.
+
+public-pool answered the miner first and submitted the block afterwards. If
+that answer could not be delivered because the connection had just been reset,
+the block was never submitted: ten out of ten times on regtest. One failed
+attempt (bitcoind restarting, a timeout) lost it as well.
+
+- The block goes out first, independent of the miner's connection. Shares that
+  arrived in the same packet still count when the connection is gone.
+- It is offered again every two seconds until bitcoind has said something about
+  the block itself, for an hour at most.
+- Only a block bitcoind took is recorded as found. Before, a rejected one was
+  listed as well.
+
+diff --git a/src/models/StratumV1Client.ts b/src/models/StratumV1Client.ts
+index 541fe96..6565fe2 100644
+--- a/src/models/StratumV1Client.ts
++++ b/src/models/StratumV1Client.ts
+@@ -32,6 +32,9 @@ import { ExternalSharesService } from '../services/external-shares.service';
+ const TRUE_DIFF_ONE = 2.695953529101131e67;
+ const BLOCKED_USER_AGENT_LOG_INTERVAL_MS = 60 * 1000;
+ const VALIDATION_ERROR_LOG_INTERVAL_MS = 60 * 1000;
++// SatoshiCortex: the answers that mean "the block is in". "duplicate" is what
++// bitcoind says when an earlier attempt timed out here but went through there.
++const BLOCK_ACCEPTED_RESPONSES = [null, undefined, 'SUCCESS!', 'duplicate'];
+ 
+ export class StratumV1Client {
+     private static blockedUserAgentLogState = new Map<string, { nextLogAt: number, suppressed: number }>();
+@@ -83,7 +86,10 @@ export class StratumV1Client {
+ 
+             (async () => {
+                 for (const m of lines.filter(l => l.length > 0)) {
+-                    if (this.connectionClosed || this.socket.destroyed || this.socket.writableEnded) {
++                    // SatoshiCortex: a share that has arrived still counts when the
++                    // miner is gone -- it may be a block.
++                    const gone = this.socket.destroyed || this.socket.writableEnded;
++                    if (this.connectionClosed || (gone && !m.includes(eRequestMethod.SUBMIT))) {
+                         break;
+                     }
+                     try {
+@@ -561,11 +567,8 @@ export class StratumV1Client {
+ 
+ 
+         if (submissionDifficulty >= this.sessionDifficulty) {
+-            const success = await this.write(JSON.stringify(submission.response()) + '\n');
+-            if (!success) {
+-                return false;
+-            }
+-
++            // SatoshiCortex: the block goes out first and on its own. It must not
++            // depend on whether the miner is still there to receive the answer.
+             if (submissionDifficulty >= jobTemplate.blockData.networkDifficulty) {
+                 console.log('!!! BLOCK FOUND !!!');
+                 const updatedJobBlock = job.copyAndUpdateBlock(
+@@ -576,22 +579,16 @@ export class StratumV1Client {
+                     submission.extraNonce2,
+                     timestamp
+                 );
+-                const blockHex = updatedJobBlock.toHex(false);
+-                const result = await this.bitcoinRpcService.SUBMIT_BLOCK(blockHex);
+-                await this.blocksService.save({
+-                    height: jobTemplate.blockData.height,
+-                    minerAddress: this.clientAuthorization.address,
+-                    worker: this.clientAuthorization.worker,
+-                    sessionId: this.extraNonceAndSessionId,
+-                    blockData: blockHex
+-                });
++                // Not awaited: it may take a while, and the miner wants its answer.
++                // It handles its own errors.
++                this.submitFoundBlock(updatedJobBlock, jobTemplate.blockData.height);
++            }
+ 
+-                await this.notificationService.notifySubscribersBlockFound(this.clientAuthorization.address, jobTemplate.blockData.height, updatedJobBlock, result);
+-                //success
+-                if (result == null) {
+-                    await this.addressSettingsService.resetBestDifficultyAndShares();
+-                }
++            const success = await this.write(JSON.stringify(submission.response()) + '\n');
++            if (!success) {
++                return false;
+             }
++
+             await this.ensureClientEntity();
+             try {
+                 await this.statistics.addShares(this.entity, this.sessionDifficulty);
+@@ -645,6 +642,31 @@ export class StratumV1Client {
+ 
+     }
+ 
++    private async submitFoundBlock(block: bitcoinjs.Block, height: number): Promise<void> {
++        try {
++            const blockHex = block.toHex(false);
++            const result = await this.bitcoinRpcService.SUBMIT_BLOCK(blockHex);
++            // SatoshiCortex: only a block that bitcoind took is a block that was found
++            if (BLOCK_ACCEPTED_RESPONSES.includes(result)) {
++                await this.blocksService.save({
++                    height,
++                    minerAddress: this.clientAuthorization.address,
++                    worker: this.clientAuthorization.worker,
++                    sessionId: this.extraNonceAndSessionId,
++                    blockData: blockHex
++                });
++            }
++
++            await this.notificationService.notifySubscribersBlockFound(this.clientAuthorization.address, height, block, result);
++            //success
++            if (result == null) {
++                await this.addressSettingsService.resetBestDifficultyAndShares();
++            }
++        } catch (e) {
++            console.error('Error while handling a found block:', e);
++        }
++    }
++
+     private async checkDifficulty() {
+         const targetDiff = this.statistics.getSuggestedDifficulty(this.sessionDifficulty);
+         if (targetDiff == null) {
+diff --git a/src/services/bitcoin-rpc.service.ts b/src/services/bitcoin-rpc.service.ts
+index a809d62..66226ca 100644
+--- a/src/services/bitcoin-rpc.service.ts
++++ b/src/services/bitcoin-rpc.service.ts
+@@ -9,6 +9,18 @@ import { RpcBlockService } from '../ORM/rpc-block/rpc-block.service';
+ import { IBlockTemplate } from '../models/bitcoin-rpc/IBlockTemplate';
+ import { IMiningInfo } from '../models/bitcoin-rpc/IMiningInfo';
+ 
++// SatoshiCortex: how long and how often a found block is offered to bitcoind
++// when it does not answer. A restart takes a minute or two; after an hour other
++// blocks have long been built on top of the previous one.
++const SUBMIT_RETRY_DELAY_MS = 2 * 1000;
++const SUBMIT_GIVE_UP_MS = 60 * 60 * 1000;
++// So that the block can be submitted by hand if everything else fails. Not at
++// once: several megabytes of log must not hold up the submission itself.
++const SUBMIT_LOG_BLOCK_AFTER_MS = 1000;
++// "Block decode failed": the only error that is about the block itself. All
++// others (warming up, internal errors, no answer at all) may pass.
++const RPC_DESERIALIZATION_ERROR = -22;
++
+ @Injectable()
+ export class BitcoinRpcService implements OnModuleInit {
+ 
+@@ -172,22 +184,28 @@ export class BitcoinRpcService implements OnModuleInit {
+ 
+     }
+ 
++    // SatoshiCortex: keeps trying until bitcoind has given an answer. A block is
++    // not lost because bitcoind is restarting or slow at this very moment.
+     public async SUBMIT_BLOCK(hexdata: string): Promise<string> {
+-        let response: string = 'unknown';
+-        try {
+-            response = await this.callRpc<string>('submitblock', [hexdata]);
+-            if (response == null) {
+-                response = 'SUCCESS!';
++        const giveUpAt = Date.now() + SUBMIT_GIVE_UP_MS;
++        setTimeout(() => console.log(hexdata), SUBMIT_LOG_BLOCK_AFTER_MS);
++        for (let attempt = 1; ; attempt++) {
++            let response: string;
++            let answered = true;
++            try {
++                response = await this.callRpc<string>('submitblock', [hexdata]) ?? 'SUCCESS!';
++                console.log(`BLOCK SUBMISSION RESPONSE: ${response}`);
++            } catch (e) {
++                const rpcError = e?.response?.data?.error;
++                answered = rpcError?.code === RPC_DESERIALIZATION_ERROR;
++                response = `ERROR: ${rpcError?.message ?? e?.message ?? e}`;
++                console.log(`BLOCK SUBMISSION RESPONSE ERROR (attempt ${attempt}): ${response}`);
+             }
+-            console.log(`BLOCK SUBMISSION RESPONSE: ${response}`);
+-            console.log(hexdata);
+-            console.log(JSON.stringify(response));
+-        } catch (e) {
+-            response = e;
+-            console.log(`BLOCK SUBMISSION RESPONSE ERROR: ${e}`);
++            if (answered || Date.now() >= giveUpAt) {
++                return response;
++            }
++            await new Promise(r => setTimeout(r, SUBMIT_RETRY_DELAY_MS));
+         }
+-        return response;
+-
+     }
+ 
+     private async callRpc<T>(method: string, params: unknown[] = []): Promise<T> {

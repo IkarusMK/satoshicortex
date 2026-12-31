@@ -2,7 +2,8 @@
 
 Ein Miner im Heimnetz -- ein NerdMiner, eine Bitaxe -- spricht Stratum. Das
 kann bitcoind nicht; dazwischen steht der Dienst "pool" (images/pool), ein
-public-pool aus einem festgenagelten Commit. Er holt seine Blockvorlagen bei
+public-pool aus einem festgenagelten Commit, seit dem 31.12.2026 mit eigenen
+Korrekturen (images/pool/patches). Er holt seine Blockvorlagen bei
 DIESER Node, mit einem eigenen, beschraenkten RPC-Zugang
 (nodeconfig.MINING_BEFEHLE), und reicht einen gefundenen Block auch dort ein.
 Findet ein Miner einen, gehoert die ganze Belohnung der Adresse, die im Miner

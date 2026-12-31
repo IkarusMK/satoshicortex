@@ -15,10 +15,14 @@ Was Core aus dem Zugang macht, misst test_mining_core.py an einem echten
 Knoten. Die Schnittstelle der Anwendung prueft test_mining_api.py.
 """
 import json
+import pathlib
+import re
 
 import pytest
 
 from satcortex import mining, nodeconfig, rpcauth
+
+WURZEL = pathlib.Path(__file__).resolve().parents[3]
 
 # Die Aufrufe von callRpc in public-pool, src/services/bitcoin-rpc.service.ts
 # (benjamin-wilson/public-pool, Commit 96a9202c11de, gelesen am 05.12.2026).
@@ -296,3 +300,25 @@ def test_lies_stand_liest_nicht_endlos():
     assert mining.lies_stand(
         "10.83.33.14", oeffne=lambda u, timeout: Gross(b"")) is None
     assert gelesen == [mining.ANTWORT_MAX + 1]
+
+
+def test_unsere_korrekturen_an_public_pool_sind_kenntlich_gemacht():
+    """public-pool steht unter der GPL-3.0. Wer etwas daran aendert und
+    weitergibt, macht das kenntlich, mit Datum, und legt es bei (Abschnitt 5).
+    Und jede Datei gehoert zu genau dem Commit, der im Dockerfile steht."""
+    pool = WURZEL / "images" / "pool"
+    bauplan = "\n".join(z for z in (pool / "Dockerfile").read_text().split("\n")
+                        if not z.lstrip().startswith("#"))
+    commit = re.search(r"ARG PUBLIC_POOL_COMMIT=([0-9a-f]{40})",
+                       bauplan).group(1)
+    korrekturen = sorted((pool / "patches").glob("*.patch"))
+    assert korrekturen
+    for datei in korrekturen:
+        kopf = datei.read_text().split("\ndiff --git ", 1)[0]
+        assert "SatoshiCortex changes public-pool here." in kopf, datei.name
+        assert re.search(r"Date of the change: \d{4}-\d{2}-\d{2}\.", kopf), (
+            datei.name)
+        assert commit in kopf, datei.name
+        assert "GPL-3.0" in kopf, datei.name
+    assert "/usr/share/licenses/public-pool/patches" in bauplan
+    assert "apply" in bauplan

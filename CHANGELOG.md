@@ -4,6 +4,36 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+Solo mining no longer loses a found block when something goes wrong at that
+moment, and a miner gets its work without waiting. The mining image
+(`satcortex-pool`) changes, and the application with it.
+
+### Fixed: a found block is not lost any more
+
+The mining service is public-pool. We ran it through full blocks and through
+failures on a test chain and found six weak spots; they are corrected in our
+image (`images/pool/patches`).
+
+- **The block goes out first.** public-pool answered the miner and submitted
+  the block afterwards. If the miner's connection was reset at that moment, the
+  block was never submitted.
+- **It keeps trying.** If bitcoind does not answer, because it is restarting for
+  instance, the block is offered again until it does, for up to an hour.
+- **No valid work is thrown away.** When bitcoind reported a new block a few
+  seconds late, the service dropped jobs that were already up to date. A block
+  found on one of them was refused.
+- **Work right after a restart.** After every restart of bitcoind a miner got no
+  work until the next block, ten minutes on average. Now it takes seconds. A
+  miner that reconnects at once no longer waits a minute either.
+- **Blocks found** lists only blocks your node accepted. A rejected one was
+  listed as well.
+- **No crash** when several shares arrive within the same millisecond.
+
+CI now mines full blocks, also the way a Bitaxe does, and goes through these
+failures on every build of the image.
+
 ## [1.11.0] — 2026-12-17
 
 Rebalancing gets enough time, says where it got stuck and lets you set what it

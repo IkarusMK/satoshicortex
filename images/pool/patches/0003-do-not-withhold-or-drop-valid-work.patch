@@ -1,0 +1,89 @@
+Do not withhold work from a returning miner, nor drop valid jobs
+
+SatoshiCortex changes public-pool here. Date of the change: 2026-12-31.
+Applies to commit 96a9202c11de2c6fc8d41155e2e779912a476dc7. Licence: GPL-3.0,
+like public-pool itself.
+
+- When the only miner reconnected within the same second, its work counted as
+  already sent, and it got none for a minute. What was sent is now forgotten
+  once nobody is connected any more.
+- Jobs were cleared when the news of a block arrived, not when the work
+  changed. bitcoind can be seconds late with that news. By then the miner may
+  already be working on the new block, and a block found on such a job was
+  refused as "Job not found". Jobs are now cleared when the block they build on
+  changes.
+
+diff --git a/src/services/stratum-v1-jobs.service.spec.ts b/src/services/stratum-v1-jobs.service.spec.ts
+index effc8cb..d97f100 100644
+--- a/src/services/stratum-v1-jobs.service.spec.ts
++++ b/src/services/stratum-v1-jobs.service.spec.ts
+@@ -102,7 +102,10 @@ describe('StratumV1JobsService', () => {
+         const jobTemplate = emissions[emissions.length - 1];
+ 
+         expect(jobTemplate.blockData.clearJobs).toBe(false);
+-        expect(jobTemplate.blockData.id).toBe('2');
++        // SatoshiCortex: 1 went to the first subscriber, 2 is the same work for the
++        // second one, who has not seen it yet, and 3 is the changed template.
++        expect(emissions).toHaveLength(2);
++        expect(jobTemplate.blockData.id).toBe('3');
+         expect(service.getJobTemplateById(jobTemplate.blockData.id)).toBe(jobTemplate);
+     });
+ 
+diff --git a/src/services/stratum-v1-jobs.service.ts b/src/services/stratum-v1-jobs.service.ts
+index da75c95..e675720 100644
+--- a/src/services/stratum-v1-jobs.service.ts
++++ b/src/services/stratum-v1-jobs.service.ts
+@@ -39,7 +39,7 @@ export class StratumV1JobsService {
+ 
+     // offset the interval so that all the cluster processes don't try and refresh at the same time.
+     private delay = process.env.NODE_APP_INSTANCE == null ? 0 : parseInt(process.env.NODE_APP_INSTANCE) * 5000;
+-    private lastBlockHeight = 0;
++    private lastTip: string;
+     private lastWorkSignature: string;
+ 
+     constructor(
+@@ -50,28 +50,32 @@ export class StratumV1JobsService {
+             ? interval(60000).pipe(delay(this.delay), startWith(-1))
+             : interval(60000).pipe(startWith(-1));
+ 
+-        this.newMiningJob$ = combineLatest([this.bitcoinRpcService.newBlock$, refreshInterval$]).pipe(
++        this.newMiningJob$ = defer(() => {
++            // SatoshiCortex: runs whenever the first miner connects. Nobody has the
++            // previous work any more, so it must not count as "already sent" --
++            // otherwise a miner that reconnects within the same second gets nothing.
++            this.lastWorkSignature = undefined;
++            return combineLatest([this.bitcoinRpcService.newBlock$, refreshInterval$]);
++        }).pipe(
+             switchMap(([miningInfo, interval]) => {
+                 // SatoshiCortex: without the retry an error ends the stream, and with
+                 // it the whole process.
+                 return defer(() => this.bitcoinRpcService.getBlockTemplate(miningInfo.blocks)).pipe(
+-                    retry({ delay: TEMPLATE_RETRY_DELAY_MS }),
+-                    map((blockTemplate) => {
+-                        return {
+-                            blockTemplate,
+-                            miningInfo
+-                        }
+-                    })
++                    retry({ delay: TEMPLATE_RETRY_DELAY_MS })
+                 )
+             }),
+-            map(({ blockTemplate, miningInfo }) => {
++            map((blockTemplate) => {
+ 
++                // SatoshiCortex: what counts is the block the work builds on, not when
++                // the news of it arrived. bitcoind can be seconds late with that, and
++                // by then miners may already be working on the new block -- clearing
++                // their jobs would turn a found block into "Job not found".
+                 let clearJobs = false;
+-                const currentBlockHeight = miningInfo.blocks;
++                const tip = `${blockTemplate.height}|${blockTemplate.previousblockhash}`;
+ 
+-                if (this.lastBlockHeight == 0 || this.lastBlockHeight != currentBlockHeight) {
++                if (this.lastTip !== tip) {
+                     clearJobs = true;
+-                    this.lastBlockHeight = currentBlockHeight;
++                    this.lastTip = tip;
+                     console.log('new block');
+                 }
+ 
