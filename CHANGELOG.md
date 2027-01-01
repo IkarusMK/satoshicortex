@@ -4,7 +4,7 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0] — 2027-01-01
 
 The mining pool speaks Stratum V2, and the Mining page is new from top to
 bottom. **Your miner needs firmware that speaks Stratum V2.** A miner that only
