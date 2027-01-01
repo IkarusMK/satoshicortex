@@ -479,33 +479,57 @@ jobs:
           # built. A manual start from a branch now never moves latest. (One
           # started FROM a tag counts as that tag, as before.) The weekly Tor
           # rebuild moves it only if it is the newest release.
-          latest_wenn_neueste() {   # the release number this build carries
-            HOECHSTE="$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" \
-                          --jq '.[].ref' \
-                        | sed 's#^refs/tags/v##' \
-                        | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)"
-            test -n "$HOECHSTE" || { echo "Newest release tag unknown"; exit 1; }
-            if [ "$1" = "$HOECHSTE" ]; then
+          #
+          # FINDING OF 2027-01-01: for Core and LND none of that helped. A tag
+          # push compared the number of OUR release, never theirs -- and
+          # example.env deliberately names an older, tested version. So the
+          # build of 2.0.0 moved latest from Core 32.2 back to 31.1 and from
+          # LND 0.22.0 back to 0.21.8. Their latest now follows THEIR newest
+          # release, whoever started the build. By hand as well: the schedule
+          # only builds what is missing, so nothing else would ever bring it
+          # forward again.
+          latest_wenn_neueste() {   # the number this build carries, the newest
+            test -n "$2" || { echo "Newest version of $NAME unknown"; exit 1; }
+            if [ "$1" = "$2" ]; then
               echo "also_latest=ghcr.io/$OWNER/$NAME:latest" >> "$GITHUB_OUTPUT"
             else
               echo "also_latest=" >> "$GITHUB_OUTPUT"
-              echo "v$1 is not the newest release (v$HOECHSTE): latest stays where it is."
+              echo "$1 is not the newest ($2): latest stays where it is."
             fi
           }
-          if [ "$EREIGNIS" = "workflow_dispatch" ] \
-             && [ -n "$WUNSCH_VERSION" ]; then
+          unser_neuestes() {
+            gh api --paginate "repos/$REPO/git/matching-refs/tags/v" \
+               --jq '.[].ref' \
+              | sed 's#^refs/tags/v##' \
+              | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -1
+          }
+          # The highest number, not the latest date -- see "newest" above.
+          # Called as an assignment below: that way a gh that breaks off in
+          # the middle stops the step instead of passing for a short list.
+          fremdes_neuestes() {   # repo
+            gh api "repos/$1/releases?per_page=50" \
+               --jq '.[] | select(.prerelease == false and .draft == false) | .tag_name' \
+              | sed 's/^v//' | sort -V | tail -1
+          }
+          if [ "$NAME" = "satcortex-bitcoind" ]; then
+            NEUESTE="$(fremdes_neuestes bitcoin/bitcoin)"
+            latest_wenn_neueste "$TAG" "$NEUESTE"
+          elif [ "$NAME" = "satcortex-lnd" ]; then
+            NEUESTE="$(fremdes_neuestes lightningnetwork/lnd)"
+            latest_wenn_neueste "${TAG#v}" "$NEUESTE"
+          elif [ "$EREIGNIS" = "workflow_dispatch" ] \
+               && [ -n "$WUNSCH_VERSION" ]; then
             echo "also_latest=" >> "$GITHUB_OUTPUT"
             echo "On demand with a fixed version: latest stays where it is."
           elif [ "$REF_TYP" = "tag" ]; then
-            latest_wenn_neueste "${GITHUB_REF_NAME#v}"
+            NEUESTE="$(unser_neuestes)"
+            latest_wenn_neueste "${GITHUB_REF_NAME#v}" "$NEUESTE"
           elif [ "$EREIGNIS" = "workflow_dispatch" ]; then
             echo "also_latest=" >> "$GITHUB_OUTPUT"
             echo "On demand from a branch: latest stays where it is."
-          elif [ "$NAME" = "satcortex" ] || [ "$NAME" = "satcortex-tor" ] \
-               || [ "$NAME" = "satcortex-pool" ]; then
-            latest_wenn_neueste "$TAG"
           else
-            echo "also_latest=ghcr.io/$OWNER/$NAME:latest" >> "$GITHUB_OUTPUT"
+            NEUESTE="$(unser_neuestes)"
+            latest_wenn_neueste "$TAG" "$NEUESTE"
           fi
           echo "$NAME becomes ghcr.io/$OWNER/$NAME:$TAG"
       - name: Build and push

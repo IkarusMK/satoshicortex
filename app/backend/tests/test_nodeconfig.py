@@ -1367,9 +1367,12 @@ def _repo(arbeit, tags):
 
 def _latest_nach(tmp_path, *, ref_typ="tag", ref_name="v1.2.0",
                  ereignis="push", wunsch="", tags=("v1.2.0",),
-                 git_tags=None, name="satcortex", fund=""):
+                 git_tags=None, name="satcortex", fund="",
+                 core=("v31.1", "v29.4", "v32.2", "v32.1"),
+                 lnd=("v0.21.8-beta", "v0.22.0-beta"), gh_ende=0):
     """tags: was gh als Tags im Repo meldet. git_tags: was im Checkout
-    liegt -- ohne Angabe dieselben."""
+    liegt -- ohne Angabe dieselben. core, lnd: was gh als Releases der
+    beiden fremden Projekte meldet. gh_ende: womit gh danach endet."""
     import os
     import subprocess
 
@@ -1379,8 +1382,15 @@ def _latest_nach(tmp_path, *, ref_typ="tag", ref_name="v1.2.0",
     fach = tmp_path / "bin"
     fach.mkdir()
     gh = fach / "gh"
-    # Genau das, was GitHubs matching-refs nach --jq '.[].ref' liefert.
-    gh.write_text("#!/bin/sh\n" + "".join(f"echo refs/tags/{t}\n" for t in tags))
+    # Genau das, was GitHub nach --jq liefert: matching-refs die ganzen
+    # Namen, releases nur die Nummern.
+    faelle = (("IkarusMK/satoshicortex/git/matching-refs/tags/v",
+               [f"refs/tags/{t}" for t in tags]),
+              ("bitcoin/bitcoin/releases", core),
+              ("lightningnetwork/lnd/releases", lnd))
+    gh.write_text("#!/bin/sh\ncase \"$*\" in\n" + "".join(
+        f"*repos/{wo}*) {' '.join(f'echo {z};' for z in was) or ':'} ;;\n"
+        for wo, was in faelle) + f"*) exit 1 ;;\nesac\nexit {gh_ende}\n")
     gh.chmod(0o755)
     ausgabe = tmp_path / "ausgabe"
     ausgabe.write_text("")
@@ -1449,15 +1459,81 @@ def test_der_handstart_mit_nummer_laesst_latest_stehen(tmp_path):
     assert w["quelle"] == "v1.0.4"
 
 
-def test_eine_neue_fremdfassung_auf_main_setzt_latest(tmp_path):
-    """Push auf main heisst: example.env hat eine neue Fremdfassung. Die ist
-    per Bauart die neueste -- daran aendert der Befund nichts. (Gebaut
-    werden dann nur Fremdabbilder; bis 02.12.2026 stand hier "satcortex",
-    das auf diesem Weg nie gebaut wird.)"""
-    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
-                           name="satcortex-lnd")
+# BEFUND VOM 01.01.2027: Bei Core und LND verglich der Ablauf die Nummer
+# UNSERES Releases, nie die ihre. Der Bau von 2.0.0 baute die geprueften
+# Fassungen aus example.env noch einmal und zog latest mit -- bei Core von 32.2
+# auf 31.1, bei LND von 0.22.0 auf 0.21.8. Bis dahin stand hier auch, eine
+# Fassung aus example.env sei "per Bauart die neueste". Sie ist die gepruefte.
+
+FREMDE = {"satcortex-bitcoind": "32.2", "satcortex-lnd": "v0.22.0-beta"}
+
+
+@pytest.mark.parametrize("name", FREMDE)
+@pytest.mark.parametrize("ref_typ,ref_name,ereignis", [
+    ("tag", "v1.2.0", "push"), ("branch", "main", "push"),
+    ("branch", "main", "workflow_dispatch")])
+def test_eine_aeltere_fremdfassung_laesst_latest_stehen(
+        tmp_path, name, ref_typ, ref_name, ereignis):
+    """ROT vorher bei beiden Pushs: also_latest=...:latest."""
+    lauf, w = _latest_nach(tmp_path, ref_typ=ref_typ, ref_name=ref_name,
+                           ereignis=ereignis, name=name)
     assert lauf.returncode == 0, lauf.stderr
-    assert w["also_latest"] == "ghcr.io/ikarusmk/satcortex-lnd:latest"
+    assert w["tag"] != FREMDE[name] and w["also_latest"] == ""
+
+
+@pytest.mark.parametrize("name", FREMDE)
+@pytest.mark.parametrize("ereignis,feld", [
+    ("schedule", "fund"), ("workflow_dispatch", "wunsch")])
+def test_die_neueste_fremdfassung_setzt_latest(tmp_path, name, ereignis,
+                                               feld):
+    """Auch von Hand: der taegliche Blick baut nur, was noch fehlt. Steht
+    latest einmal falsch, brachte es sonst nichts mehr nach vorn.
+
+    ROT vorher beim Handstart: also_latest leer."""
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis=ereignis, name=name,
+                           **{feld: FREMDE[name]})
+    assert lauf.returncode == 0, lauf.stderr
+    assert w["tag"] == FREMDE[name]
+    assert w["also_latest"] == f"ghcr.io/ikarusmk/{name}:latest"
+
+
+@pytest.mark.parametrize("name", FREMDE)
+def test_auf_main_setzt_eine_fremdfassung_latest_wenn_sie_die_neueste_ist(
+        tmp_path, name):
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           name=name, core=("v31.1",), lnd=("v0.21.8-beta",))
+    assert lauf.returncode == 0, lauf.stderr
+    assert w["also_latest"] == f"ghcr.io/ikarusmk/{name}:latest"
+
+
+@pytest.mark.parametrize("name,nummer", [
+    ("satcortex-bitcoind", "32.1"), ("satcortex-bitcoind", "33.0rc1"),
+    ("satcortex-lnd", "v0.21.8-beta"), ("satcortex-lnd", "v0.23.0-beta.rc1")])
+def test_eine_andere_fremdfassung_von_hand_laesst_latest_stehen(
+        tmp_path, name, nummer):
+    lauf, w = _latest_nach(tmp_path, ref_typ="branch", ref_name="main",
+                           ereignis="workflow_dispatch", name=name,
+                           wunsch=nummer)
+    assert lauf.returncode == 0, lauf.stderr
+    assert w["tag"] == nummer and w["also_latest"] == ""
+
+
+@pytest.mark.parametrize("name", FREMDE)
+def test_ohne_auskunft_ueber_die_fremden_scheitert_der_bau_laut(tmp_path,
+                                                                name):
+    """ROT vorher: gruen, und latest zeigte auf die aeltere Fassung."""
+    lauf, _w = _latest_nach(tmp_path, name=name, core=(), lnd=())
+    assert lauf.returncode != 0
+
+
+@pytest.mark.parametrize("name", ["satcortex", *FREMDE])
+def test_eine_abgebrochene_liste_gilt_nicht_als_die_ganze(tmp_path, name):
+    """gh bricht nach den ersten Nummern ab: die hoechste davon waere dann
+    die falsche -- hier genau die, die gerade gebaut wird."""
+    lauf, _w = _latest_nach(tmp_path, name=name, core=("v31.1",),
+                            lnd=("v0.21.8-beta",), gh_ende=1)
+    assert lauf.returncode != 0
 
 
 def test_ohne_tag_liste_scheitert_der_bau_laut(tmp_path):

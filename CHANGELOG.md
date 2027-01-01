@@ -36,6 +36,11 @@ once when you redeploy.
   of a ten-minute step was still divided by the full ten minutes.
 - If no miner had been running for longer than the chosen period, the page said
   the history was just starting. Now it says that no share came in.
+- **`latest` of Bitcoin Core and LND went backwards.** Every release built the
+  tested versions from `example.env` again and moved `latest` along with them;
+  2.0.0 took it from Core 32.2 back to 31.1 and from LND 0.22.0 back to 0.21.8.
+  It now follows the newest official release. If your `.env` names a fixed
+  version, as `example.env` does, you were not affected.
 
 ## [2.0.0] — 2027-01-01
 
