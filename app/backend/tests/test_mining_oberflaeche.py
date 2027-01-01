@@ -133,7 +133,8 @@ def test_wohin_ein_fund_geht_steht_da_wenn_es_nicht_die_eigene_ist(js):
 def _lage(js, **d):
     voll = {"zustand": "bereit", "dienst": {"laufzeit": 7200},
             "geraete": [GERAET], **d}
-    return _funktionen_ausfuehren(js, ["miLage"], f"miLage({json.dumps(voll)})",
+    return _funktionen_ausfuehren(js, ["miStoerung", "miLage"],
+                                  f"miLage({json.dumps(voll)})",
                                   vorspann=TEXTE)
 
 
@@ -166,9 +167,55 @@ def test_jeder_zustand_des_servers_hat_einen_text(js):
                               "\n".join(z for z in teil.split("\n")
                                         if "return " in z)))
     assert moeglich >= {"bereit", "ohne_adresse", "core_abbild_alt"}
-    lage = _block(js, "function miLage(")
+    lage = _block(js, "function miStoerung(")
     for zustand in moeglich - {"bereit"}:
         assert f"    {zustand}: [" in lage, zustand
+
+
+# ── Das Feld auf der Uebersicht ──────────────────────────────────────────────
+
+def _kurz(js, **m):
+    """Licht, Titel, wer, wie viel."""
+    voll = {"zustand": "bereit", "aktiv": 2, "geraete": 2, "jetzt": 190e6, **m}
+    return _funktionen_ausfuehren(
+        js, HILFEN + ["miStoerung", "miKurz"],
+        f"Object.values(miKurz({json.dumps(voll)}))", vorspann=TEXTE)
+
+
+def test_das_feld_sagt_was_laeuft(js):
+    """Wunsch vom 01.01.2027: auf der ersten Seite sehen, ob gemint wird."""
+    assert _kurz(js) == ["an", "d_mining_laeuft", "d_mining_miner 2 2",
+                         "190 MH/s"]
+    # Noch keine Messung ist keine Null.
+    assert _kurz(js, jetzt=None)[3] == "mi_wird_gemessen"
+
+
+def test_ohne_miner_laeuft_nichts(js):
+    """Der Pool ist da, aber niemand rechnet: dann darf dort nicht "laeuft"
+    stehen, und auch keine Leistung."""
+    assert _kurz(js, aktiv=0, jetzt=None) == [
+        "", "d_mining_bereit", "d_mining_miner 0 2", ""]
+    assert _kurz(js, aktiv=0, geraete=0, jetzt=None) == [
+        "", "d_mining_bereit", "d_mining_keiner", ""]
+
+
+def test_was_fehlt_steht_auch_auf_der_uebersicht(js):
+    licht, titel, wer, leistung = _kurz(js, zustand="ohne_adresse", aktiv=0)
+    assert (licht, titel, wer, leistung) == (
+        "warnt", "d_mining", "mi_l_ohne_adresse", "")
+    assert _kurz(js, zustand="erstsync")[2] == "mi_l_erstsync"
+
+
+def test_das_feld_fuehrt_zur_mining_seite(js, html):
+    uebersicht = html.split('data-ansicht="uebersicht">', 1)[1].split(
+        "</section>", 1)[0]
+    feld = re.search(r'<button[^>]*id="d-mining"[^>]*>', uebersicht).group(0)
+    # Aus, bis der Server sagt, dass hier gemint wird.
+    assert 'type="button"' in feld and "hidden" in feld
+    assert '$("#d-mining").addEventListener("click", () => ' \
+           'zeigeAnsicht("mining"))' in js
+    assert "zeichneMiningKurz(d.mining)" in _block(
+        js, "async function zeigeUebersicht(")
 
 
 # ── Die Werte fuer den Miner ────────────────────────────────────────────────
@@ -278,12 +325,28 @@ def test_die_knoepfe_nennen_die_zeitraeume_des_servers(html):
 
 
 def test_das_bild_faengt_dort_an_wo_die_aufzeichnung_anfaengt(js):
-    d = _funktionen_ausfuehren(js, ["miPunkte"], """miPunkte({ab: 7200,
-      schritt: 3600, werte: [5, 0, 7]}, 168)""")
-    assert d["ende"] == 7200 + 3 * 3600 and d["ab"] == d["ende"] - 7 * 86400
-    assert d["punkte"] == [{"von": 7200, "bis": 10800, "wert": 5},
-                           {"von": 10800, "bis": 14400, "wert": 0},
-                           {"von": 14400, "bis": 18000, "wert": 7}]
+    ganz, mitten, nichts = _funktionen_ausfuehren(js, ["miPunkte"], """(() => {
+      const v = {ab: 7200, schritt: 3600, werte: [5, 0]};
+      return [miPunkte(v, 100), miPunkte(v, 9000), miPunkte(null, 9000)];
+      })()""")
+    assert ganz == [{"von": 7200, "bis": 10800, "wert": 5},
+                    {"von": 10800, "bis": 14400, "wert": 0}]
+    # Der aelteste Schritt zaehlt erst ab dem ersten Miner.
+    assert mitten == [{"von": 9000, "bis": 10800, "wert": 5}, ganz[1]]
+    assert nichts == []
+
+
+@pytest.mark.parametrize("stunden", [24, 168, 720])
+def test_die_achse_waechst_mit_der_aufzeichnung(js, stunden):
+    """Wunsch vom 01.01.2027: die Grafik soll von Anfang an dastehen. Auf den
+    ganzen Tag gestreckt waere die erste Stunde ein Strich am rechten Rand."""
+    ganz = stunden * 3600
+    nichts, jung, halb, voll = _funktionen_ausfuehren(
+        js, ["miFenster"], f"""[null, {10 * ganz} - 60, {10 * ganz - ganz // 2},
+          0].map((anfang) => miFenster(anfang, {10 * ganz}, {stunden}))""")
+    for fenster, spanne in ((nichts, ganz / 24), (jung, ganz / 24),
+                            (halb, ganz / 2), (voll, ganz)):
+        assert fenster == {"ab": 10 * ganz - spanne, "ende": 10 * ganz}
 
 
 def test_die_zeitachse_zaehlt_volle_stunden_und_tage(js):
@@ -291,7 +354,7 @@ def test_die_zeitachse_zaehlt_volle_stunden_und_tage(js):
         js, ["miOrt", "miZeitmarken"], """[[24, 900], [24, 320], [168, 900],
           [720, 900], [720, 320]].map(
           ([h, b]) => { const ende = new Date(2026, 11, 31, 16, 10) / 1000;
-            return miZeitmarken(ende - h * 3600, ende, h, b)
+            return miZeitmarken(ende - h * 3600, ende, b)
               .map((m) => m.text); })""", vorspann='let LANG = "de";')
     assert tag == ["18:00", "21:00", "00:00", "03:00", "06:00", "09:00",
                    "12:00", "15:00"]
@@ -302,27 +365,56 @@ def test_die_zeitachse_zaehlt_volle_stunden_und_tage(js):
     assert monat_handy == ["7. Dez.", "17. Dez.", "27. Dez."]
 
 
+def test_jede_laenge_der_achse_hat_lesbare_marken(js):
+    """Die Achse waechst von einer Stunde bis zu dreissig Tagen. Keine Laenge
+    darf ohne Marken dastehen, und keine so viele haben, dass sie
+    ineinanderlaufen."""
+    reihen = _funktionen_ausfuehren(js, ["miOrt", "miZeitmarken"], """(() => {
+      const ende = new Date(2026, 11, 31, 16, 10) / 1000, aus = [];
+      for (let h = 1; h <= 720; h += h < 48 ? 0.5 : 6)
+        for (const b of [900, 320])
+          aus.push([h, b, miZeitmarken(ende - h * 3600, ende, b)
+            .map((m) => m.text)]);
+      return aus; })()""", vorspann='let LANG = "de";')
+    for stunden, breite, marken in reihen:
+        assert 1 <= len(marken) <= (9 if breite > 560 else 7), (stunden, marken)
+        if breite > 560:
+            assert len(marken) >= 2, (stunden, marken)
+        if 24 < stunden <= 48:
+            # Hier steht 12:00 zweimal -- dazwischen muss der Tag stehen.
+            assert set(marken) & {"Mi", "Do"}, (stunden, marken)
+        else:
+            assert len(set(marken)) == len(marken), (stunden, marken)
+    erste = {(h, b): m for h, b, m in reihen}
+    assert erste[1, 900] == ["15:15", "15:30", "15:45", "16:00"]
+    assert erste[1, 320] == ["15:30", "16:00"]
+
+
 def test_auf_englisch_ist_die_uhrzeit_kurz(js):
     """Am 31.12.2026 auf 320 Punkten Breite angesehen: "12:00 AM", "06:00 AM"
     und "12:00 PM" liefen ineinander."""
-    texte = _funktionen_ausfuehren(
-        js, ["miOrt", "miZeitmarken"], """((ende) =>
-          miZeitmarken(ende - 86400, ende, 24, 320).map((m) => m.text)
+    tag, stunde = _funktionen_ausfuehren(
+        js, ["miOrt", "miZeitmarken"], """((ende) => [[24, 320], [1, 900]].map(
+          ([h, b]) => miZeitmarken(ende - h * 3600, ende, b).map((m) => m.text))
         )(new Date(2026, 11, 31, 16, 10) / 1000)""", vorspann='let LANG = "en";')
     # ICU setzt vor AM/PM ein schmales, geschuetztes Leerzeichen.
-    assert [re.sub(r"\s", " ", x) for x in texte] == [
+    assert [re.sub(r"\s", " ", x) for x in tag] == [
         "6 PM", "12 AM", "6 AM", "12 PM"]
+    # Viertelstunden brauchen die Minuten: viermal "3 PM" sagt nichts.
+    assert [re.sub(r"\s", " ", x) for x in stunde] == [
+        "3:15 PM", "3:30 PM", "3:45 PM", "4:00 PM"]
 
 
 # Gerade so viel Browser, wie das Zeichnen braucht.
 BROWSER = """
 const TEXTE = {mi_verlauf_bild: "zuletzt {zuletzt}, hoch {hoch}, tief {tief}",
   mi_punkt: "{zeit}: {leistung}", mi_je_punkt_min: "ruhe",
-  mi_verlauf_leer: "leer"};
+  mi_verlauf_leer: "leer", mi_verlauf_nichts: "nichts",
+  mi_punkt_jetzt: "jetzt {leistung}", mi_seit: "seit {zeit}"};
 const t = (k, w = {}) => TEXTE[k].replace(/{(\\w+)}/g, (_, n) => w[n]);
-let LANG = "de", MI_STUNDEN = 24, MI_BILD = null;
+let LANG = "de", MI_STUNDEN = 24, MI_BILD = null, MI_DATEN = null;
 const MI_VERLAEUFE = {}, zahl = String;
-const MI_HOEHE = 220, MI_RAND = {oben: 24, unten: 26, links: 44, rechts: 10};
+const MI_ANLAUF_S = 1200, MI_HOEHE = 220, MI_RAND = {oben: 24, unten: 26, links: 44, rechts: 10};
 const document = {activeElement: null};
 const neu = (merkmale = {}) => ({merkmale, kinder: [], text: "",
   clientWidth: 900,
@@ -331,21 +423,30 @@ const neu = (merkmale = {}) => ({merkmale, kinder: [], text: "",
   querySelector() { return this.kinder[1]; },
   focus() { document.activeElement = this; },
   get textContent() { return this.text; },
-  set textContent(x) { this.text = x;
+  gesetzt: 0,
+  set textContent(x) { this.text = x; this.gesetzt += 1;
     // Wer aus der Seite faellt, verliert auch den Tastaturfokus.
     if (this.kinder.includes(document.activeElement))
       document.activeElement = null;
     this.kinder = []; }});
 const teile = {"#mi-verlauf": neu(), "#mi-ablesen": neu()};
 const $ = (s) => teile[s], $$ = () => [];
-const kursEl = (_, m) => neu({...m}), kursStufe = (h) => h / 4;
-const hinweis = (x) => ({...neu(), text: x});
-const verlauf = (werte, ab = 1.7e9) => {
-  MI_VERLAEUFE[24] = {zeit: 0, verlauf: werte && {ab, schritt: 600, werte}};
+const kursEl = (art, m) => Object.assign(neu({...m}), {art}), kursStufe = (h) => h / 4;
+const AB = 1.7e9;
+const verlauf = (werte, seit = AB) => {
+  MI_VERLAEUFE[MI_STUNDEN] = {zeit: 0, seit,
+    verlauf: werte && {ab: AB, schritt: 600, werte}};
   zeichneMiVerlauf(); };
+const jetzt = (wert, sekunden) => {
+  MI_DATEN = {jetzt: AB + sekunden, pool: {jetzt: wert}}; };
+const unten = () => teile["#mi-ablesen"].text;
+const male = (art, klasse) => MI_BILD.svg.kinder.filter((k) => k.art === art
+  && (k.merkmale.class || "").includes(klasse));
 """
-BILD = ["miStufe", "miOrt", "miStellen", "miLeistung", "miRuhetext", "miPunkte", "miZeitmarken",
-        "miPunktText", "miAblesenAus", "miAblesen", "zeichneMiVerlauf"]
+BILD = ["miStufe", "miOrt", "miStellen", "miLeistung", "miRuhetext", "miFenster",
+        "miPunkte", "miJetztPunkt", "miZeitmarken", "miPunktText",
+        "miAblesenAus", "miAblesen", "miVerlaufText", "miAchsen", "miKurve",
+        "zeichneMiVerlauf"]
 
 
 def test_ein_neuer_punkt_wirft_niemanden_aus_dem_bild(js):
@@ -366,7 +467,7 @@ def test_das_neue_bild_nimmt_den_fokus_nicht_von_woanders(js):
       verlauf([1e6, 2e6]); verlauf([1e6, 2e6, 3e6]);
       return [teile["#mi-ablesen"].text, document.activeElement]; })()""",
                                          vorspann=BROWSER)
-    assert (ruhe, fokus) == ("ruhe", None)
+    assert ruhe.startswith("ruhe") and fokus is None
 
 
 def test_steht_alles_still_wird_kein_hoechstwert_erfunden(js):
@@ -375,13 +476,93 @@ def test_steht_alles_still_wird_kein_hoechstwert_erfunden(js):
     assert text == "zuletzt 0 H/s, hoch 0 H/s, tief 0 H/s"
 
 
-def test_solange_nichts_da_ist_steht_da_dass_es_beginnt(js):
-    vorher, nachher = _funktionen_ausfuehren(js, BILD, """(() => {
-      zeichneMiVerlauf(); const vorher = teile["#mi-verlauf"].kinder.length;
-      verlauf(null); return [vorher, teile["#mi-verlauf"].kinder[0].text];
+def test_noch_nicht_geholt_ist_etwas_anderes_als_leer(js):
+    assert _funktionen_ausfuehren(js, BILD, """(() => { zeichneMiVerlauf();
+      return teile["#mi-verlauf"].kinder.length; })()""",
+                                  vorspann=BROWSER) == 0
+
+
+def test_die_grafik_steht_von_anfang_an_da(js):
+    """Am 01.01.2027 stand nach dem Update statt der Grafik ein Satz da. Das
+    sah aus, als sei sie ausgebaut."""
+    marken, zahlen, kurven, text, name = _funktionen_ausfuehren(
+        js, BILD, """(() => { jetzt(null, 30); verlauf(null, AB);
+          return [male("line", "kurs-raster").length,
+            male("text", "kurs-achse").map((k) => k.text),
+            male("path", "").length, unten(),
+            MI_BILD.svg.merkmale["aria-label"]]; })()""", vorspann=BROWSER)
+    assert marken >= 2 and kurven == 0
+    # Die Uhrzeiten ja, aber keine erfundene Leistung.
+    assert zahlen and all(re.fullmatch(r"\d\d:\d\d", z) for z in zahlen)
+    assert text == name == "leer"
+
+
+def test_der_erste_punkt_ist_die_zahl_die_oben_steht(js):
+    punkte, kurven, name, text = _funktionen_ausfuehren(js, BILD, """(() => {
+      jetzt(190e6, 120); verlauf(null, AB);
+      return [male("circle", "mi-punkt").length, male("path", "").length,
+        MI_BILD.svg.merkmale["aria-label"], unten()]; })()""",
+                                                        vorspann=BROWSER)
+    assert (punkte, kurven) == (1, 0)
+    assert name == "zuletzt 190 MH/s, hoch 190 MH/s, tief 190 MH/s"
+    assert text.startswith("seit ")
+
+
+def test_die_kurve_reicht_bis_jetzt(js):
+    """Und nur am Tag: in der Woche ist jeder Punkt das Mittel einer Stunde."""
+    tag, kurven, abgelesen, woche, punkte = _funktionen_ausfuehren(
+        js, BILD, """(() => {
+      jetzt(190e6, 700); verlauf([100e6]);
+      const kurven = male("path", "mi-linie").length;
+      const tag = MI_BILD.punkte.map((p) => p.wert);
+      miAblesen(1); const abgelesen = unten();
+      MI_STUNDEN = 168; verlauf([100e6]);
+      return [tag, kurven, abgelesen, MI_BILD.punkte.map((p) => p.wert),
+        male("circle", "mi-punkt").length]; })()""", vorspann=BROWSER)
+    assert (tag, kurven, abgelesen) == ([100e6, 190e6], 1, "jetzt 190 MH/s")
+    # Ein einzelner Punkt ergibt keine Linie, aber man soll ihn sehen.
+    assert (woche, punkte) == ([100e6], 1)
+
+
+def test_wer_abliest_dem_springt_das_bild_nicht_weg(js):
+    """Die Zahl oben aendert sich alle zehn Sekunden."""
+    gleich, text, danach = _funktionen_ausfuehren(js, BILD, """(() => {
+      jetzt(190e6, 1300); verlauf([1e6, 2e6]); miAblesen(2);
+      const vorher = MI_BILD.svg;
+      jetzt(195e6, 1310); zeichneMiVerlauf();
+      const gleich = MI_BILD.svg === vorher, text = unten();
+      // Ein neuer voller Abschnitt: dasselbe Bild waere jetzt falsch.
+      jetzt(198e6, 1810); verlauf([1e6, 2e6, 3e6]);
+      return [gleich, text, unten()]; })()""", vorspann=BROWSER)
+    assert (gleich, text, danach) == (True, "jetzt 190 MH/s",
+                                      "jetzt 198 MH/s")
+
+
+def test_die_zeile_darunter_wird_nicht_alle_zehn_sekunden_vorgelesen(js):
+    vorher, nachher, neu = _funktionen_ausfuehren(js, BILD, """(() => {
+      jetzt(190e6, 1300); verlauf([1e6, 2e6]);
+      const bild = MI_BILD.svg, vorher = teile["#mi-ablesen"].gesetzt;
+      jetzt(195e6, 1310); zeichneMiVerlauf();
+      return [vorher, teile["#mi-ablesen"].gesetzt, MI_BILD.svg !== bild];
       })()""", vorspann=BROWSER)
-    # Noch nicht geholt ist etwas anderes als leer.
-    assert (vorher, nachher) == (0, "leer")
+    assert (nachher, neu) == (vorher, True)
+
+
+def test_seit_wann_steht_nur_da_solange_der_zeitraum_nicht_voll_ist(js):
+    jung, alt = _funktionen_ausfuehren(js, BILD, """(() => {
+      jetzt(5e6, 1300); verlauf([1e6, 2e6]); const jung = unten();
+      verlauf([1e6, 2e6], AB - 90000); return [jung, unten()]; })()""",
+                                       vorspann=BROWSER)
+    assert re.fullmatch(r"ruhe seit \d+\. \w+\.?, \d\d:\d\d", jung)
+    assert alt == "ruhe"
+
+
+def test_nach_langer_pause_beginnt_nichts(js):
+    """War der Miner zwei Tage aus, stand da "Der Verlauf beginnt gerade"."""
+    text = _funktionen_ausfuehren(js, BILD, """(() => { jetzt(null, 100);
+      verlauf(null, AB - 3 * 86400); return unten(); })()""",
+                                  vorspann=BROWSER)
+    assert text == "nichts"
 
 
 # ── Die Seite als Ganzes ────────────────────────────────────────────────────

@@ -361,6 +361,17 @@
           <div class="sync-sub" id="d-sub2" style="margin-top:4px;opacity:.85"></div>
         </div>
 
+        <!-- Laeuft das Mining? Nur zu sehen, wenn es eingeschaltet ist; ein
+             Klick fuehrt zur Mining-Seite. Die Zahlen stehen in der Antwort,
+             die die Uebersicht ohnehin holt. -->
+        <button type="button" class="panel mi-feld hidden" id="d-mining">
+          <span class="mi-licht" id="d-mining-licht" aria-hidden="true"></span>
+          <b id="d-mining-titel"></b>
+          <span class="mi-feld-wer" id="d-mining-wer"></span>
+          <span class="mi-feld-leistung" id="d-mining-leistung"></span>
+          <span class="mi-feld-pfeil" aria-hidden="true">›</span>
+        </button>
+
         <!-- Auf einen Blick. Bis zum 16.09.2026 stand auf der Startseite nur
              der Abgleich, Teilnahme und Dienste -- waehrend des Erstsyncs in
              Ordnung, danach eine halbe Auskunft. Kurs, Wallet und

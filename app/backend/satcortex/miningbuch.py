@@ -358,6 +358,12 @@ class Miningbuch:
             return {k: self._stand[k]
                     for k in ("bereit", "grund", "meldung", "laufzeit")}
 
+    def seit(self) -> Optional[int]:
+        """Wann der erste Miner kam -- oder None: noch nie einer."""
+        with self._sperre:
+            return min((g["erst_s"] for g in self._geraete.values()),
+                       default=None)
+
     def verlauf(self, jetzt: float, stunden: int) -> Optional[Dict[str, Any]]:
         """Die Leistung ueber die Zeit, lueckenlos: wo nichts ankam, steht 0.
         Der laufende Abschnitt fehlt, er ist noch nicht voll."""
@@ -368,8 +374,21 @@ class Miningbuch:
             zeilen = [z for z in self._zeilen(beginn) if z[0] < ende]
         if not zeilen:
             return None
-        # Von hinten gezaehlt: so ist der juengste Schritt immer ein ganzer.
         erster = min(z[0] for z in zeilen)
+        # Der allererste Miner kommt selten genau auf einem Abschnitt. Durch
+        # volle zehn Minuten geteilt, begaenne die Kurve mit einem Anlauf, den
+        # es nicht gab (gesehen am 01.01.2027).
+        seit = self.seit()
+        if seit is not None and erster < seit < erster + ABSCHNITT:
+            if erster + ABSCHNITT - seit >= MESSUNG_SPAETESTENS:
+                erster = seit
+            else:
+                # Ein paar Shares sind noch keine Messung.
+                zeilen = [z for z in zeilen if z[0] != erster]
+                erster += ABSCHNITT
+        if erster >= ende:
+            return None
+        # Von hinten gezaehlt: so ist der juengste Schritt immer ein ganzer.
         anzahl = -(-(ende - erster) // schritt)
         arbeit = [0.0] * anzahl
         for ab, _, a, _, _ in zeilen:

@@ -2595,6 +2595,26 @@ h5.el-weg { margin: 16px 0 2px; font-size: 13px; font-weight: 600; color: var(--
             background: var(--dim); }
 .mi-licht.an { background: var(--ok); box-shadow: 0 0 0 4px rgb(52 211 153 / .16); }
 .mi-licht.warnt { background: var(--warn); box-shadow: 0 0 0 4px rgb(251 191 36 / .16); }
+/* Das Feld auf der Uebersicht: eine Zeile, auf dem Handy zwei. */
+.mi-feld { display: grid; grid-template-columns: auto auto 1fr auto auto;
+           align-items: baseline; gap: 4px 12px; width: 100%;
+           padding-block: 16px; color: inherit; font: inherit;
+           text-align: left; cursor: pointer; }
+.mi-feld.hidden { display: none; }
+.mi-feld:hover { border-color: var(--btc); }
+.mi-feld:focus-visible { outline: 2px solid var(--btc); outline-offset: 3px; }
+.mi-feld:active { transform: translateY(1px); }
+.mi-feld .mi-licht { align-self: center; }
+.mi-feld b { font-size: 14.5px; }
+.mi-feld-wer { color: var(--dim); font-size: 13.5px; }
+.mi-feld-leistung { font-family: var(--mono); font-size: 20px;
+                    color: var(--btc); white-space: nowrap;
+                    font-variant-numeric: tabular-nums; }
+.mi-feld-pfeil { color: var(--dim); font-size: 18px; }
+@media (max-width: 560px) {
+  .mi-feld { grid-template-columns: auto 1fr auto auto; }
+  .mi-feld-wer { grid-column: 2 / 4; grid-row: 2; }
+}
 .mi-art { padding: 4px 12px; border: 1px solid var(--border); border-radius: 999px;
           color: var(--dim); font-size: 12px; white-space: nowrap; }
 #mi-problem { margin-top: 16px; }
@@ -2609,7 +2629,8 @@ h5.el-weg { margin: 16px 0 2px; font-size: 13px; font-weight: 600; color: var(--
                font-weight: 600; line-height: 1.1; white-space: nowrap;
                font-variant-numeric: tabular-nums; }
 .mi-leistung small { font-size: .42em; font-weight: 500; color: var(--dim); }
-#mi-verlauf { margin-top: 18px; }
+/* So hoch wie das Bild: sonst springt die Seite, wenn es kommt. */
+#mi-verlauf { margin-top: 18px; min-height: 220px; }
 /* Seitlich wischen liest ab, nach oben und unten rollt weiter die Seite. */
 .mi-bild { display: block; max-width: 100%; touch-action: pan-y; }
 .mi-bild:focus-visible { outline: 2px solid var(--btc); outline-offset: 4px;

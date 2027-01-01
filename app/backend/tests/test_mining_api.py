@@ -9,13 +9,14 @@ einziges Mal erleben.
 Dasselbe gilt fuer den Umzug von public-pool (bis 1.12.0) auf Stratum V2: ein
 Neustart, nicht zwei.
 """
+import time
 import tomllib
 
 import pytest
 from fastapi.testclient import TestClient
 
-from satcortex import (miningschluessel, mining, nodeconfig, rpc, rpcauth,
-                       services)
+from satcortex import (miningbuch, miningschluessel, mining, nodeconfig, rpc,
+                       rpcauth, services)
 from test_mining import ADRESSE, _wie_1_12
 from test_mining_buch import NERD, kanal, stand
 from test_onion_umzug import knoten  # noqa: F401 -- knoten ist eine Fixture
@@ -291,7 +292,6 @@ def minen(knoten, monkeypatch):
                         lambda *_a, **_k: {**lage, "difficulty": 1.5e14})
     knoten.app.state.lage_auffrischen()
     _an(knoten)
-    import time
     jetzt = time.time()
     for i in range(61):
         t = jetzt - 600 + 10 * i
@@ -321,7 +321,6 @@ def test_die_seite_zeigt_pool_geraete_und_netz(minen):
 
 
 def _sieh_nach(knoten, monkeypatch, *kanaele):
-    import time
     monkeypatch.setattr(mining, "lies_stand", lambda *_a, **_k: (
         stand(700, *kanaele) if kanaele else None))
     knoten.app.state.mining_durchgang(time.time())
@@ -359,11 +358,42 @@ def test_eine_vertippte_adresse_im_miner_faellt_auf(minen, monkeypatch):
 
 
 @MIT_POOL
+def test_die_uebersicht_zeigt_dieselben_zahlen_wie_die_mining_seite(
+        minen, monkeypatch):
+    """Wunsch vom 01.01.2027: ein schmales Feld auf der ersten Seite."""
+    _sieh_nach(minen, monkeypatch, kanal(shares=70), kanal("Mac", "5/2"))
+    pool = minen.get("/api/mining").json()["pool"]
+    kurz = minen.get("/api/status").json()["mining"]
+    assert kurz == {"zustand": "bereit", "aktiv": 2, "geraete": 2,
+                    "jetzt": pytest.approx(pool["jetzt"], rel=0.05)}
+    assert kurz["jetzt"] > 0
+
+
+@MIT_POOL
+def test_ohne_mining_steht_auf_der_uebersicht_nichts_davon(minen):
+    minen.post("/api/mining", json={"an": False})
+    assert minen.get("/api/status").json()["mining"] is None
+
+
+@MIT_POOL
+def test_ein_fehler_beim_mining_reisst_die_uebersicht_nicht_mit(
+        minen, monkeypatch):
+    def kaputt(*_a):
+        raise ValueError("Zaehler")
+
+    monkeypatch.setattr(miningbuch.Miningbuch, "uebersicht", kaputt)
+    r = minen.get("/api/status")
+    assert r.status_code == 200 and r.json()["mining"] is None
+
+
+@MIT_POOL
 def test_der_verlauf_kennt_nur_drei_zeitraeume(minen):
     for stunden in (24, 168, 720):
         d = minen.get(f"/api/mining/verlauf?stunden={stunden}").json()
         assert d["stunden"] == stunden
         assert d["verlauf"] is None or d["verlauf"]["werte"]
+        # Danach sagt die Seite, ob etwas anfaengt oder nichts kam.
+        assert 0 < d["seit"] <= time.time()
     assert minen.get("/api/mining/verlauf?stunden=5").status_code == 400
 
 

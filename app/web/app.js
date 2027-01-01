@@ -442,6 +442,11 @@ const I18N = {
     mi_nur_lokal: "In deiner .env steht MINING_BIND=127.0.0.1 – so erreicht kein Gerät im Heimnetz den Pool. Setz MINING_BIND=0.0.0.0 und starte den Stapel neu.",
     mi_erklaerung: "Der Pool ist der aus dem Stratum-V2-Projekt (sv2-apps), gebaut aus einem festgenagelten Stand seines Quelltexts. Seine Blockvorlagen bekommt er über die Mining-Schnittstelle von Bitcoin Core, einen Anschluss im Datenordner deiner Node, der von außen nicht erreichbar ist. Die Verbindung zum Miner ist verschlüsselt. Nichts verlässt dein Heimnetz: keine Gebühr, keine Meldung an fremde Server. Öffne den Port nie in deinem Router – Solo-Mining braucht das nicht.",
     mi_art: "Solo · Stratum V2",
+    d_mining: "Mining",
+    d_mining_laeuft: "Mining läuft",
+    d_mining_bereit: "Mining ist bereit",
+    d_mining_miner: "Miner aktiv: {aktiv} von {alle}",
+    d_mining_keiner: "Noch kein Miner verbunden",
     mi_l_laeuft: "Läuft seit {spanne}",
     mi_l_gestartet: "Gerade gestartet",
     mi_l_leer: "Bereit – noch kein Miner verbunden",
@@ -463,12 +468,15 @@ const I18N = {
     mi_24_stunden: "24 Stunden",
     mi_7_tage: "7 Tage",
     mi_30_tage: "30 Tage",
-    mi_verlauf_leer: "Der Verlauf beginnt gerade. Die erste Linie steht nach etwa einer halben Stunde hier.",
+    mi_verlauf_leer: "Die Aufzeichnung beginnt gerade. Der erste Punkt kommt in den nächsten Minuten.",
+    mi_verlauf_nichts: "In diesem Zeitraum kam kein Share an.",
+    mi_seit: "Aufgezeichnet seit {zeit}.",
     mi_je_punkt_min: "Je Punkt {n} Minuten. Null heißt: Es kam kein Share an.",
     mi_je_punkt_std: "Je Punkt das Mittel von {n} Stunden.",
     mi_je_punkt_eine: "Je Punkt das Mittel einer Stunde.",
     mi_verlauf_bild: "Verlauf der Hashrate: zuletzt {zuletzt}, höchstens {hoch}, mindestens {tief}.",
     mi_punkt: "{zeit}: {leistung}",
+    mi_punkt_jetzt: "Jetzt: {leistung}",
     mi_k_stunde: "Letzte Stunde",
     mi_k_tag: "Schnitt 24 h",
     mi_k_angenommen: "Shares 24 h",
@@ -2289,6 +2297,11 @@ const I18N = {
     mi_nur_lokal: "Your .env says MINING_BIND=127.0.0.1 – that way no device on your home network can reach the pool. Set MINING_BIND=0.0.0.0 and restart the stack.",
     mi_erklaerung: "The pool is the one from the Stratum V2 project (sv2-apps), built from a pinned version of its source. It gets its block templates through Bitcoin Core's mining interface, a socket in your node's data folder that cannot be reached from outside. The connection to the miner is encrypted. Nothing leaves your home network: no fee, no reports to anyone else's server. Never open the port in your router – solo mining does not need it.",
     mi_art: "Solo · Stratum V2",
+    d_mining: "Mining",
+    d_mining_laeuft: "Mining is running",
+    d_mining_bereit: "Mining is ready",
+    d_mining_miner: "Miners active: {aktiv} of {alle}",
+    d_mining_keiner: "No miner connected yet",
     mi_l_laeuft: "Running for {spanne}",
     mi_l_gestartet: "Just started",
     mi_l_leer: "Ready – no miner connected yet",
@@ -2310,12 +2323,15 @@ const I18N = {
     mi_24_stunden: "24 hours",
     mi_7_tage: "7 days",
     mi_30_tage: "30 days",
-    mi_verlauf_leer: "The history is just starting. The first line shows up after about half an hour.",
+    mi_verlauf_leer: "Recording has just started. The first point shows up within minutes.",
+    mi_verlauf_nichts: "No share came in during this period.",
+    mi_seit: "Recorded since {zeit}.",
     mi_je_punkt_min: "{n} minutes per point. Zero means no share came in.",
     mi_je_punkt_std: "Each point is the average of {n} hours.",
     mi_je_punkt_eine: "Each point is the average of one hour.",
     mi_verlauf_bild: "Hash rate history: latest {zuletzt}, highest {hoch}, lowest {tief}.",
     mi_punkt: "{zeit}: {leistung}",
+    mi_punkt_jetzt: "Now: {leistung}",
     mi_k_stunde: "Last hour",
     mi_k_tag: "24 h average",
     mi_k_angenommen: "Shares 24 h",
@@ -4244,6 +4260,7 @@ async function zeigeUebersicht() {
   }
   UEBERSICHT_GESEHEN = true;
   zeigeTunzeile(d.naechster_schritt);
+  zeichneMiningKurz(d.mining);
 
   const k = d.knoten;             // null, solange bitcoind nicht antworte
 
@@ -12998,18 +13015,48 @@ function miFeld(feld, wert) {
   $(feld).value = wert;
 }
 
-// Was oben steht, und was dazu zu sagen ist: [Licht, Zeile, Erklaerung].
-function miLage(d) {
-  const lagen = {
+// Was dem Pool fehlt: [Licht, Zeile, Erklaerung] -- oder nichts.
+function miStoerung(zustand) {
+  return {
     ohne_adresse: ["warnt", "mi_l_ohne_adresse", "mi_p_ohne_adresse"],
     keine_auskunft: ["wartet", "mi_l_startet", "mi_p_keine_auskunft"],
     erstsync: ["wartet", "mi_l_erstsync", "mi_p_erstsync"],
     core_weg: ["wartet", "mi_l_core", "mi_p_core_weg"],
     core_abbild_alt: ["warnt", "mi_l_core", "mi_p_core_abbild_alt"],
     nicht_bereit: ["wartet", "mi_l_startet", "mi_p_nicht_bereit"],
-  };
+  }[zustand] || [];
+}
+
+// Dasselbe in einer Zeile, fuer die Uebersicht.
+function miKurz(m) {
+  const [licht, zeile_] = miStoerung(m.zustand);
+  if (licht) {
+    return { licht, titel: t("d_mining"), wer: t(zeile_), leistung: "" };
+  }
+  const wer = m.geraete ? t("d_mining_miner", {
+    aktiv: zahl(m.aktiv), alle: zahl(m.geraete) }) : t("d_mining_keiner");
+  if (!m.aktiv) {
+    return { licht: "", titel: t("d_mining_bereit"), wer, leistung: "" };
+  }
+  return { licht: "an", titel: t("d_mining_laeuft"), wer,
+           leistung: m.jetzt === null ? t("mi_wird_gemessen")
+             : miLeistung(m.jetzt) };
+}
+
+function zeichneMiningKurz(m) {
+  $("#d-mining").classList.toggle("hidden", !m);
+  if (!m) return;
+  const { licht, titel, wer, leistung } = miKurz(m);
+  $("#d-mining-licht").className = "mi-licht " + licht;
+  $("#d-mining-titel").textContent = titel;
+  $("#d-mining-wer").textContent = wer;
+  $("#d-mining-leistung").textContent = leistung;
+}
+
+// Was oben steht, und was dazu zu sagen ist: [Licht, Zeile, Erklaerung].
+function miLage(d) {
   const dienst = d.dienst || {};
-  const [licht, zeile_, problem] = lagen[d.zustand] || [];
+  const [licht, zeile_, problem] = miStoerung(d.zustand);
   if (licht) {
     return [licht, t(zeile_), t(problem, {
       meldung: dienst.meldung || dienst.grund || "—" })];
@@ -13247,6 +13294,8 @@ const MI_VERLAUF_MS = 60000;
 // zu erkennen ist, dass sich nichts geaendert hat.
 let MI_BILD = null;
 const MI_HOEHE = 220;
+// So lange darf der erste Punkt auf sich warten lassen.
+const MI_ANLAUF_S = 1200;
 const MI_RAND = { oben: 24, unten: 26, links: 44, rechts: 10 };
 
 async function miVerlaufLaden(sofort) {
@@ -13255,7 +13304,8 @@ async function miVerlaufLaden(sofort) {
   if (!sofort && alt && Date.now() - alt.zeit < MI_VERLAUF_MS) return;
   try {
     const d = await api(`/mining/verlauf?stunden=${stunden}`);
-    MI_VERLAEUFE[stunden] = { zeit: Date.now(), verlauf: d.verlauf };
+    MI_VERLAEUFE[stunden] = { zeit: Date.now(), seit: d.seit,
+                              verlauf: d.verlauf };
   } catch (e) {
     if (!(e && e.abgemeldet)) log_fehler("Mining", e);
     return;
@@ -13263,38 +13313,68 @@ async function miVerlaufLaden(sofort) {
   if (stunden === MI_STUNDEN) zeichneMiVerlauf();
 }
 
-function miPunkte(v, stunden) {
-  const ende = v.ab + v.werte.length * v.schritt;
-  return { ab: ende - stunden * 3600, ende,
-    punkte: v.werte.map((wert, i) => ({ von: v.ab + i * v.schritt,
-      bis: v.ab + (i + 1) * v.schritt, wert })) };
+// Solange die Aufzeichnung jung ist, zeigt die Achse nur sie: auf den ganzen
+// Zeitraum gestreckt waere der Anfang ein Strich am rechten Rand. Sie waechst
+// mit, bis der Zeitraum voll ist.
+function miFenster(anfang, ende, stunden) {
+  const ganz = stunden * 3600;
+  const da = anfang === null ? 0 : ende - anfang;
+  return { ab: ende - Math.min(ganz, Math.max(ganz / 24, da)), ende };
 }
 
-// Volle Stunden oder Tage nach der Uhr dessen, der hinsieht.
-function miZeitmarken(ab, ende, stunden, breite) {
+function miPunkte(v, seit) {
+  if (!v) return [];
+  return v.werte.map((wert, i) => {
+    const von = v.ab + i * v.schritt, bis = von + v.schritt;
+    // Der aelteste Schritt zaehlt erst ab dem ersten Miner.
+    return { von: i === 0 && seit > von && seit < bis ? seit : von, bis, wert };
+  });
+}
+
+// Am Ende der Tageskurve steht die Zahl von oben. In der Woche und im Monat
+// nicht: dort ist ein Punkt das Mittel von Stunden, nicht von zehn Minuten.
+function miJetztPunkt() {
+  const wert = MI_DATEN && MI_DATEN.pool ? MI_DATEN.pool.jetzt : null;
+  if (MI_STUNDEN !== 24 || wert === null) return [];
+  return [{ von: MI_DATEN.jetzt, bis: MI_DATEN.jetzt, wert, jetzt: true }];
+}
+
+// Volle Viertelstunden, Stunden oder Tage nach der Uhr dessen, der hinsieht.
+function miZeitmarken(ab, ende, breite) {
   const eng = breite < 560;
+  const stunden = (ende - ab) / 3600;
   const marken = [];
+  // Alle wie viel Minuten: auf dem Handy halb so dicht.
+  const [, weit] = [[1.5, 15], [3, 30], [6, 60], [12, 120], [24, 180],
+    [48, 360]].find(([bis]) => stunden <= bis) || [0, 1440];
+  const alle = weit < 1440 && eng ? weit * 2 : weit;
   // "18:00", aber "6 PM": drei "06:00 PM" laufen auf dem Handy ineinander.
   const form = LANG === "de" ? { hour: "2-digit", minute: "2-digit" }
-    : { hour: "numeric" };
+    : alle < 60 ? { hour: "numeric", minute: "2-digit" } : { hour: "numeric" };
   const d = new Date(ab * 1000);
   d.setMinutes(0, 0, 0);
-  for (let ms = d.getTime(); ms <= ende * 1000; ms += 3600000) {
+  const schritt = Math.min(alle, 60) * 60000;
+  for (let ms = d.getTime(); ms <= ende * 1000; ms += schritt) {
     const uhr = new Date(ms);
     if (ms < ab * 1000) continue;
-    if (stunden > 24 ? uhr.getHours() : uhr.getHours() % (eng ? 6 : 3)) continue;
+    if ((uhr.getHours() * 60 + uhr.getMinutes()) % alle) continue;
+    // Ueber einen Tag hinaus kaeme jede Uhrzeit zweimal vor: um Mitternacht
+    // steht dort deshalb der Tag.
+    const tag = stunden > 48 || (stunden > 24 && !uhr.getHours());
     marken.push({ zeit: ms / 1000, text: stunden > 168
       ? uhr.toLocaleDateString(miOrt(), { day: "numeric", month: "short" })
-      : stunden > 24 ? uhr.toLocaleDateString(miOrt(), { weekday: "short" })
+      : tag ? uhr.toLocaleDateString(miOrt(), { weekday: "short" })
         : uhr.toLocaleTimeString(miOrt(), form) });
   }
-  // Dreissig Tage passen nicht nebeneinander: jeder fuenfte, auf dem Handy
-  // jeder zehnte.
-  const jeder = stunden > 168 ? (eng ? 10 : 5) : 1;
+  // Dreissig Tage passen nicht nebeneinander: hoechstens sechs, auf dem Handy
+  // drei.
+  const jeder = stunden > 168
+    ? Math.ceil(Math.floor(stunden / 24) / (eng ? 3 : 6)) : 1;
   return marken.filter((_, i) => i % jeder === Math.floor(jeder / 2));
 }
 
 function miPunktText(p) {
+  if (p.jetzt) return t("mi_punkt_jetzt", { leistung: miLeistung(p.wert) });
   const von = new Date(p.von * 1000).toLocaleString(miOrt(), {
     weekday: "short", day: "numeric", month: "short", hour: "2-digit",
     minute: "2-digit" });
@@ -13313,7 +13393,12 @@ function miAblesenAus() {
   if (!MI_BILD) return;
   MI_BILD.index = -1;
   if (MI_BILD.kreuz) MI_BILD.kreuz.setAttribute("visibility", "hidden");
-  $("#mi-ablesen").textContent = MI_BILD.ruhetext;
+  // Nur bei einer Aenderung: sonst liest ein Bildschirmleser die Zeile mit
+  // jedem neuen Bild vor.
+  const zeile_ = $("#mi-ablesen");
+  if (zeile_.textContent !== MI_BILD.ruhetext) {
+    zeile_.textContent = MI_BILD.ruhetext;
+  }
 }
 
 function miAblesen(stelle) {
@@ -13350,6 +13435,84 @@ function miTaste(ereignis) {
   miAblesen(ziel);
 }
 
+// Was unter dem Bild steht, solange niemand abliest.
+function miVerlaufText(geholt, punkte, ende) {
+  const { seit, verlauf } = geholt;
+  const alter = seit === null ? 0 : ende - seit;
+  if (!punkte.length) {
+    return t(alter > MI_ANLAUF_S ? "mi_verlauf_nichts" : "mi_verlauf_leer");
+  }
+  const teile = verlauf ? [miRuhetext(verlauf.schritt)] : [];
+  if (seit !== null && alter < MI_STUNDEN * 3600) {
+    teile.push(t("mi_seit", { zeit: new Date(seit * 1000).toLocaleString(
+      miOrt(), { day: "numeric", month: "short", hour: "2-digit",
+                 minute: "2-digit" }) }));
+  }
+  return teile.join(" ");
+}
+
+// Raster und Beschriftung. Ohne einen Wert bleiben die Hoehen ohne Zahl: eine
+// Leistung, die niemand gemessen hat, gehoert nicht an die Achse.
+function miAchsen(svg, flaeche, fenster, spitze) {
+  const { x0, x1, y0, y1 } = flaeche;
+  const beschrifte = (text, merkmale) => {
+    const el = kursEl("text", { ...merkmale, class: "kurs-achse" });
+    el.textContent = text;
+    svg.append(el);
+  };
+  const stufe = spitze === null ? 1 : kursStufe(spitze || 1);
+  // Bis zur naechsten vollen Stufe, sonst klebt die Kurve oben am Rand.
+  const stufen = spitze === null ? 3
+    : Math.ceil((spitze || 1) / stufe - 1e-9);
+  const hoch = stufe * stufen;
+  const y = (wert) => y1 - wert / hoch * (y1 - y0);
+  // Die Einheit steht einmal ueber der Achse, daneben nur die Zahlen.
+  const { teiler, einheit } = miStufe(hoch);
+  if (spitze !== null) {
+    beschrifte(einheit, { x: x0 - 8, y: 10, "text-anchor": "end" });
+  }
+  for (let i = 0; i <= stufen; i += 1) {
+    const hier = y(i * stufe);
+    svg.append(kursEl("line", { x1: x0, x2: x1, y1: hier, y2: hier,
+                                class: "kurs-raster" }));
+    if (spitze === null) continue;
+    beschrifte(miStellen(i * stufe / teiler, 3),
+      { x: x0 - 8, y: hier + 3.5, "text-anchor": "end" });
+  }
+  for (const marke of miZeitmarken(fenster.ab, fenster.ende, flaeche.breite)) {
+    const px = flaeche.xZeit(marke.zeit);
+    if (px < x0 + 14 || px > x1 - 14) continue;
+    beschrifte(marke.text, { x: px, y: MI_HOEHE - 8, "text-anchor": "middle" });
+  }
+  return y;
+}
+
+// Die Kurve, ihr Ende und das Fadenkreuz. Gibt das Fadenkreuz zurueck.
+function miKurve(svg, flaeche, punkte, x, y) {
+  const { y0, y1 } = flaeche;
+  const letzter = punkte[punkte.length - 1];
+  if (!letzter) return null;
+  if (punkte.length > 1) {
+    const linie = punkte.map(
+      (p) => `${x(p).toFixed(1)},${y(p.wert).toFixed(1)}`).join(" L");
+    svg.append(kursEl("path", { class: "mi-flaeche",
+      d: `M${x(punkte[0]).toFixed(1)},${y1} L${linie} `
+         + `L${x(letzter).toFixed(1)},${y1} Z` }));
+    svg.append(kursEl("path", { d: `M${linie}`, class: "mi-linie" }));
+  }
+  // Ein einzelner Punkt ergibt keine Linie, und "jetzt" soll man finden.
+  if (letzter.jetzt || punkte.length === 1) {
+    svg.append(kursEl("circle", { cx: x(letzter).toFixed(1),
+      cy: y(letzter.wert).toFixed(1), r: 4.5, class: "mi-punkt" }));
+  }
+  const kreuz = kursEl("g", { visibility: "hidden" });
+  kreuz.append(kursEl("line", { x1: 0, x2: 0, y1: y0, y2: y1,
+                                class: "kurs-kreuz-strich" }));
+  kreuz.append(kursEl("circle", { cx: 0, cy: y1, r: 4.5, class: "mi-punkt" }));
+  svg.append(kreuz);
+  return kreuz;
+}
+
 function zeichneMiVerlauf() {
   $$("#mi-zeitraum button").forEach((b) => {
     const an = Number(b.dataset.stunden) === MI_STUNDEN;
@@ -13360,88 +13523,65 @@ function zeichneMiVerlauf() {
   // bleibt das Bild, wie es war.
   const geholt = MI_VERLAEUFE[MI_STUNDEN];
   if (!geholt) return;
-  const v = geholt.verlauf;
+  const { seit, verlauf: v } = geholt;
   const kasten = $("#mi-verlauf");
   // Die Breite messen und daraus zeichnen, eins zu eins -- eine gestreckte
   // viewBox streckt die Schrift mit. Unsichtbar: spaeter noch einmal.
   const B = Math.round(kasten.clientWidth);
   if (!B) return;
-  // Meist kommt derselbe Stand. Neu gezeichnet wird nur, was sich geaendert
-  // hat -- sonst verschwaende das Fadenkreuz unter dem Finger.
+  // Neu gezeichnet wird nur, was sich geaendert hat -- sonst verschwaende das
+  // Fadenkreuz unter dem Finger. Wer gerade abliest, dem aendert auch ein
+  // neues "jetzt" das Bild nicht.
+  const live = miJetztPunkt();
   const kennung = JSON.stringify([v && v.ab, v && v.werte.length,
-    v && v.werte[v.werte.length - 1], MI_STUNDEN, LANG, B]);
+    v && v.werte[v.werte.length - 1], seit, live.length, MI_STUNDEN, LANG, B]);
+  const stand = JSON.stringify(live);
   const vorher = MI_BILD;
-  if (vorher && vorher.kennung === kennung) return;
-  // Alle zehn Minuten kommt ein Punkt dazu. Wer gerade mit den Pfeiltasten
-  // abliest, bleibt im Bild und an seiner Stelle.
+  if (vorher && vorher.kennung === kennung
+      && (vorher.stand === stand || vorher.index >= 0)) return;
+  // Kommt ein Punkt dazu, waehrend jemand mit den Pfeiltasten abliest, bleibt
+  // er im Bild und an seiner Stelle.
   const imBild = Boolean(vorher && vorher.svg
     && document.activeElement === vorher.svg);
   const gelesen = vorher && vorher.index >= 0
-    ? vorher.punkte[vorher.index].von : null;
-  kasten.textContent = "";
-  const { ab, ende, punkte } = v ? miPunkte(v, MI_STUNDEN)
-    : { ab: 0, ende: 0, punkte: [] };
-  if (punkte.length < 2) {
-    MI_BILD = { kennung, punkte: [], kreuz: null, index: -1, ruhetext: "" };
-    $("#mi-ablesen").textContent = "";
-    kasten.append(hinweis(t("mi_verlauf_leer"), ""));
-    return;
-  }
+    ? vorher.punkte[vorher.index] : null;
 
-  const werte = punkte.map((p) => p.wert);
-  const spitze = Math.max(...werte);
-  const hoch = spitze || 1;                // nur Nullen: trotzdem eine Achse
+  const ende = Math.max(v ? v.ab + v.werte.length * v.schritt : 0,
+    MI_DATEN ? MI_DATEN.jetzt : 0) || Date.now() / 1000;
+  const alle = [...miPunkte(v, seit), ...live];
+  const anfang = Math.min(...[seit, alle.length ? alle[0].von : null]
+    .filter((z) => z !== null));
+  const fenster = miFenster(Number.isFinite(anfang) ? anfang : null, ende,
+    MI_STUNDEN);
+  const mitte = (p) => (p.von + p.bis) / 2;
+  const punkte = alle.filter((p) => mitte(p) >= fenster.ab);
+
   const x0 = MI_RAND.links, x1 = B - MI_RAND.rechts;
-  const y0 = MI_RAND.oben, y1 = MI_HOEHE - MI_RAND.unten;
-  const xZeit = (s) => x0 + (s - ab) / (ende - ab) * (x1 - x0);
-  const x = (p) => xZeit((p.von + p.bis) / 2);
-  const y = (w) => y1 - w / hoch * (y1 - y0);
+  const flaeche = { x0, x1, y0: MI_RAND.oben, y1: MI_HOEHE - MI_RAND.unten,
+    breite: B, xZeit: (s) => x0 + (s - fenster.ab)
+      / (fenster.ende - fenster.ab) * (x1 - x0) };
+  const x = (p) => flaeche.xZeit(mitte(p));
+  const werte = punkte.map((p) => p.wert);
+  const spitze = werte.length ? Math.max(...werte) : null;
+  const ruhetext = miVerlaufText(geholt, punkte, ende);
   const svg = kursEl("svg", { viewBox: `0 0 ${B} ${MI_HOEHE}`, width: B,
-    height: MI_HOEHE, role: "img", tabindex: 0, class: "mi-bild",
-    "aria-label": t("mi_verlauf_bild", {
+    height: MI_HOEHE, role: "img", class: "mi-bild",
+    "aria-label": werte.length ? t("mi_verlauf_bild", {
       zuletzt: miLeistung(werte[werte.length - 1]), hoch: miLeistung(spitze),
-      tief: miLeistung(Math.min(...werte)) }) });
-  const beschrifte = (text, merkmale) => {
-    const el = kursEl("text", { ...merkmale, class: "kurs-achse" });
-    el.textContent = text;
-    svg.append(el);
-  };
-
-  // Die Einheit steht einmal ueber der Achse, daneben nur die Zahlen.
-  const { teiler, einheit } = miStufe(hoch);
-  beschrifte(einheit, { x: x0 - 8, y: 10, "text-anchor": "end" });
-  const stufe = kursStufe(hoch);
-  for (let w = 0; w <= hoch * 1.001; w += stufe) {
-    svg.append(kursEl("line", { x1: x0, x2: x1, y1: y(w), y2: y(w),
-                                class: "kurs-raster" }));
-    beschrifte(miStellen(w / teiler, 3),
-      { x: x0 - 8, y: y(w) + 3.5, "text-anchor": "end" });
-  }
-  for (const marke of miZeitmarken(ab, ende, MI_STUNDEN, B)) {
-    const px = xZeit(marke.zeit);
-    if (px < x0 + 14 || px > x1 - 14) continue;
-    beschrifte(marke.text, { x: px, y: MI_HOEHE - 8, "text-anchor": "middle" });
-  }
-
-  const linie = punkte.map((p) => `${x(p).toFixed(1)},${y(p.wert).toFixed(1)}`);
-  svg.append(kursEl("path", { class: "mi-flaeche",
-    d: `M${x(punkte[0]).toFixed(1)},${y1} L${linie.join(" L")} `
-       + `L${x(punkte[punkte.length - 1]).toFixed(1)},${y1} Z` }));
-  svg.append(kursEl("path", { d: `M${linie.join(" L")}`, class: "mi-linie" }));
-  const kreuz = kursEl("g", { visibility: "hidden" });
-  kreuz.append(kursEl("line", { x1: 0, x2: 0, y1: y0, y2: y1,
-                                class: "kurs-kreuz-strich" }));
-  kreuz.append(kursEl("circle", { cx: 0, cy: y1, r: 4.5, class: "mi-punkt" }));
-  svg.append(kreuz);
+      tief: miLeistung(Math.min(...werte)) }) : ruhetext });
+  if (werte.length) svg.setAttribute("tabindex", "0");
+  const y = miAchsen(svg, flaeche, fenster, spitze);
+  const kreuz = miKurve(svg, flaeche, punkte, x, y);
+  kasten.textContent = "";
   kasten.append(svg);
 
-  MI_BILD = { kennung, svg, punkte, x, y, kreuz, index: -1,
-              ruhetext: miRuhetext(v.schritt) };
-  miAblesenAus();
-  if (imBild) svg.focus({ preventScroll: true });
-  const stelle = gelesen === null ? -1
-    : punkte.findIndex((p) => p.von <= gelesen && gelesen < p.bis);
+  MI_BILD = { kennung, stand, svg, punkte, x, y, kreuz, index: -1, ruhetext };
+  const stelle = !gelesen ? -1 : gelesen.jetzt
+    ? punkte.findIndex((p) => p.jetzt)
+    : punkte.findIndex((p) => p.von <= gelesen.von && gelesen.von < p.bis);
+  if (imBild && werte.length) svg.focus({ preventScroll: true });
   if (stelle >= 0) miAblesen(stelle);
+  else miAblesenAus();
 }
 
 /* ── Was man einstellt ─────────────────────────────────────────────────── */
@@ -16638,6 +16778,7 @@ async function start() {
     zeichneMiVerlauf();
     miVerlaufLaden(true);
   });
+  $("#d-mining").addEventListener("click", () => zeigeAnsicht("mining"));
   const miKasten = $("#mi-verlauf");
   miKasten.addEventListener("pointermove", miZeigerBewegt);
   miKasten.addEventListener("pointerdown", miZeigerBewegt);

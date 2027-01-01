@@ -361,6 +361,45 @@ def test_tag_woche_und_monat_sind_ein_schnitt(ablage, stunden, schritt,
     assert set(kurz["werte"]) == {3_000_000}
 
 
+@pytest.mark.parametrize("stunden", [24, 168, 720])
+def test_der_erste_wert_ist_nicht_zu_niedrig(ablage, stunden):
+    """Gesehen am 01.01.2027: Der Miner kam mitten im Abschnitt, geteilt
+    wurde durch volle zehn Minuten -- die Kurve begann mit einem Anlauf, den
+    es nicht gab."""
+    buch = Miningbuch(ablage)
+    buch.nimm(stand(0), START + 110)
+    t = laufe(buch, START + 110, 1100, {"NerdMiner": geraet()})
+    werte = buch.verlauf(t, stunden)["werte"]
+    assert len(werte) == (2 if stunden == 24 else 1)
+    assert werte == [pytest.approx(252e3, rel=0.03)] * len(werte)
+
+
+@pytest.mark.parametrize("stunden", [24, 168, 720])
+def test_ein_kurzer_rest_ist_keine_messung(ablage, stunden):
+    """Zwei Minuten bis zum naechsten Abschnitt sind ein paar Shares: das
+    schwankt zu stark fuer einen Punkt."""
+    buch = Miningbuch(ablage)
+    buch.nimm(stand(0), START + 470)
+    t = laufe(buch, START + 470, 150, {"NerdMiner": geraet()})
+    assert buch.verlauf(t, stunden) is None
+    t = laufe(buch, t, 600, {"NerdMiner": geraet(shares=15)})
+    v = buch.verlauf(t, stunden)
+    assert v["werte"] == [pytest.approx(252e3, rel=0.03)]
+    assert v["ab"] + v["schritt"] == START + 1200
+
+
+def test_seit_wann_aufgezeichnet_wird(ablage):
+    buch = Miningbuch(ablage)
+    assert buch.seit() is None
+    buch.nimm(stand(0), START)
+    t = laufe(buch, START, 600, {"NerdMiner": geraet()})
+    laufe(buch, t, 60, {"NerdMiner": geraet(shares=60),
+                        "Mac": geraet("2/2")})
+    assert buch.seit() == START
+    buch.sichere(t + 60)
+    assert Miningbuch(ablage).seit() == START
+
+
 def test_ohne_datenbank_geht_es_ohne_gedaechtnis(tmp_path):
     """Volle oder kaputte Platte: die Seite zeigt, was gerade laeuft."""
     buch = Miningbuch(store.LeereAblage("voll"))

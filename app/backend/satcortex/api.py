@@ -2314,6 +2314,14 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             return "core_weg" if socket.exists() else "core_abbild_alt"
         return "nicht_bereit"
 
+    def _mining_kurz(lage: Optional[Dict]) -> Optional[Dict[str, Any]]:
+        """Fuer das Feld auf der Uebersicht -- oder None: kein Mining."""
+        if not _mining_an():
+            return None
+        pool = zaehlwerk.uebersicht(time.time())["pool"]
+        return {"zustand": _mining_zustand(lage, zaehlwerk.dienst()),
+                **{k: pool[k] for k in ("aktiv", "geraete", "jetzt")}}
+
     def _mining_netz(lage: Optional[Dict]) -> Dict[str, Any]:
         """Das Netz, gegen das hier gerechnet wird -- alles von dieser Node
         und nur, was ohnehin schon dasteht (kennzahlen_auffrischen)."""
@@ -2404,6 +2412,9 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         if stunden not in miningbuch.ZEITRAEUME:
             raise HTTPException(400, {"meldung": "e_fehler"})
         return {"stunden": stunden,
+                # Damit die Seite "faengt gerade an" von "kam nichts"
+                # unterscheiden kann.
+                "seit": zaehlwerk.seit(),
                 "verlauf": zaehlwerk.verlauf(time.time(), stunden)}
 
     @api.post("/mining", dependencies=geschuetzt)
@@ -8123,6 +8134,12 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             # Eine Fuehrungszeile darf die Uebersicht nie mitreissen.
             log.exception("Naechster Schritt nicht bestimmbar")
             antwort["naechster_schritt"] = None
+        try:
+            antwort["mining"] = _mining_kurz(knoten)
+        except Exception:                                        # nosec B902
+            # Und ein Feld mit drei Zahlen auch nicht.
+            log.exception("Mining fuer die Uebersicht nicht lesbar")
+            antwort["mining"] = None
         return antwort
 
     # Wann der eingetragene Name zuletzt aufloesbar war.

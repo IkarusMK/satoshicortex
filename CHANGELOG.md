@@ -4,6 +4,39 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+The chart on the Mining page is there from the first minute, and the overview
+shows whether you are mining. Nothing to do after the update. The way the images
+are built has changed, so all of them are built anew; each service can restart
+once when you redeploy.
+
+### Added
+
+- **Mining on the overview.** One line below the sync status: whether mining is
+  running, how many miners are active, and the hash rate. A click opens the
+  Mining page. If something is missing, the line says what. It only shows up
+  when mining is switched on.
+
+### Changed: the hash rate chart
+
+- **It is there right away.** After an update, or with a new miner, a sentence
+  stood in its place for up to half an hour and looked as if the chart had been
+  removed. Now the axes are there from the start, and the first point appears
+  as soon as there is a hash rate.
+- **It grows with the recording.** As long as less has been recorded than the
+  chosen period, the axis covers only what is there. Below the chart it says
+  since when.
+- **It reaches up to now.** The dot at the end of the 24-hour curve is the
+  number at the top.
+
+### Fixed
+
+- The first point of the curve was too low. A miner that connects in the middle
+  of a ten-minute step was still divided by the full ten minutes.
+- If no miner had been running for longer than the chosen period, the page said
+  the history was just starting. Now it says that no share came in.
+
 ## [2.0.0] — 2027-01-01
 
 The mining pool speaks Stratum V2, and the Mining page is new from top to

@@ -1438,9 +1438,12 @@ MacBook with M4 at its gentle level.
 
 **The pool.** The hash rate over the last ten minutes, and its history over 24
 hours, 7 days or 30 days. Point at the chart, or select it and use the arrow
-keys, to read a single value. Below it: the last hour, the average over 24
-hours, accepted and rejected shares, the best share, and how many miners are
-active.
+keys, to read a single value. As long as less has been recorded than the chosen
+period, the chart shows only what is there and grows with it. The dot at the end
+of the 24-hour curve is the current hash rate. Below it: the last hour, the
+average over 24 hours, accepted and rejected shares, the best share, and how
+many miners are active. The overview shows the most important of this in one
+line.
 
 **The Bitcoin network,** as your own node sees it: the difficulty, the next
 adjustment, the network's hash rate, the block height, and what the next block
