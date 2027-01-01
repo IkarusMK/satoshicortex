@@ -4,7 +4,7 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [2.1.0] — 2027-01-01
 
 The chart on the Mining page is there from the first minute, and the overview
 shows whether you are mining. Nothing to do after the update. The way the images
