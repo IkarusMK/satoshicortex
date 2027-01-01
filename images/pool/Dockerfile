@@ -78,9 +78,11 @@ RUN case "${TARGETARCH}" in \
 # Programm stecken. MIT und Apache-2.0 verlangen, dass der Text mitgeht.
 RUN cp LICENSE.md LICENSE-MIT LICENSE-APACHE /out/licenses/ \
     && echo "${SV2_APPS_COMMIT}" > /out/licenses/COMMIT \
-    && cp -r /bau/patches /out/licenses/patches \
-    && cd /usr/local/cargo/registry/src/*/ \
-    && find . -mindepth 2 -maxdepth 2 -type f \
+    && cp -r /bau/patches /out/licenses/patches
+# Ein eigener Schritt, damit "cp --parents" kurze Pfade schreibt: darunter
+# liegt je Paketquelle ein Ordner, darin je Paket einer.
+WORKDIR /usr/local/cargo/registry/src
+RUN find . -mindepth 3 -maxdepth 3 -type f \
          \( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'COPYING*' \
             -o -iname 'NOTICE*' -o -iname 'UNLICENSE*' \) \
          -exec cp --parents {} /out/licenses/pakete/ \; \
