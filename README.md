@@ -48,13 +48,12 @@ Two ideas carry the whole project:
 - **Tor bridge** — clearnet stays on, so Tor-only nodes reach the rest
 - **Lightning routing** with public channels, and a **watchtower** that
   protects channels belonging to people you will never meet
-- **Solo mining against your own node** — a NerdMiner or a Bitaxe on your home
+- **Solo mining against your own node, with Stratum V2** — a miner on your home
   network gets its work straight from *your* bitcoind and hands a found block
-  back to it. No pool in between, no fee: the whole reward goes to the address
-  in the miner. One switch under *Mining*, and the page says honestly what the
-  odds are — for a NerdMiner, a lottery ticket. No miner at hand? Our
-  [SatoshiMiner](https://github.com/IkarusMK/SatoshiMiner) lets a MacBook play
-  along while nobody uses it
+  back to it. No pool in between, no fee: the whole reward goes to your own
+  address. The connection is encrypted, and the miner checks that it is talking
+  to your pool. The page shows what a mining pool shows, and says honestly what
+  the odds are: for a small miner, a lottery ticket
 
 **🔭 What only your own node knows**
 - **Your mempool, not "the" mempool** — real policy, so you see the actual
@@ -234,7 +233,7 @@ Two ideas carry the whole project:
                      ▲
                      └── Electrum (LAN · .onion) ◄── BitBoxApp · Trezor Suite
 
- NerdMiner · Bitaxe ── Stratum (LAN, :3335) ──► pool ── RPC/ZMQ ──► bitcoind
+ your miners ── Stratum V2 (LAN, :3335) ──► pool ── IPC socket ──► bitcoind
 ```
 
 **Five containers**: `app`, `bitcoind`, `lnd`, `tor` — and `pool`, which
@@ -242,17 +241,16 @@ stays idle until you switch mining on. That is all — the news feed, the price
 ticker, the map and the analysis all run as background tasks **inside** the
 application, not as extra services.
 
-**Solo mining** runs through `pool`: [public-pool](https://github.com/benjamin-wilson/public-pool),
-a Stratum server, built from a pinned commit with a few corrections of our own
-([images/pool/patches](images/pool/patches)). It takes its block templates
-from your node with an RPC login of its own that may use exactly four
-commands — `getblocktemplate`, `getmininginfo`, `getrpcinfo` and
-`submitblock` — hears about every new block over ZMQ, and hands a found block
-back to your node. No developer fee, nothing reported to anyone else's
-server. Tested end to end in CI: miners speaking Stratum like a NerdMiner and
-like a Bitaxe find blocks on regtest through the real image, a full one
-included, and the whole reward lands at their address — also when the miner
-vanishes at that very moment or `bitcoind` is restarting.
+**Solo mining** runs through `pool`: the pool of the Stratum V2 project,
+[sv2-apps](https://github.com/stratum-mining/sv2-apps), built from a pinned
+commit with a correction of our own ([images/pool/patches](images/pool/patches)).
+It gets its block templates from your node through Bitcoin Core's mining
+interface, a socket in the data folder, and hands a found block back the same
+way. No fee, nothing reported to anyone else's server. Tested end to end in
+CI: a miner speaking Stratum V2 finds blocks on regtest through the real image,
+a full one included, and the whole reward lands at the address from the
+settings — also when the miner vanishes at that very moment or `bitcoind`
+crashes.
 
 Sparrow connects straight to Bitcoin Core (Settings → Server → Bitcoin Core),
 and with `txindex` it gains functions that would otherwise need an Electrum
@@ -339,16 +337,17 @@ you.
        alt="Blocks: pool, message, transactions already seen and dwell time per block">
 </p>
 
-**Solo mining.** One switch, then the values to type into your miner, named
-exactly as the NerdMiner's setup page names them. Then your own pool, under
-a name you choose: the hash rate over the last day or week, every device — and
-the odds, worked out from your own node's difficulty.
+**Solo mining.** One switch and your own address, then the values for your
+miner, each with a copy button. Then your own pool, under a name you choose:
+the hash rate over a day, a week or a month, every miner with its shares, the
+network's difficulty, the blocks found — and the odds, worked out from your own
+node. Your miner has to speak Stratum V2.
 
 <p align="center">
   <img src="assets/screenshots/31-mining.png" width="49%"
-       alt="Mining: the pool's name, the hash rate now and over 24 hours, a chart of its history, and the devices with best and last share">
-  <img src="assets/screenshots/32-mining-week.png" width="49%"
-       alt="Mining: seven days of hash rate, the devices, the chance of a block, and the values for the miner with copy buttons">
+       alt="Mining: the pool's name, the hash rate with a chart of the last 24 hours, shares, the Bitcoin network's difficulty, and every miner on its own line">
+  <img src="assets/screenshots/32-mining-miners.png" width="49%"
+       alt="Mining: the miners, the blocks found with the odds, the values for a miner with copy buttons, and the address for the reward">
 </p>
 
 **The world map.** Where the peers you are talking to actually sit, and where
