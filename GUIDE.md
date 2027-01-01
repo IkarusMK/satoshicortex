@@ -1411,6 +1411,18 @@ server or stratum host, the port from the page, your bitcoin address as the
 user and `x` as the password. Some miners want it in one line:
 `stratum+tcp://192.168.1.20:3335`.
 
+### A MacBook as a miner
+
+[SatoshiMiner](https://github.com/IkarusMK/SatoshiMiner) is our own small menu
+bar app for MacBooks with Apple silicon. It mines while nobody uses the Mac and
+stops as soon as you touch it. Enter the NAS's IP address, the port from the
+page and your bitcoin address. To protect the Mac it only mines on mains power,
+with the battery at 80 % or more, and pauses when the battery gets warm. You
+build it yourself with Xcode; there is no ready-made download.
+
+It is a lottery ticket too: about 136 MH/s at its gentle level on an M4, far
+more than a NerdMiner and far less than a Bitaxe.
+
 ### What the page shows
 
 **The name of your pool** is at the top; *Rename* changes it. Up to 32

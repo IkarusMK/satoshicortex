@@ -52,7 +52,9 @@ Two ideas carry the whole project:
   network gets its work straight from *your* bitcoind and hands a found block
   back to it. No pool in between, no fee: the whole reward goes to the address
   in the miner. One switch under *Mining*, and the page says honestly what the
-  odds are — for a NerdMiner, a lottery ticket
+  odds are — for a NerdMiner, a lottery ticket. No miner at hand? Our
+  [SatoshiMiner](https://github.com/IkarusMK/SatoshiMiner) lets a MacBook play
+  along while nobody uses it
 
 **🔭 What only your own node knows**
 - **Your mempool, not "the" mempool** — real policy, so you see the actual
