@@ -53,7 +53,11 @@ Two ideas carry the whole project:
   back to it. No pool in between, no fee: the whole reward goes to your own
   address. The connection is encrypted, and the miner checks that it is talking
   to your pool. The page shows what a mining pool shows, and says honestly what
-  the odds are: for a small miner, a lottery ticket
+  the odds are: for a small miner, a lottery ticket. Our own two miners speak
+  Stratum V2: [SatoshiNerd](https://github.com/IkarusMK/SatoshiNerd), firmware
+  for the NerdMiner V2, and
+  [SatoshiMiner](https://github.com/IkarusMK/SatoshiMiner), which lets a MacBook
+  play along while nobody uses it
 
 **🔭 What only your own node knows**
 - **Your mempool, not "the" mempool** — real policy, so you see the actual

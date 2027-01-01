@@ -30,6 +30,10 @@ The history of the old pool is not carried over.
 - **The pool is `pool_sv2`** from the Stratum V2 project (sv2-apps 0.10.0), in
   place of public-pool. The connection to the miner is encrypted, and the miner
   recognises your pool by its key.
+- **Two miners of our own speak it:**
+  [SatoshiNerd](https://github.com/IkarusMK/SatoshiNerd) for the NerdMiner V2
+  and [SatoshiMiner](https://github.com/IkarusMK/SatoshiMiner) 1.6 for the
+  MacBook.
 - **Work comes straight from Bitcoin Core** through its mining interface, a
   socket in the data folder. The separate RPC login for mining is gone; what
   that means is in *SECURITY.md*.

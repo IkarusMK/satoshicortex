@@ -1414,6 +1414,26 @@ page shows a warning.
 once, on either page. Use the IP address: a small miner does not always resolve
 names on the home network, and `.local` names not at all.
 
+### Our own miners
+
+Both speak Stratum V2 and were tested with the same pool software that runs
+here. Enter server, port and pool key from the page, or paste the one line.
+Both ask for a bitcoin address: use the one from the Mining page, without a
+name behind it. Before mining, they check that a block would pay that address.
+
+- **[SatoshiNerd](https://github.com/IkarusMK/SatoshiNerd)** is firmware for the
+  NerdMiner V2 (LilyGo T-Display S3). The NerdMiner's original firmware only
+  speaks Stratum V1. On the page it appears as `nerd`.
+- **[SatoshiMiner](https://github.com/IkarusMK/SatoshiMiner)**, from version
+  1.6, is a small menu bar app for MacBooks with Apple silicon. It mines while
+  nobody uses the Mac and stops as soon as you touch it. To protect the Mac it
+  only mines on mains power, with the battery at 80 % or more, and pauses when
+  the battery gets warm. You build it yourself with Xcode; there is no
+  ready-made download. On the page it appears as `macbook`.
+
+Both are lottery tickets: about 0.4 MH/s for the NerdMiner, about 136 MH/s for a
+MacBook with M4 at its gentle level.
+
 ### What the page shows
 
 **The pool.** The hash rate over the last ten minutes, and its history over 24
