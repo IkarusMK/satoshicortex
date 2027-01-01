@@ -299,7 +299,7 @@ jobs:
           mark satcortex-bitcoind '^images/(bitcoind|common)/|^example\.env$'  images/bitcoind/Dockerfile
           mark satcortex-tor      '^images/(tor|common)/'                      images/tor/Dockerfile
           mark satcortex-lnd      '^images/(lnd|common)/|^example\.env$'       images/lnd/Dockerfile
-          # public-pool is pinned to a commit INSIDE the Dockerfile -- a new
+          # The pool is pinned to a commit INSIDE the Dockerfile -- a new
           # commit there is a change under images/pool/.
           mark satcortex-pool     '^images/(pool|common)/'                     images/pool/Dockerfile
           echo "list=[${list%,}]" >> "$GITHUB_OUTPUT"
@@ -449,11 +449,11 @@ jobs:
           esac
 
           # The licence of what is INSIDE. Our own code is Apache-2.0; the
-          # pool image is mostly public-pool, which is GPL-3.0. A blanket
+          # pool image is mostly sv2-apps, which is MIT or Apache-2.0. A blanket
           # Apache-2.0 here would override the Dockerfile's own label and
           # state something false about someone else's work.
           case "$NAME" in
-            satcortex-pool) echo "licenses=GPL-3.0-only AND Apache-2.0" >> "$GITHUB_OUTPUT" ;;
+            satcortex-pool) echo "licenses=(MIT OR Apache-2.0) AND Apache-2.0" >> "$GITHUB_OUTPUT" ;;
             *)              echo "licenses=Apache-2.0"                  >> "$GITHUB_OUTPUT" ;;
           esac
 

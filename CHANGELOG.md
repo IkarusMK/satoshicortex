@@ -4,6 +4,62 @@ All notable changes to SatoshiCortex. Format loosely after
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning after
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+The mining pool speaks Stratum V2, and the Mining page is new from top to
+bottom. **Your miner needs firmware that speaks Stratum V2.** A miner that only
+speaks V1 gets no work after this update; if yours cannot do V2 yet, stay on
+1.12.0. That is why the version jumps to 2. If you do not mine, there is
+nothing to do.
+
+### After the update
+
+1. Take the new `docker-compose.yml` and redeploy, or run `docker compose pull`
+   before `docker compose up -d`. `bitcoind` has to be updated too, even if its
+   version number stays the same: the pool needs a part of Bitcoin Core that the
+   image did not contain before. It restarts once.
+2. Enter your Bitcoin address for the reward on the Mining page. Until now it
+   was in each miner. Without it the pool takes no miner.
+3. Put the new values from the page into each miner: server, port and the key
+   of your pool. The port is still 3335.
+
+The history of the old pool is not carried over.
+
+### Changed: Stratum V2 instead of V1
+
+- **The pool is `pool_sv2`** from the Stratum V2 project (sv2-apps 0.10.0), in
+  place of public-pool. The connection to the miner is encrypted, and the miner
+  recognises your pool by its key.
+- **Work comes straight from Bitcoin Core** through its mining interface, a
+  socket in the data folder. The separate RPC login for mining is gone; what
+  that means is in *SECURITY.md*.
+
+### Added: a pool page worth the name
+
+- **The pool at a glance:** hash rate with its history over 24 hours, 7 or 30
+  days, accepted and rejected shares, the best share, active miners.
+- **The Bitcoin network:** difficulty, next adjustment, the network's hash
+  rate, height, and what the next block would pay.
+- **Every miner on its own line,** with the reason if shares are rejected.
+- **Blocks found,** from "being submitted" to "spendable".
+- **A warning if the address in a miner has a typo.** The pool takes such a
+  miner without a word, and its finds go to the address from the settings.
+
+### Changed: redeploying fetches a rebuilt `bitcoind`
+
+The image carries Bitcoin Core's version number, so a rebuilt one has the same
+name as before, and redeploying kept the old one. The service now has
+`pull_policy: always`, like the application, Tor and the pool. `bitcoind` only
+restarts if the image really changed.
+
+### Fixed: a found block survives a crash of Bitcoin Core
+
+pool_sv2 writes a found block to disk only after Bitcoin Core has accepted it.
+If Core crashed at that moment, the block was gone although the miner had been
+told "accepted". Our image corrects that (`images/pool/patches`): the block is
+on disk as soon as the pool has it, and the application hands it in until your
+node has taken it.
+
 ## [1.12.0] — 2026-12-31
 
 The Mining page shows the right hash rate, and looks like the page of a mining

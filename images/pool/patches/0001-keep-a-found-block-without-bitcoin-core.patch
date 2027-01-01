@@ -1,0 +1,2069 @@
+Keep a found block even if Bitcoin Core goes away at that very moment
+
+The pool writes a solved block to <datadir>/solutions only after Bitcoin Core
+has accepted it, and asks Bitcoin Core for the block's transactions to do so.
+If the node crashes, restarts or hangs just then, the miner has already been
+told "accepted", but the block is neither in the chain nor on disk. It is gone.
+
+Measured on 2027-01-01 with sv2-apps 0.10.0 and Bitcoin Core 32.1: freeze the
+node, hand in a solution, kill the node. The block is lost every time. Killing
+the node within a few milliseconds of the solution lost one of eleven blocks
+the miner had been told were accepted; with this patch none of eighteen.
+
+What changes, for all three versions of the Bitcoin Core interface:
+
+- The full block comes with every template, so a solution can be put together
+  without asking the node for anything. This costs memory: at most one block
+  (4 MB) per template the pool retains, 17 of them by default.
+- A solution is written to disk as soon as the pool takes it up, on a thread of
+  its own. Submitting it neither waits for the disk nor depends on it.
+- The file gets its final name only once it is complete and synced.
+- Solutions still in the queue when the connection ends are written as well,
+  for up to one second.
+
+A block Bitcoin Core rejects therefore stays on disk, too. SatoshiCortex looks
+at every file there and submits what the node does not know
+(app/backend/satcortex/miningfunde.py).
+
+Against stratum-mining/sv2-apps e7f6e52c56c96d62fa1a6be75800e3db23ed53cb.
+
+diff --git a/bitcoin-core-sv2/src/unix_capnp/mod.rs b/bitcoin-core-sv2/src/unix_capnp/mod.rs
+index 3a794ca..f5504dc 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/mod.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/mod.rs
+@@ -94,6 +94,12 @@ const WAIT_NEXT_TIMEOUT_MS: f64 = 10_000.0;
+ /// has stopped answering cannot hold shutdown either.
+ const INTERRUPT_REPLY_TIMEOUT_MS: u64 = 1_000;
+ 
++/// How long a connection that ends still takes solutions, to write them to disk.
++///
++/// A downstream can hand over a solution just as Bitcoin Core goes away. The wait is over sooner
++/// when the other end closes the channel, which is what a pool does once it stops its run.
++const LATE_SOLUTIONS_GRACE_MS: u64 = 1_000;
++
+ /// Logs the effective uid of the process serving a connected Bitcoin Core IPC socket.
+ ///
+ /// The IPC transport carries no authentication of its own: whatever process owns the socket at
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/handlers.rs b/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/handlers.rs
+index aab23c2..f6a39f8 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/handlers.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/handlers.rs
+@@ -129,6 +129,30 @@ impl BitcoinCoreSv2TDP {
+         Ok(())
+     }
+ 
++    /// Writes the block of a solution to the `solutions` directory next to the IPC socket.
++    ///
++    /// It does so whatever becomes of the solution at Bitcoin Core, which may be gone by the time
++    /// it is submitted. A solution that cannot be written is logged and never held back.
++    pub(crate) fn archive_solution(&self, submit_solution: &SubmitSolutionOwned) {
++        let Some(template_data) = self.template_data_for(submit_solution.template_id) else {
++            error!(
++                "Not archiving solution: no template with id {}",
++                submit_solution.template_id
++            );
++            return;
++        };
++
++        let solutions_dir = self
++            .unix_socket_path
++            .parent()
++            .expect("unix_socket_path must have a parent")
++            .join("solutions");
++
++        if let Err(e) = template_data.archive_solution(submit_solution, solutions_dir) {
++            error!("Not archiving solution: {e}");
++        }
++    }
++
+     pub(crate) async fn handle_submit_solution(
+         &self,
+         submit_solution: SubmitSolutionOwned,
+@@ -157,24 +181,9 @@ impl BitcoinCoreSv2TDP {
+         };
+         debug!("Found template data for solution submission");
+ 
+-        let solution_block_dir = self
+-            .unix_socket_path
+-            .parent()
+-            .expect("unix_socket_path must have a parent");
+-
+-        // Archiving creates this directory itself, after Bitcoin Core accepts the block, so a
+-        // directory that cannot be created never holds back a solution.
+-        let solutions_dir = solution_block_dir.join("solutions");
+-
+         debug!("Submitting solution to Bitcoin Core");
+         match template_data
+-            .submit_solution(
+-                submit_solution,
+-                self.thread_ipc_client.clone(),
+-                self.thread_map.clone(),
+-                &solutions_dir,
+-                self.global_cancellation_token.clone(),
+-            )
++            .submit_solution(submit_solution, self.thread_ipc_client.clone())
+             .await
+         {
+             Ok(_) => {
+@@ -201,7 +210,7 @@ mod tests {
+     use std::{
+         cell::{Cell, RefCell},
+         collections::HashMap,
+-        future::{Future, ready},
++        future::{Future, pending, ready},
+         path::{Path, PathBuf},
+         rc::Rc,
+         sync::atomic::AtomicU64,
+@@ -219,14 +228,14 @@ mod tests {
+ 
+     const TEMPLATE_ID: u64 = 1;
+ 
+-    // Stands in for the block template Bitcoin Core hands out: it accepts every solution, counts
+-    // them, and serves `block` when asked for the template's block.
+-    struct AcceptingTemplate {
++    // Stands in for the block template Bitcoin Core hands out: it accepts every solution and counts
++    // them, or does not answer at all if it `hangs`.
++    struct Template {
+         submitted: Rc<Cell<usize>>,
+-        block: Vec<u8>,
++        hangs: bool,
+     }
+ 
+-    impl block_template::Server for AcceptingTemplate {
++    impl block_template::Server for Template {
+         fn submit_solution(
+             self: capnp::capability::Rc<Self>,
+             _: block_template::SubmitSolutionParams,
+@@ -234,16 +243,13 @@ mod tests {
+         ) -> impl Future<Output = Result<(), capnp::Error>> + 'static {
+             self.submitted.set(self.submitted.get() + 1);
+             results.get().set_result(true);
+-            ready(Ok(()))
+-        }
+-
+-        fn get_block(
+-            self: capnp::capability::Rc<Self>,
+-            _: block_template::GetBlockParams,
+-            mut results: block_template::GetBlockResults,
+-        ) -> impl Future<Output = Result<(), capnp::Error>> + 'static {
+-            results.get().set_result(&self.block);
+-            ready(Ok(()))
++            let hangs = self.hangs;
++            async move {
++                if hangs {
++                    pending::<()>().await;
++                }
++                Ok(())
++            }
+         }
+     }
+ 
+@@ -313,6 +319,30 @@ mod tests {
+         fn solutions(&self) -> PathBuf {
+             self.0.join("solutions")
+         }
++
++        // Waits until the solutions directory holds the block of `solution()`, and nothing else.
++        async fn holds_the_block(&self) -> bool {
++            let block = solved_block();
++            let expected = vec![(format!("{}.dat", block.block_hash()), serialize(&block))];
++            for _ in 0..200 {
++                let found = std::fs::read_dir(self.solutions())
++                    .into_iter()
++                    .flatten()
++                    .map(|entry| entry.unwrap())
++                    .map(|entry| {
++                        (
++                            entry.file_name().into_string().unwrap(),
++                            std::fs::read(entry.path()).unwrap_or_default(),
++                        )
++                    })
++                    .collect::<Vec<_>>();
++                if found == expected {
++                    return true;
++                }
++                tokio::time::sleep(Duration::from_millis(10)).await;
++            }
++            false
++        }
+     }
+ 
+     impl Drop for SocketDir {
+@@ -321,24 +351,60 @@ mod tests {
+         }
+     }
+ 
++    // The transaction of the template besides the coinbase.
++    fn other_tx() -> Transaction {
++        Transaction {
++            lock_time: LockTime::from_consensus(1),
++            ..coinbase_tx()
++        }
++    }
++
++    // What `solution()` makes of the template: other outputs in the coinbase, and with them another
++    // merkle root, in front of the transactions the template came with.
++    fn solved_block() -> Block {
++        let txdata = vec![solution_coinbase_tx(), other_tx()];
++        let mut block = Block {
++            header: header(),
++            txdata,
++        };
++        block.header.merkle_root = block.compute_merkle_root().unwrap();
++        block.header.nonce = SOLUTION_NONCE;
++        block
++    }
++
++    fn solution_coinbase_tx() -> Transaction {
++        let mut transaction = coinbase_tx();
++        transaction.output[0].value = Amount::from_sat(312_500_000);
++        transaction
++    }
++
+     fn tdp(socket_dir: &Path, submitted: Rc<Cell<usize>>) -> BitcoinCoreSv2TDP {
++        tdp_with(socket_dir, submitted, false).0
++    }
++
++    fn tdp_with(
++        socket_dir: &Path,
++        submitted: Rc<Cell<usize>>,
++        hangs: bool,
++    ) -> (
++        BitcoinCoreSv2TDP,
++        async_channel::Sender<TemplateDistributionOwned>,
++    ) {
+         let block = Block {
+             header: header(),
+-            txdata: vec![coinbase_tx()],
++            txdata: vec![coinbase_tx(), other_tx()],
+         };
+         let template = TemplateData::new(
+             TEMPLATE_ID,
+             header(),
+             coinbase_tx(),
+-            vec![],
+-            capnp_rpc::new_client(AcceptingTemplate {
+-                submitted,
+-                block: serialize(&block),
+-            }),
++            vec![other_tx().compute_txid().to_byte_array().to_vec()],
++            serialize(&block),
++            capnp_rpc::new_client(Template { submitted, hangs }),
+         );
+-        let (_incoming_sender, incoming_messages) = async_channel::unbounded();
++        let (incoming_sender, incoming_messages) = async_channel::unbounded();
+         let (outgoing_messages, _outgoing_receiver) = async_channel::unbounded();
+-        BitcoinCoreSv2TDP {
++        let tdp = BitcoinCoreSv2TDP {
+             fee_threshold: 0,
+             min_interval: 0,
+             thread_map: capnp_rpc::new_client(Threads),
+@@ -357,7 +423,8 @@ mod tests {
+             template_ipc_client_cancellation_token: CancellationToken::new(),
+             last_sent_template_instant: None,
+             unix_socket_path: socket_dir.join("node.sock"),
+-        }
++        };
++        (tdp, incoming_sender)
+     }
+ 
+     fn solution() -> SubmitSolutionOwned {
+@@ -366,7 +433,7 @@ mod tests {
+             version: header().version.to_consensus() as u32,
+             ntime: header().time,
+             nonce: SOLUTION_NONCE,
+-            coinbase_tx: serialize(&coinbase_tx()).try_into().unwrap(),
++            coinbase_tx: serialize(&solution_coinbase_tx()).try_into().unwrap(),
+         }
+     }
+ 
+@@ -376,6 +443,7 @@ mod tests {
+         let tdp = tdp(socket_dir, submitted.clone());
+         tokio::task::LocalSet::new()
+             .run_until(async {
++                tdp.archive_solution(&solution());
+                 tdp.handle_submit_solution(solution())
+                     .await
+                     .expect("the solution must be submitted");
+@@ -410,32 +478,66 @@ mod tests {
+     }
+ 
+     #[tokio::test]
+-    async fn accepted_solution_is_archived_in_a_created_solutions_dir() {
+-        let socket_dir = SocketDir::new("archive");
++    async fn solution_is_archived_while_bitcoin_core_does_not_answer() {
++        let socket_dir = SocketDir::new("hanging");
+         let submitted = Rc::new(Cell::new(0));
+-        let tdp = tdp(&socket_dir.0, submitted.clone());
+-
+-        let mut solved = header();
+-        solved.merkle_root = coinbase_tx().compute_txid().into();
+-        solved.nonce = SOLUTION_NONCE;
+-        let archived = socket_dir
+-            .solutions()
+-            .join(format!("{}.dat", solved.block_hash()));
++        let (tdp, incoming_sender) = tdp_with(&socket_dir.0, submitted.clone(), true);
+ 
+         tokio::task::LocalSet::new()
+             .run_until(async {
+-                tdp.handle_submit_solution(solution()).await.unwrap();
+-                // archiving runs in a task of its own once Bitcoin Core accepts the solution
+-                for _ in 0..100 {
+-                    if archived.exists() {
+-                        break;
+-                    }
+-                    tokio::time::sleep(Duration::from_millis(10)).await;
+-                }
++                tdp.monitor_incoming_messages();
++                incoming_sender
++                    .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                    .await
++                    .unwrap();
++                assert!(socket_dir.holds_the_block().await);
+             })
+             .await;
+ 
++        // it was submitted all the same
+         assert_eq!(submitted.get(), 1);
+-        assert!(archived.is_file(), "{} was not written", archived.display());
++    }
++
++    #[tokio::test]
++    async fn solution_taken_up_after_the_cancellation_is_archived() {
++        // `select!` picks at random between the cancellation and the solution, and either way has
++        // to end with the block on disk.
++        for attempt in 0..16 {
++            let socket_dir = SocketDir::new(&format!("cancelled-{attempt}"));
++            let (tdp, incoming_sender) = tdp_with(&socket_dir.0, Rc::new(Cell::new(0)), true);
++            incoming_sender
++                .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                .await
++                .unwrap();
++            incoming_sender.close();
++            tdp.global_cancellation_token.cancel();
++
++            tokio::task::LocalSet::new()
++                .run_until(async {
++                    tdp.monitor_incoming_messages();
++                    tokio::task::yield_now().await;
++                    tdp.archive_late_solutions().await;
++                    assert!(socket_dir.holds_the_block().await);
++                })
++                .await;
++        }
++    }
++
++    #[tokio::test]
++    async fn solution_arriving_while_the_connection_ends_is_archived() {
++        let socket_dir = SocketDir::new("late");
++        let (tdp, incoming_sender) = tdp_with(&socket_dir.0, Rc::new(Cell::new(0)), true);
++
++        let hand_over = async {
++            tokio::time::sleep(Duration::from_millis(100)).await;
++            incoming_sender
++                .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                .await
++                .unwrap();
++            incoming_sender.close();
++        };
++        tokio::join!(tdp.archive_late_solutions(), hand_over);
++
++        assert!(socket_dir.holds_the_block().await);
+     }
+ }
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/mod.rs b/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/mod.rs
+index 366cfc4..1bf7bce 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/mod.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/mod.rs
+@@ -3,8 +3,9 @@
+ 
+ use crate::unix_capnp::{
+     DEFAULT_MAX_SAME_TIP_TEMPLATES, FIXED_BLOCK_RESERVED_WEIGHT, INTERRUPT_REPLY_TIMEOUT_MS,
+-    MIN_BLOCK_RESERVED_WEIGHT, SAME_TIP_TEMPLATES_WARN_THRESHOLD, STALE_TEMPLATE_GRACE_PERIOD_SECS,
+-    WEIGHT_FACTOR, v30x::template_distribution_protocol::template_data::TemplateData,
++    LATE_SOLUTIONS_GRACE_MS, MIN_BLOCK_RESERVED_WEIGHT, SAME_TIP_TEMPLATES_WARN_THRESHOLD,
++    STALE_TEMPLATE_GRACE_PERIOD_SECS, WEIGHT_FACTOR,
++    v30x::template_distribution_protocol::template_data::TemplateData,
+ };
+ use async_channel::{Receiver, Sender};
+ use bitcoin_capnp_types::{
+@@ -353,9 +354,27 @@ impl BitcoinCoreSv2TDP {
+             }
+         }
+ 
++        self.archive_late_solutions().await;
++
+         debug!("run() exiting");
+     }
+ 
++    // Writes the solutions to disk that are still on their way when the connection ends.
++    //
++    // Bitcoin Core is not there to take them any more, but each one is a block, and whoever
++    // watches the directory can submit it once the node is back.
++    pub(crate) async fn archive_late_solutions(&self) {
++        let deadline = tokio::time::Instant::now() + Duration::from_millis(LATE_SOLUTIONS_GRACE_MS);
++        while let Ok(Ok(message)) =
++            tokio::time::timeout_at(deadline, self.incoming_messages.recv()).await
++        {
++            if let TemplateDistributionOwned::SubmitSolution(submit_solution) = message {
++                warn!("Received a solution while the connection to Bitcoin Core was ending");
++                self.archive_solution(&submit_solution);
++            }
++        }
++    }
++
+     async fn fetch_template_data(
+         &self,
+         template_ipc_client: BlockTemplateIpcClient,
+@@ -431,12 +450,29 @@ impl BitcoinCoreSv2TDP {
+             .map(|x| x.map(|slice| slice.to_vec()))
+             .collect::<Result<Vec<_>, _>>()?;
+ 
++        // Kept with the template, so that the block of a solution can be written to disk without
++        // asking Bitcoin Core for anything.
++        let mut block_request = template_ipc_client.get_block_request();
++        block_request
++            .get()
++            .get_context()?
++            .set_thread(thread_ipc_client.clone());
++
++        let block = block_request
++            .send()
++            .promise
++            .await?
++            .get()?
++            .get_result()?
++            .to_vec();
++
+         // Create the template data structure
+         let template_data = TemplateData::new(
+             template_id,
+             header,
+             coinbase_tx,
+             merkle_path,
++            block,
+             template_ipc_client,
+         );
+         debug!("TemplateData created successfully");
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/monitors.rs b/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/monitors.rs
+index 16e5edb..9a7cc8d 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/monitors.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/monitors.rs
+@@ -304,6 +304,9 @@ impl BitcoinCoreSv2TDP {
+                             }
+                             TemplateDistributionOwned::SubmitSolution(submit_solution) => {
+                                 debug!("Received SubmitSolution for template_id: {}", submit_solution.template_id);
++                                // Ahead of everything that waits for Bitcoin Core, and out of
++                                // reach of the cancellation below.
++                                self_clone.archive_solution(&submit_solution);
+                                 let handling = self_clone.handle_submit_solution(submit_solution);
+                                 // Stop waiting once cancelled (`None`).
+                                 let Some(handled) = self_clone
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/template_data.rs b/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/template_data.rs
+index 9eba9a2..793a176 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/template_data.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v30x/template_distribution_protocol/template_data.rs
+@@ -11,7 +11,13 @@ use bitcoin_capnp_types::{
+     proxy_capnp::{thread::Client as ThreadIpcClient, thread_map::Client as ThreadMapIpcClient},
+ };
+ use bitcoin_capnp_types_v30 as bitcoin_capnp_types;
+-use std::{fs::File, io::Write, path::Path, time::Instant};
++use std::{
++    fs::File,
++    io::Write,
++    path::{Path, PathBuf},
++    sync::Arc,
++    time::Instant,
++};
+ use stratum_core::bitcoin::{
+     Target, Transaction, TxOut,
+     amount::{Amount, CheckedSum},
+@@ -27,7 +33,6 @@ use stratum_core::{
+         SubmitSolutionOwned,
+     },
+ };
+-use tokio_util::sync::CancellationToken;
+ use tracing::{debug, error, info};
+ 
+ #[derive(Clone)]
+@@ -36,6 +41,7 @@ pub struct TemplateData {
+     header: Header,
+     coinbase_tx: Transaction,
+     merkle_path: Vec<Vec<u8>>,
++    block: Arc<Vec<u8>>,
+     template_ipc_client: BlockTemplateIpcClient,
+     retire_at: Option<Instant>,
+ }
+@@ -47,6 +53,7 @@ impl TemplateData {
+         header: Header,
+         coinbase_tx: Transaction,
+         merkle_path: Vec<Vec<u8>>,
++        block: Vec<u8>,
+         template_ipc_client: BlockTemplateIpcClient,
+     ) -> Self {
+         Self {
+@@ -54,6 +61,7 @@ impl TemplateData {
+             header,
+             coinbase_tx,
+             merkle_path,
++            block: Arc::new(block),
+             template_ipc_client,
+             retire_at: None,
+         }
+@@ -155,47 +163,20 @@ impl TemplateData {
+         self.header.prev_blockhash.to_byte_array().into()
+     }
+ 
+-    #[allow(clippy::too_many_arguments)]
+-    async fn dump_solution_to_disk(
+-        &self,
+-        thread_map: ThreadMapIpcClient,
+-        solution_coinbase_tx: Transaction,
+-        solution_header_version: u32,
+-        solution_header_timestamp: u32,
+-        solution_header_nonce: u32,
+-        path_dir: &Path,
+-        cancellation_token: CancellationToken,
+-    ) {
+-        let self_clone = self.clone();
+-        let path_dir = path_dir.to_path_buf();
+-        tokio::task::spawn_local(async move {
+-            // Stop waiting once cancelled (`None`): this task runs detached, so nothing else
+-            // would notice a node that stops answering it.
+-            if let Some(Err(e)) = cancellation_token
+-                .run_until_cancelled(self_clone.archive_solution(
+-                    thread_map,
+-                    solution_coinbase_tx,
+-                    solution_header_version,
+-                    solution_header_timestamp,
+-                    solution_header_nonce,
+-                    &path_dir,
+-                ))
+-                .await
+-            {
+-                error!("Not archiving solution: {e}");
+-            }
+-        });
+-    }
+-
+-    async fn archive_solution(
++    /// Writes the block of a solution to `path_dir`, as `<block hash>.dat`.
++    ///
++    /// Nothing here waits: not for Bitcoin Core, which is not asked for anything, and not for the
++    /// disk, as the block is put together and written on a thread of its own. The runtime waits for
++    /// that thread when it is dropped.
++    pub fn archive_solution(
+         &self,
+-        thread_map: ThreadMapIpcClient,
+-        solution_coinbase_tx: Transaction,
+-        solution_header_version: u32,
+-        solution_header_timestamp: u32,
+-        solution_header_nonce: u32,
+-        path_dir: &Path,
++        submit_solution: &SubmitSolutionOwned,
++        path_dir: PathBuf,
+     ) -> Result<(), TemplateDataError> {
++        let solution_coinbase_tx: Transaction =
++            deserialize(&submit_solution.coinbase_tx.to_owned_bytes())
++                .map_err(TemplateDataError::InvalidCoinbaseTx)?;
++
+         // validate the solution
+         if solution_coinbase_tx.version != self.coinbase_tx.version
+             || solution_coinbase_tx.lock_time != self.coinbase_tx.lock_time
+@@ -222,11 +203,11 @@ impl TemplateData {
+         }
+ 
+         let solution_header = Header {
+-            version: Version::from_consensus(solution_header_version as i32),
++            version: Version::from_consensus(submit_solution.version as i32),
+             prev_blockhash: self.header.prev_blockhash,
+             merkle_root: sha256d::Hash::from_byte_array(current_hash).into(),
+-            time: solution_header_timestamp,
+-            nonce: solution_header_nonce,
++            time: submit_solution.ntime,
++            nonce: submit_solution.nonce,
+             bits: self.header.bits,
+         };
+ 
+@@ -234,62 +215,30 @@ impl TemplateData {
+             .validate_pow(solution_header.target())
+             .map_err(TemplateDataError::InvalidSolutionPoW)?;
+ 
+-        debug!("Creating a dedicated thread IPC client for getBlock request");
+-        let thread_ipc_client = thread_map
+-            .make_thread_request()
+-            .send()
+-            .promise
+-            .await?
+-            .get()?
+-            .get_result()?;
+-
+-        let mut template_block_request = self.template_ipc_client.get_block_request();
+-        template_block_request
+-            .get()
+-            .get_context()?
+-            .set_thread(thread_ipc_client);
+-        let template_block_response = template_block_request.send().promise.await?;
+-
+-        // Deserialize the complete block template from Bitcoin Core's serialization format
+-        let mut solution_block: Block = deserialize(template_block_response.get()?.get_result()?)
+-            .map_err(TemplateDataError::InvalidTemplateBlock)?;
+-
+-        solution_block.txdata[0] = solution_coinbase_tx;
+-        solution_block.header = solution_header;
+-
+-        let solution_block_bytes = serialize(&solution_block);
+-        let solution_block_hash = solution_block.block_hash().to_string();
+-        let solution_block_path = path_dir.join(format!("{solution_block_hash}.dat"));
+-
+-        std::fs::create_dir_all(path_dir).map_err(TemplateDataError::FailedToWriteSolution)?;
+-        File::create(&solution_block_path)
+-            .and_then(|mut file| file.write_all(&solution_block_bytes))
+-            .map_err(TemplateDataError::FailedToWriteSolution)?;
+-        info!(
+-            "Solution block dumped to: {}",
+-            solution_block_path.display()
+-        );
++        let template_block = self.block.clone();
++        tokio::task::spawn_blocking(move || {
++            match write_solution(
++                &template_block,
++                solution_header,
++                solution_coinbase_tx,
++                &path_dir,
++            ) {
++                Ok(path) => info!("Solution block dumped to: {}", path.display()),
++                Err(e) => error!("Not archiving solution: {e}"),
++            }
++        });
+ 
+         Ok(())
+     }
+ 
+-    /// Submits a solution to Bitcoin Core, and archives it once Bitcoin Core has accepted it.
++    /// Submits a solution to Bitcoin Core.
+     pub async fn submit_solution(
+         &self,
+         submit_solution: SubmitSolutionOwned,
+         thread_ipc_client: ThreadIpcClient,
+-        thread_map: ThreadMapIpcClient,
+-        path_dir: &Path,
+-        cancellation_token: CancellationToken,
+     ) -> Result<(), TemplateDataError> {
+         let solution_coinbase_tx_bytes = submit_solution.coinbase_tx.to_owned_bytes();
+ 
+-        let solution_coinbase_tx: Transaction =
+-            deserialize(&solution_coinbase_tx_bytes).map_err(|e| {
+-                error!("SubmitSolution.coinbase_tx is invalid: {}", e);
+-                TemplateDataError::InvalidCoinbaseTx(e)
+-            })?;
+-
+         let mut submit_solution_request = self.template_ipc_client.submit_solution_request();
+         let mut submit_solution_request_params = submit_solution_request.get();
+ 
+@@ -308,21 +257,6 @@ impl TemplateData {
+             return Err(TemplateDataError::FailedIpcSubmitSolution);
+         }
+ 
+-        // Bitcoin Core accepting the solution is what makes it worth archiving. The checks
+-        // `dump_solution_to_disk` runs establish that a solution is well formed and carries the
+-        // work it claims, not that the node took the block it belongs to, so archiving any earlier
+-        // would keep blocks Bitcoin Core rejected.
+-        self.dump_solution_to_disk(
+-            thread_map,
+-            solution_coinbase_tx,
+-            submit_solution.version,
+-            submit_solution.ntime,
+-            submit_solution.nonce,
+-            path_dir,
+-            cancellation_token,
+-        )
+-        .await;
+-
+         Ok(())
+     }
+ }
+@@ -466,3 +400,33 @@ impl TemplateData {
+             .map_err(|_| TemplateDataError::FailedToCreateMerklePathSeq)
+     }
+ }
++
++// Puts the solved block together and writes it to `path_dir`.
++//
++// It appears there under its final name only once it is complete and on the disk, so whoever watches
++// the directory never reads half a block, and a power cut does not leave one behind either.
++fn write_solution(
++    template_block: &[u8],
++    solution_header: Header,
++    solution_coinbase_tx: Transaction,
++    path_dir: &Path,
++) -> Result<PathBuf, TemplateDataError> {
++    let mut block: Block =
++        deserialize(template_block).map_err(TemplateDataError::InvalidTemplateBlock)?;
++    block.header = solution_header;
++    block.txdata[0] = solution_coinbase_tx;
++
++    let path = path_dir.join(format!("{}.dat", block.block_hash()));
++    let unfinished_path = path.with_extension("part");
++    std::fs::create_dir_all(path_dir)
++        .and_then(|()| File::create(&unfinished_path))
++        .and_then(|mut file| {
++            file.write_all(&serialize(&block))?;
++            file.sync_all()
++        })
++        .and_then(|()| std::fs::rename(&unfinished_path, &path))
++        .and_then(|()| File::open(path_dir)?.sync_all())
++        .map_err(TemplateDataError::FailedToWriteSolution)?;
++
++    Ok(path)
++}
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/handlers.rs b/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/handlers.rs
+index 3f6e90d..39f8bf2 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/handlers.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/handlers.rs
+@@ -130,6 +130,30 @@ impl BitcoinCoreSv2TDP {
+         Ok(())
+     }
+ 
++    /// Writes the block of a solution to the `solutions` directory next to the IPC socket.
++    ///
++    /// It does so whatever becomes of the solution at Bitcoin Core, which may be gone by the time
++    /// it is submitted. A solution that cannot be written is logged and never held back.
++    pub(crate) fn archive_solution(&self, submit_solution: &SubmitSolutionOwned) {
++        let Some(template_data) = self.template_data_for(submit_solution.template_id) else {
++            error!(
++                "Not archiving solution: no template with id {}",
++                submit_solution.template_id
++            );
++            return;
++        };
++
++        let solutions_dir = self
++            .unix_socket_path
++            .parent()
++            .expect("unix_socket_path must have a parent")
++            .join("solutions");
++
++        if let Err(e) = template_data.archive_solution(submit_solution, solutions_dir) {
++            error!("Not archiving solution: {e}");
++        }
++    }
++
+     pub(crate) async fn handle_submit_solution(
+         &self,
+         submit_solution: SubmitSolutionOwned,
+@@ -158,24 +182,9 @@ impl BitcoinCoreSv2TDP {
+         };
+         debug!("Found template data for solution submission");
+ 
+-        let solution_block_dir = self
+-            .unix_socket_path
+-            .parent()
+-            .expect("unix_socket_path must have a parent");
+-
+-        // Archiving creates this directory itself, after Bitcoin Core accepts the block, so a
+-        // directory that cannot be created never holds back a solution.
+-        let solutions_dir = solution_block_dir.join("solutions");
+-
+         debug!("Submitting solution to Bitcoin Core");
+         match template_data
+-            .submit_solution(
+-                submit_solution,
+-                self.thread_ipc_client.clone(),
+-                self.thread_map.clone(),
+-                &solutions_dir,
+-                self.global_cancellation_token.clone(),
+-            )
++            .submit_solution(submit_solution, self.thread_ipc_client.clone())
+             .await
+         {
+             Ok(_) => {
+@@ -202,7 +211,7 @@ mod tests {
+     use std::{
+         cell::{Cell, RefCell},
+         collections::HashMap,
+-        future::{Future, ready},
++        future::{Future, pending, ready},
+         path::{Path, PathBuf},
+         rc::Rc,
+         sync::atomic::AtomicU64,
+@@ -220,14 +229,14 @@ mod tests {
+ 
+     const TEMPLATE_ID: u64 = 1;
+ 
+-    // Stands in for the block template Bitcoin Core hands out: it accepts every solution, counts
+-    // them, and serves `block` when asked for the template's block.
+-    struct AcceptingTemplate {
++    // Stands in for the block template Bitcoin Core hands out: it accepts every solution and counts
++    // them, or does not answer at all if it `hangs`.
++    struct Template {
+         submitted: Rc<Cell<usize>>,
+-        block: Vec<u8>,
++        hangs: bool,
+     }
+ 
+-    impl block_template::Server for AcceptingTemplate {
++    impl block_template::Server for Template {
+         fn submit_solution(
+             self: capnp::capability::Rc<Self>,
+             _: block_template::SubmitSolutionParams,
+@@ -235,16 +244,13 @@ mod tests {
+         ) -> impl Future<Output = Result<(), capnp::Error>> + 'static {
+             self.submitted.set(self.submitted.get() + 1);
+             results.get().set_result(true);
+-            ready(Ok(()))
+-        }
+-
+-        fn get_block(
+-            self: capnp::capability::Rc<Self>,
+-            _: block_template::GetBlockParams,
+-            mut results: block_template::GetBlockResults,
+-        ) -> impl Future<Output = Result<(), capnp::Error>> + 'static {
+-            results.get().set_result(&self.block);
+-            ready(Ok(()))
++            let hangs = self.hangs;
++            async move {
++                if hangs {
++                    pending::<()>().await;
++                }
++                Ok(())
++            }
+         }
+     }
+ 
+@@ -314,6 +320,30 @@ mod tests {
+         fn solutions(&self) -> PathBuf {
+             self.0.join("solutions")
+         }
++
++        // Waits until the solutions directory holds the block of `solution()`, and nothing else.
++        async fn holds_the_block(&self) -> bool {
++            let block = solved_block();
++            let expected = vec![(format!("{}.dat", block.block_hash()), serialize(&block))];
++            for _ in 0..200 {
++                let found = std::fs::read_dir(self.solutions())
++                    .into_iter()
++                    .flatten()
++                    .map(|entry| entry.unwrap())
++                    .map(|entry| {
++                        (
++                            entry.file_name().into_string().unwrap(),
++                            std::fs::read(entry.path()).unwrap_or_default(),
++                        )
++                    })
++                    .collect::<Vec<_>>();
++                if found == expected {
++                    return true;
++                }
++                tokio::time::sleep(Duration::from_millis(10)).await;
++            }
++            false
++        }
+     }
+ 
+     impl Drop for SocketDir {
+@@ -322,25 +352,61 @@ mod tests {
+         }
+     }
+ 
++    // The transaction of the template besides the coinbase.
++    fn other_tx() -> Transaction {
++        Transaction {
++            lock_time: LockTime::from_consensus(1),
++            ..coinbase_tx()
++        }
++    }
++
++    // What `solution()` makes of the template: other outputs in the coinbase, and with them another
++    // merkle root, in front of the transactions the template came with.
++    fn solved_block() -> Block {
++        let txdata = vec![solution_coinbase_tx(), other_tx()];
++        let mut block = Block {
++            header: header(),
++            txdata,
++        };
++        block.header.merkle_root = block.compute_merkle_root().unwrap();
++        block.header.nonce = SOLUTION_NONCE;
++        block
++    }
++
++    fn solution_coinbase_tx() -> Transaction {
++        let mut transaction = coinbase_tx();
++        transaction.output[0].value = Amount::from_sat(312_500_000);
++        transaction
++    }
++
+     fn tdp(socket_dir: &Path, submitted: Rc<Cell<usize>>) -> BitcoinCoreSv2TDP {
++        tdp_with(socket_dir, submitted, false).0
++    }
++
++    fn tdp_with(
++        socket_dir: &Path,
++        submitted: Rc<Cell<usize>>,
++        hangs: bool,
++    ) -> (
++        BitcoinCoreSv2TDP,
++        async_channel::Sender<TemplateDistributionOwned>,
++    ) {
+         let block = Block {
+             header: header(),
+-            txdata: vec![coinbase_tx()],
++            txdata: vec![coinbase_tx(), other_tx()],
+         };
+         let template = TemplateData::new(
+             TEMPLATE_ID,
+             header(),
+             coinbase_tx(),
+             0,
+-            vec![],
+-            capnp_rpc::new_client(AcceptingTemplate {
+-                submitted,
+-                block: serialize(&block),
+-            }),
++            vec![other_tx().compute_txid().to_byte_array().to_vec()],
++            serialize(&block),
++            capnp_rpc::new_client(Template { submitted, hangs }),
+         );
+-        let (_incoming_sender, incoming_messages) = async_channel::unbounded();
++        let (incoming_sender, incoming_messages) = async_channel::unbounded();
+         let (outgoing_messages, _outgoing_receiver) = async_channel::unbounded();
+-        BitcoinCoreSv2TDP {
++        let tdp = BitcoinCoreSv2TDP {
+             fee_threshold: 0,
+             min_interval: 0,
+             thread_map: capnp_rpc::new_client(Threads),
+@@ -359,7 +425,8 @@ mod tests {
+             template_ipc_client_cancellation_token: CancellationToken::new(),
+             last_sent_template_instant: None,
+             unix_socket_path: socket_dir.join("node.sock"),
+-        }
++        };
++        (tdp, incoming_sender)
+     }
+ 
+     fn solution() -> SubmitSolutionOwned {
+@@ -368,7 +435,7 @@ mod tests {
+             version: header().version.to_consensus() as u32,
+             ntime: header().time,
+             nonce: SOLUTION_NONCE,
+-            coinbase_tx: serialize(&coinbase_tx()).try_into().unwrap(),
++            coinbase_tx: serialize(&solution_coinbase_tx()).try_into().unwrap(),
+         }
+     }
+ 
+@@ -378,6 +445,7 @@ mod tests {
+         let tdp = tdp(socket_dir, submitted.clone());
+         tokio::task::LocalSet::new()
+             .run_until(async {
++                tdp.archive_solution(&solution());
+                 tdp.handle_submit_solution(solution())
+                     .await
+                     .expect("the solution must be submitted");
+@@ -412,32 +480,66 @@ mod tests {
+     }
+ 
+     #[tokio::test]
+-    async fn accepted_solution_is_archived_in_a_created_solutions_dir() {
+-        let socket_dir = SocketDir::new("archive");
++    async fn solution_is_archived_while_bitcoin_core_does_not_answer() {
++        let socket_dir = SocketDir::new("hanging");
+         let submitted = Rc::new(Cell::new(0));
+-        let tdp = tdp(&socket_dir.0, submitted.clone());
+-
+-        let mut solved = header();
+-        solved.merkle_root = coinbase_tx().compute_txid().into();
+-        solved.nonce = SOLUTION_NONCE;
+-        let archived = socket_dir
+-            .solutions()
+-            .join(format!("{}.dat", solved.block_hash()));
++        let (tdp, incoming_sender) = tdp_with(&socket_dir.0, submitted.clone(), true);
+ 
+         tokio::task::LocalSet::new()
+             .run_until(async {
+-                tdp.handle_submit_solution(solution()).await.unwrap();
+-                // archiving runs in a task of its own once Bitcoin Core accepts the solution
+-                for _ in 0..100 {
+-                    if archived.exists() {
+-                        break;
+-                    }
+-                    tokio::time::sleep(Duration::from_millis(10)).await;
+-                }
++                tdp.monitor_incoming_messages();
++                incoming_sender
++                    .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                    .await
++                    .unwrap();
++                assert!(socket_dir.holds_the_block().await);
+             })
+             .await;
+ 
++        // it was submitted all the same
+         assert_eq!(submitted.get(), 1);
+-        assert!(archived.is_file(), "{} was not written", archived.display());
++    }
++
++    #[tokio::test]
++    async fn solution_taken_up_after_the_cancellation_is_archived() {
++        // `select!` picks at random between the cancellation and the solution, and either way has
++        // to end with the block on disk.
++        for attempt in 0..16 {
++            let socket_dir = SocketDir::new(&format!("cancelled-{attempt}"));
++            let (tdp, incoming_sender) = tdp_with(&socket_dir.0, Rc::new(Cell::new(0)), true);
++            incoming_sender
++                .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                .await
++                .unwrap();
++            incoming_sender.close();
++            tdp.global_cancellation_token.cancel();
++
++            tokio::task::LocalSet::new()
++                .run_until(async {
++                    tdp.monitor_incoming_messages();
++                    tokio::task::yield_now().await;
++                    tdp.archive_late_solutions().await;
++                    assert!(socket_dir.holds_the_block().await);
++                })
++                .await;
++        }
++    }
++
++    #[tokio::test]
++    async fn solution_arriving_while_the_connection_ends_is_archived() {
++        let socket_dir = SocketDir::new("late");
++        let (tdp, incoming_sender) = tdp_with(&socket_dir.0, Rc::new(Cell::new(0)), true);
++
++        let hand_over = async {
++            tokio::time::sleep(Duration::from_millis(100)).await;
++            incoming_sender
++                .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                .await
++                .unwrap();
++            incoming_sender.close();
++        };
++        tokio::join!(tdp.archive_late_solutions(), hand_over);
++
++        assert!(socket_dir.holds_the_block().await);
+     }
+ }
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/mod.rs b/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/mod.rs
+index 3e203bf..deaa038 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/mod.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/mod.rs
+@@ -3,8 +3,9 @@
+ 
+ use crate::unix_capnp::{
+     DEFAULT_MAX_SAME_TIP_TEMPLATES, FIXED_BLOCK_RESERVED_WEIGHT, INTERRUPT_REPLY_TIMEOUT_MS,
+-    MIN_BLOCK_RESERVED_WEIGHT, SAME_TIP_TEMPLATES_WARN_THRESHOLD, STALE_TEMPLATE_GRACE_PERIOD_SECS,
+-    WEIGHT_FACTOR, v31x::template_distribution_protocol::template_data::TemplateData,
++    LATE_SOLUTIONS_GRACE_MS, MIN_BLOCK_RESERVED_WEIGHT, SAME_TIP_TEMPLATES_WARN_THRESHOLD,
++    STALE_TEMPLATE_GRACE_PERIOD_SECS, WEIGHT_FACTOR,
++    v31x::template_distribution_protocol::template_data::TemplateData,
+ };
+ use async_channel::{Receiver, Sender};
+ use bitcoin_capnp_types::{
+@@ -360,9 +361,27 @@ impl BitcoinCoreSv2TDP {
+             }
+         }
+ 
++        self.archive_late_solutions().await;
++
+         debug!("run() exiting");
+     }
+ 
++    // Writes the solutions to disk that are still on their way when the connection ends.
++    //
++    // Bitcoin Core is not there to take them any more, but each one is a block, and whoever
++    // watches the directory can submit it once the node is back.
++    pub(crate) async fn archive_late_solutions(&self) {
++        let deadline = tokio::time::Instant::now() + Duration::from_millis(LATE_SOLUTIONS_GRACE_MS);
++        while let Ok(Ok(message)) =
++            tokio::time::timeout_at(deadline, self.incoming_messages.recv()).await
++        {
++            if let TemplateDistributionOwned::SubmitSolution(submit_solution) = message {
++                warn!("Received a solution while the connection to Bitcoin Core was ending");
++                self.archive_solution(&submit_solution);
++            }
++        }
++    }
++
+     async fn fetch_template_data(
+         &self,
+         template_ipc_client: BlockTemplateIpcClient,
+@@ -431,6 +450,22 @@ impl BitcoinCoreSv2TDP {
+             .map(|x| x.map(|slice| slice.to_vec()))
+             .collect::<Result<Vec<_>, _>>()?;
+ 
++        // Kept with the template, so that the block of a solution can be written to disk without
++        // asking Bitcoin Core for anything.
++        let mut block_request = template_ipc_client.get_block_request();
++        block_request
++            .get()
++            .get_context()?
++            .set_thread(thread_ipc_client.clone());
++
++        let block = block_request
++            .send()
++            .promise
++            .await?
++            .get()?
++            .get_result()?
++            .to_vec();
++
+         // Create the template data structure
+         let template_data = TemplateData::new(
+             template_id,
+@@ -438,6 +473,7 @@ impl BitcoinCoreSv2TDP {
+             coinbase_tx,
+             block_reward_remaining,
+             merkle_path,
++            block,
+             template_ipc_client,
+         );
+         debug!("TemplateData created successfully");
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/monitors.rs b/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/monitors.rs
+index 0097ebd..37adcef 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/monitors.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/monitors.rs
+@@ -304,6 +304,9 @@ impl BitcoinCoreSv2TDP {
+                             }
+                             TemplateDistributionOwned::SubmitSolution(submit_solution) => {
+                                 debug!("Received SubmitSolution for template_id: {}", submit_solution.template_id);
++                                // Ahead of everything that waits for Bitcoin Core, and out of
++                                // reach of the cancellation below.
++                                self_clone.archive_solution(&submit_solution);
+                                 let handling = self_clone.handle_submit_solution(submit_solution);
+                                 // Stop waiting once cancelled (`None`).
+                                 let Some(handled) = self_clone
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/template_data.rs b/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/template_data.rs
+index b8c842a..e90b204 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/template_data.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v31x/template_distribution_protocol/template_data.rs
+@@ -11,7 +11,13 @@ use bitcoin_capnp_types::{
+     proxy_capnp::{thread::Client as ThreadIpcClient, thread_map::Client as ThreadMapIpcClient},
+ };
+ use bitcoin_capnp_types_v31 as bitcoin_capnp_types;
+-use std::{fs::File, io::Write, path::Path, time::Instant};
++use std::{
++    fs::File,
++    io::Write,
++    path::{Path, PathBuf},
++    sync::Arc,
++    time::Instant,
++};
+ use stratum_core::bitcoin::{
+     Target, Transaction, TxOut,
+     block::{Block, Header, Version},
+@@ -26,7 +32,6 @@ use stratum_core::{
+         SubmitSolutionOwned,
+     },
+ };
+-use tokio_util::sync::CancellationToken;
+ use tracing::{debug, error, info};
+ 
+ #[derive(Clone)]
+@@ -36,6 +41,7 @@ pub struct TemplateData {
+     coinbase_tx: Transaction,
+     block_reward_remaining: u64,
+     merkle_path: Vec<Vec<u8>>,
++    block: Arc<Vec<u8>>,
+     template_ipc_client: BlockTemplateIpcClient,
+     retire_at: Option<Instant>,
+ }
+@@ -48,6 +54,7 @@ impl TemplateData {
+         coinbase_tx: Transaction,
+         block_reward_remaining: u64,
+         merkle_path: Vec<Vec<u8>>,
++        block: Vec<u8>,
+         template_ipc_client: BlockTemplateIpcClient,
+     ) -> Self {
+         Self {
+@@ -56,6 +63,7 @@ impl TemplateData {
+             coinbase_tx,
+             block_reward_remaining,
+             merkle_path,
++            block: Arc::new(block),
+             template_ipc_client,
+             retire_at: None,
+         }
+@@ -157,47 +165,20 @@ impl TemplateData {
+         self.header.prev_blockhash.to_byte_array().into()
+     }
+ 
+-    #[allow(clippy::too_many_arguments)]
+-    async fn dump_solution_to_disk(
+-        &self,
+-        thread_map: ThreadMapIpcClient,
+-        solution_coinbase_tx: Transaction,
+-        solution_header_version: u32,
+-        solution_header_timestamp: u32,
+-        solution_header_nonce: u32,
+-        path_dir: &Path,
+-        cancellation_token: CancellationToken,
+-    ) {
+-        let self_clone = self.clone();
+-        let path_dir = path_dir.to_path_buf();
+-        tokio::task::spawn_local(async move {
+-            // Stop waiting once cancelled (`None`): this task runs detached, so nothing else
+-            // would notice a node that stops answering it.
+-            if let Some(Err(e)) = cancellation_token
+-                .run_until_cancelled(self_clone.archive_solution(
+-                    thread_map,
+-                    solution_coinbase_tx,
+-                    solution_header_version,
+-                    solution_header_timestamp,
+-                    solution_header_nonce,
+-                    &path_dir,
+-                ))
+-                .await
+-            {
+-                error!("Not archiving solution: {e}");
+-            }
+-        });
+-    }
+-
+-    async fn archive_solution(
++    /// Writes the block of a solution to `path_dir`, as `<block hash>.dat`.
++    ///
++    /// Nothing here waits: not for Bitcoin Core, which is not asked for anything, and not for the
++    /// disk, as the block is put together and written on a thread of its own. The runtime waits for
++    /// that thread when it is dropped.
++    pub fn archive_solution(
+         &self,
+-        thread_map: ThreadMapIpcClient,
+-        solution_coinbase_tx: Transaction,
+-        solution_header_version: u32,
+-        solution_header_timestamp: u32,
+-        solution_header_nonce: u32,
+-        path_dir: &Path,
++        submit_solution: &SubmitSolutionOwned,
++        path_dir: PathBuf,
+     ) -> Result<(), TemplateDataError> {
++        let solution_coinbase_tx: Transaction =
++            deserialize(&submit_solution.coinbase_tx.to_owned_bytes())
++                .map_err(TemplateDataError::InvalidCoinbaseTx)?;
++
+         // validate the solution
+         if solution_coinbase_tx.version != self.coinbase_tx.version
+             || solution_coinbase_tx.lock_time != self.coinbase_tx.lock_time
+@@ -224,11 +205,11 @@ impl TemplateData {
+         }
+ 
+         let solution_header = Header {
+-            version: Version::from_consensus(solution_header_version as i32),
++            version: Version::from_consensus(submit_solution.version as i32),
+             prev_blockhash: self.header.prev_blockhash,
+             merkle_root: sha256d::Hash::from_byte_array(current_hash).into(),
+-            time: solution_header_timestamp,
+-            nonce: solution_header_nonce,
++            time: submit_solution.ntime,
++            nonce: submit_solution.nonce,
+             bits: self.header.bits,
+         };
+ 
+@@ -236,62 +217,30 @@ impl TemplateData {
+             .validate_pow(solution_header.target())
+             .map_err(TemplateDataError::InvalidSolutionPoW)?;
+ 
+-        debug!("Creating a dedicated thread IPC client for getBlock request");
+-        let thread_ipc_client = thread_map
+-            .make_thread_request()
+-            .send()
+-            .promise
+-            .await?
+-            .get()?
+-            .get_result()?;
+-
+-        let mut template_block_request = self.template_ipc_client.get_block_request();
+-        template_block_request
+-            .get()
+-            .get_context()?
+-            .set_thread(thread_ipc_client);
+-        let template_block_response = template_block_request.send().promise.await?;
+-
+-        // Deserialize the complete block template from Bitcoin Core's serialization format
+-        let mut solution_block: Block = deserialize(template_block_response.get()?.get_result()?)
+-            .map_err(TemplateDataError::InvalidTemplateBlock)?;
+-
+-        solution_block.txdata[0] = solution_coinbase_tx;
+-        solution_block.header = solution_header;
+-
+-        let solution_block_bytes = serialize(&solution_block);
+-        let solution_block_hash = solution_block.block_hash().to_string();
+-        let solution_block_path = path_dir.join(format!("{solution_block_hash}.dat"));
+-
+-        std::fs::create_dir_all(path_dir).map_err(TemplateDataError::FailedToWriteSolution)?;
+-        File::create(&solution_block_path)
+-            .and_then(|mut file| file.write_all(&solution_block_bytes))
+-            .map_err(TemplateDataError::FailedToWriteSolution)?;
+-        info!(
+-            "Solution block dumped to: {}",
+-            solution_block_path.display()
+-        );
++        let template_block = self.block.clone();
++        tokio::task::spawn_blocking(move || {
++            match write_solution(
++                &template_block,
++                solution_header,
++                solution_coinbase_tx,
++                &path_dir,
++            ) {
++                Ok(path) => info!("Solution block dumped to: {}", path.display()),
++                Err(e) => error!("Not archiving solution: {e}"),
++            }
++        });
+ 
+         Ok(())
+     }
+ 
+-    /// Submits a solution to Bitcoin Core, and archives it once Bitcoin Core has accepted it.
++    /// Submits a solution to Bitcoin Core.
+     pub async fn submit_solution(
+         &self,
+         submit_solution: SubmitSolutionOwned,
+         thread_ipc_client: ThreadIpcClient,
+-        thread_map: ThreadMapIpcClient,
+-        path_dir: &Path,
+-        cancellation_token: CancellationToken,
+     ) -> Result<(), TemplateDataError> {
+         let solution_coinbase_tx_bytes = submit_solution.coinbase_tx.to_owned_bytes();
+ 
+-        let solution_coinbase_tx: Transaction =
+-            deserialize(&solution_coinbase_tx_bytes).map_err(|e| {
+-                error!("SubmitSolution.coinbase_tx is invalid: {}", e);
+-                TemplateDataError::InvalidCoinbaseTx(e)
+-            })?;
+-
+         let mut submit_solution_request = self.template_ipc_client.submit_solution_request();
+         let mut submit_solution_request_params = submit_solution_request.get();
+ 
+@@ -310,21 +259,6 @@ impl TemplateData {
+             return Err(TemplateDataError::FailedIpcSubmitSolution);
+         }
+ 
+-        // Bitcoin Core accepting the solution is what makes it worth archiving. The checks
+-        // `dump_solution_to_disk` runs establish that a solution is well formed and carries the
+-        // work it claims, not that the node took the block it belongs to, so archiving any earlier
+-        // would keep blocks Bitcoin Core rejected.
+-        self.dump_solution_to_disk(
+-            thread_map,
+-            solution_coinbase_tx,
+-            submit_solution.version,
+-            submit_solution.ntime,
+-            submit_solution.nonce,
+-            path_dir,
+-            cancellation_token,
+-        )
+-        .await;
+-
+         Ok(())
+     }
+ }
+@@ -451,3 +385,33 @@ impl TemplateData {
+             .map_err(|_| TemplateDataError::FailedToCreateMerklePathSeq)
+     }
+ }
++
++// Puts the solved block together and writes it to `path_dir`.
++//
++// It appears there under its final name only once it is complete and on the disk, so whoever watches
++// the directory never reads half a block, and a power cut does not leave one behind either.
++fn write_solution(
++    template_block: &[u8],
++    solution_header: Header,
++    solution_coinbase_tx: Transaction,
++    path_dir: &Path,
++) -> Result<PathBuf, TemplateDataError> {
++    let mut block: Block =
++        deserialize(template_block).map_err(TemplateDataError::InvalidTemplateBlock)?;
++    block.header = solution_header;
++    block.txdata[0] = solution_coinbase_tx;
++
++    let path = path_dir.join(format!("{}.dat", block.block_hash()));
++    let unfinished_path = path.with_extension("part");
++    std::fs::create_dir_all(path_dir)
++        .and_then(|()| File::create(&unfinished_path))
++        .and_then(|mut file| {
++            file.write_all(&serialize(&block))?;
++            file.sync_all()
++        })
++        .and_then(|()| std::fs::rename(&unfinished_path, &path))
++        .and_then(|()| File::open(path_dir)?.sync_all())
++        .map_err(TemplateDataError::FailedToWriteSolution)?;
++
++    Ok(path)
++}
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/handlers.rs b/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/handlers.rs
+index ad925ae..bb749d9 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/handlers.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/handlers.rs
+@@ -130,6 +130,30 @@ impl BitcoinCoreSv2TDP {
+         Ok(())
+     }
+ 
++    /// Writes the block of a solution to the `solutions` directory next to the IPC socket.
++    ///
++    /// It does so whatever becomes of the solution at Bitcoin Core, which may be gone by the time
++    /// it is submitted. A solution that cannot be written is logged and never held back.
++    pub(crate) fn archive_solution(&self, submit_solution: &SubmitSolutionOwned) {
++        let Some(template_data) = self.template_data_for(submit_solution.template_id) else {
++            error!(
++                "Not archiving solution: no template with id {}",
++                submit_solution.template_id
++            );
++            return;
++        };
++
++        let solutions_dir = self
++            .unix_socket_path
++            .parent()
++            .expect("unix_socket_path must have a parent")
++            .join("solutions");
++
++        if let Err(e) = template_data.archive_solution(submit_solution, solutions_dir) {
++            error!("Not archiving solution: {e}");
++        }
++    }
++
+     pub(crate) async fn handle_submit_solution(
+         &self,
+         submit_solution: SubmitSolutionOwned,
+@@ -158,24 +182,9 @@ impl BitcoinCoreSv2TDP {
+         };
+         debug!("Found template data for solution submission");
+ 
+-        let solution_block_dir = self
+-            .unix_socket_path
+-            .parent()
+-            .expect("unix_socket_path must have a parent");
+-
+-        // Archiving creates this directory itself, once Bitcoin Core holds the block, so a
+-        // directory that cannot be created never holds back a solution.
+-        let solutions_dir = solution_block_dir.join("solutions");
+-
+         debug!("Submitting solution to Bitcoin Core");
+         match template_data
+-            .submit_solution(
+-                submit_solution,
+-                self.thread_ipc_client.clone(),
+-                self.thread_map.clone(),
+-                &solutions_dir,
+-                self.global_cancellation_token.clone(),
+-            )
++            .submit_solution(submit_solution, self.thread_ipc_client.clone())
+             .await
+         {
+             Ok(_) => {
+@@ -202,7 +211,7 @@ mod tests {
+     use std::{
+         cell::{Cell, RefCell},
+         collections::HashMap,
+-        future::{Future, ready},
++        future::{Future, pending, ready},
+         path::{Path, PathBuf},
+         rc::Rc,
+         sync::atomic::AtomicU64,
+@@ -220,14 +229,14 @@ mod tests {
+ 
+     const TEMPLATE_ID: u64 = 1;
+ 
+-    // Stands in for the block template Bitcoin Core hands out: it accepts every solution, counts
+-    // them, and serves `block` when asked for the template's block.
+-    struct AcceptingTemplate {
++    // Stands in for the block template Bitcoin Core hands out: it accepts every solution and counts
++    // them, or does not answer at all if it `hangs`.
++    struct Template {
+         submitted: Rc<Cell<usize>>,
+-        block: Vec<u8>,
++        hangs: bool,
+     }
+ 
+-    impl block_template::Server for AcceptingTemplate {
++    impl block_template::Server for Template {
+         fn submit_solution(
+             self: capnp::capability::Rc<Self>,
+             _: block_template::SubmitSolutionParams,
+@@ -235,16 +244,13 @@ mod tests {
+         ) -> impl Future<Output = Result<(), capnp::Error>> + 'static {
+             self.submitted.set(self.submitted.get() + 1);
+             results.get().set_result(true);
+-            ready(Ok(()))
+-        }
+-
+-        fn get_block(
+-            self: capnp::capability::Rc<Self>,
+-            _: block_template::GetBlockParams,
+-            mut results: block_template::GetBlockResults,
+-        ) -> impl Future<Output = Result<(), capnp::Error>> + 'static {
+-            results.get().set_result(&self.block);
+-            ready(Ok(()))
++            let hangs = self.hangs;
++            async move {
++                if hangs {
++                    pending::<()>().await;
++                }
++                Ok(())
++            }
+         }
+     }
+ 
+@@ -314,6 +320,30 @@ mod tests {
+         fn solutions(&self) -> PathBuf {
+             self.0.join("solutions")
+         }
++
++        // Waits until the solutions directory holds the block of `solution()`, and nothing else.
++        async fn holds_the_block(&self) -> bool {
++            let block = solved_block();
++            let expected = vec![(format!("{}.dat", block.block_hash()), serialize(&block))];
++            for _ in 0..200 {
++                let found = std::fs::read_dir(self.solutions())
++                    .into_iter()
++                    .flatten()
++                    .map(|entry| entry.unwrap())
++                    .map(|entry| {
++                        (
++                            entry.file_name().into_string().unwrap(),
++                            std::fs::read(entry.path()).unwrap_or_default(),
++                        )
++                    })
++                    .collect::<Vec<_>>();
++                if found == expected {
++                    return true;
++                }
++                tokio::time::sleep(Duration::from_millis(10)).await;
++            }
++            false
++        }
+     }
+ 
+     impl Drop for SocketDir {
+@@ -322,25 +352,61 @@ mod tests {
+         }
+     }
+ 
++    // The transaction of the template besides the coinbase.
++    fn other_tx() -> Transaction {
++        Transaction {
++            lock_time: LockTime::from_consensus(1),
++            ..coinbase_tx()
++        }
++    }
++
++    // What `solution()` makes of the template: other outputs in the coinbase, and with them another
++    // merkle root, in front of the transactions the template came with.
++    fn solved_block() -> Block {
++        let txdata = vec![solution_coinbase_tx(), other_tx()];
++        let mut block = Block {
++            header: header(),
++            txdata,
++        };
++        block.header.merkle_root = block.compute_merkle_root().unwrap();
++        block.header.nonce = SOLUTION_NONCE;
++        block
++    }
++
++    fn solution_coinbase_tx() -> Transaction {
++        let mut transaction = coinbase_tx();
++        transaction.output[0].value = Amount::from_sat(312_500_000);
++        transaction
++    }
++
+     fn tdp(socket_dir: &Path, submitted: Rc<Cell<usize>>) -> BitcoinCoreSv2TDP {
++        tdp_with(socket_dir, submitted, false).0
++    }
++
++    fn tdp_with(
++        socket_dir: &Path,
++        submitted: Rc<Cell<usize>>,
++        hangs: bool,
++    ) -> (
++        BitcoinCoreSv2TDP,
++        async_channel::Sender<TemplateDistributionOwned>,
++    ) {
+         let block = Block {
+             header: header(),
+-            txdata: vec![coinbase_tx()],
++            txdata: vec![coinbase_tx(), other_tx()],
+         };
+         let template = TemplateData::new(
+             TEMPLATE_ID,
+             header(),
+             coinbase_tx(),
+             0,
+-            vec![],
+-            capnp_rpc::new_client(AcceptingTemplate {
+-                submitted,
+-                block: serialize(&block),
+-            }),
++            vec![other_tx().compute_txid().to_byte_array().to_vec()],
++            serialize(&block),
++            capnp_rpc::new_client(Template { submitted, hangs }),
+         );
+-        let (_incoming_sender, incoming_messages) = async_channel::unbounded();
++        let (incoming_sender, incoming_messages) = async_channel::unbounded();
+         let (outgoing_messages, _outgoing_receiver) = async_channel::unbounded();
+-        BitcoinCoreSv2TDP {
++        let tdp = BitcoinCoreSv2TDP {
+             fee_threshold: 0,
+             min_interval: 0,
+             thread_map: capnp_rpc::new_client(Threads),
+@@ -359,7 +425,8 @@ mod tests {
+             template_ipc_client_cancellation_token: CancellationToken::new(),
+             last_sent_template_instant: None,
+             unix_socket_path: socket_dir.join("node.sock"),
+-        }
++        };
++        (tdp, incoming_sender)
+     }
+ 
+     fn solution() -> SubmitSolutionOwned {
+@@ -368,7 +435,7 @@ mod tests {
+             version: header().version.to_consensus() as u32,
+             ntime: header().time,
+             nonce: SOLUTION_NONCE,
+-            coinbase_tx: serialize(&coinbase_tx()).try_into().unwrap(),
++            coinbase_tx: serialize(&solution_coinbase_tx()).try_into().unwrap(),
+         }
+     }
+ 
+@@ -378,6 +445,7 @@ mod tests {
+         let tdp = tdp(socket_dir, submitted.clone());
+         tokio::task::LocalSet::new()
+             .run_until(async {
++                tdp.archive_solution(&solution());
+                 tdp.handle_submit_solution(solution())
+                     .await
+                     .expect("the solution must be submitted");
+@@ -412,32 +480,66 @@ mod tests {
+     }
+ 
+     #[tokio::test]
+-    async fn accepted_solution_is_archived_in_a_created_solutions_dir() {
+-        let socket_dir = SocketDir::new("archive");
++    async fn solution_is_archived_while_bitcoin_core_does_not_answer() {
++        let socket_dir = SocketDir::new("hanging");
+         let submitted = Rc::new(Cell::new(0));
+-        let tdp = tdp(&socket_dir.0, submitted.clone());
+-
+-        let mut solved = header();
+-        solved.merkle_root = coinbase_tx().compute_txid().into();
+-        solved.nonce = SOLUTION_NONCE;
+-        let archived = socket_dir
+-            .solutions()
+-            .join(format!("{}.dat", solved.block_hash()));
++        let (tdp, incoming_sender) = tdp_with(&socket_dir.0, submitted.clone(), true);
+ 
+         tokio::task::LocalSet::new()
+             .run_until(async {
+-                tdp.handle_submit_solution(solution()).await.unwrap();
+-                // archiving runs in a task of its own once Bitcoin Core accepts the solution
+-                for _ in 0..100 {
+-                    if archived.exists() {
+-                        break;
+-                    }
+-                    tokio::time::sleep(Duration::from_millis(10)).await;
+-                }
++                tdp.monitor_incoming_messages();
++                incoming_sender
++                    .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                    .await
++                    .unwrap();
++                assert!(socket_dir.holds_the_block().await);
+             })
+             .await;
+ 
++        // it was submitted all the same
+         assert_eq!(submitted.get(), 1);
+-        assert!(archived.is_file(), "{} was not written", archived.display());
++    }
++
++    #[tokio::test]
++    async fn solution_taken_up_after_the_cancellation_is_archived() {
++        // `select!` picks at random between the cancellation and the solution, and either way has
++        // to end with the block on disk.
++        for attempt in 0..16 {
++            let socket_dir = SocketDir::new(&format!("cancelled-{attempt}"));
++            let (tdp, incoming_sender) = tdp_with(&socket_dir.0, Rc::new(Cell::new(0)), true);
++            incoming_sender
++                .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                .await
++                .unwrap();
++            incoming_sender.close();
++            tdp.global_cancellation_token.cancel();
++
++            tokio::task::LocalSet::new()
++                .run_until(async {
++                    tdp.monitor_incoming_messages();
++                    tokio::task::yield_now().await;
++                    tdp.archive_late_solutions().await;
++                    assert!(socket_dir.holds_the_block().await);
++                })
++                .await;
++        }
++    }
++
++    #[tokio::test]
++    async fn solution_arriving_while_the_connection_ends_is_archived() {
++        let socket_dir = SocketDir::new("late");
++        let (tdp, incoming_sender) = tdp_with(&socket_dir.0, Rc::new(Cell::new(0)), true);
++
++        let hand_over = async {
++            tokio::time::sleep(Duration::from_millis(100)).await;
++            incoming_sender
++                .send(TemplateDistributionOwned::SubmitSolution(solution()))
++                .await
++                .unwrap();
++            incoming_sender.close();
++        };
++        tokio::join!(tdp.archive_late_solutions(), hand_over);
++
++        assert!(socket_dir.holds_the_block().await);
+     }
+ }
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/mod.rs b/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/mod.rs
+index c0d1c2d..183dec7 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/mod.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/mod.rs
+@@ -3,8 +3,9 @@
+ 
+ use crate::unix_capnp::{
+     DEFAULT_MAX_SAME_TIP_TEMPLATES, FIXED_BLOCK_RESERVED_WEIGHT, INTERRUPT_REPLY_TIMEOUT_MS,
+-    MIN_BLOCK_RESERVED_WEIGHT, SAME_TIP_TEMPLATES_WARN_THRESHOLD, STALE_TEMPLATE_GRACE_PERIOD_SECS,
+-    WEIGHT_FACTOR, v32x::template_distribution_protocol::template_data::TemplateData,
++    LATE_SOLUTIONS_GRACE_MS, MIN_BLOCK_RESERVED_WEIGHT, SAME_TIP_TEMPLATES_WARN_THRESHOLD,
++    STALE_TEMPLATE_GRACE_PERIOD_SECS, WEIGHT_FACTOR,
++    v32x::template_distribution_protocol::template_data::TemplateData,
+ };
+ use async_channel::{Receiver, Sender};
+ use bitcoin_capnp_types::{
+@@ -360,9 +361,27 @@ impl BitcoinCoreSv2TDP {
+             }
+         }
+ 
++        self.archive_late_solutions().await;
++
+         debug!("run() exiting");
+     }
+ 
++    // Writes the solutions to disk that are still on their way when the connection ends.
++    //
++    // Bitcoin Core is not there to take them any more, but each one is a block, and whoever
++    // watches the directory can submit it once the node is back.
++    pub(crate) async fn archive_late_solutions(&self) {
++        let deadline = tokio::time::Instant::now() + Duration::from_millis(LATE_SOLUTIONS_GRACE_MS);
++        while let Ok(Ok(message)) =
++            tokio::time::timeout_at(deadline, self.incoming_messages.recv()).await
++        {
++            if let TemplateDistributionOwned::SubmitSolution(submit_solution) = message {
++                warn!("Received a solution while the connection to Bitcoin Core was ending");
++                self.archive_solution(&submit_solution);
++            }
++        }
++    }
++
+     async fn fetch_template_data(
+         &self,
+         template_ipc_client: BlockTemplateIpcClient,
+@@ -431,6 +450,22 @@ impl BitcoinCoreSv2TDP {
+             .map(|x| x.map(|slice| slice.to_vec()))
+             .collect::<Result<Vec<_>, _>>()?;
+ 
++        // Kept with the template, so that the block of a solution can be written to disk without
++        // asking Bitcoin Core for anything.
++        let mut block_request = template_ipc_client.get_block_request();
++        block_request
++            .get()
++            .get_context()?
++            .set_thread(thread_ipc_client.clone());
++
++        let block = block_request
++            .send()
++            .promise
++            .await?
++            .get()?
++            .get_result()?
++            .to_vec();
++
+         // Create the template data structure
+         let template_data = TemplateData::new(
+             template_id,
+@@ -438,6 +473,7 @@ impl BitcoinCoreSv2TDP {
+             coinbase_tx,
+             block_reward_remaining,
+             merkle_path,
++            block,
+             template_ipc_client,
+         );
+         debug!("TemplateData created successfully");
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/monitors.rs b/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/monitors.rs
+index 9a9066a..7442758 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/monitors.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/monitors.rs
+@@ -304,6 +304,9 @@ impl BitcoinCoreSv2TDP {
+                             }
+                             TemplateDistributionOwned::SubmitSolution(submit_solution) => {
+                                 debug!("Received SubmitSolution for template_id: {}", submit_solution.template_id);
++                                // Ahead of everything that waits for Bitcoin Core, and out of
++                                // reach of the cancellation below.
++                                self_clone.archive_solution(&submit_solution);
+                                 let handling = self_clone.handle_submit_solution(submit_solution);
+                                 // Stop waiting once cancelled (`None`).
+                                 let Some(handled) = self_clone
+diff --git a/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/template_data.rs b/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/template_data.rs
+index df36fcf..4036762 100644
+--- a/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/template_data.rs
++++ b/bitcoin-core-sv2/src/unix_capnp/v32x/template_distribution_protocol/template_data.rs
+@@ -11,7 +11,13 @@ use bitcoin_capnp_types::{
+     proxy_capnp::{thread::Client as ThreadIpcClient, thread_map::Client as ThreadMapIpcClient},
+ };
+ use bitcoin_capnp_types_v32 as bitcoin_capnp_types;
+-use std::{fs::File, io::Write, path::Path, time::Instant};
++use std::{
++    fs::File,
++    io::Write,
++    path::{Path, PathBuf},
++    sync::Arc,
++    time::Instant,
++};
+ use stratum_core::bitcoin::{
+     Target, Transaction, TxOut,
+     block::{Block, Header, Version},
+@@ -26,7 +32,6 @@ use stratum_core::{
+         SubmitSolutionOwned,
+     },
+ };
+-use tokio_util::sync::CancellationToken;
+ use tracing::{debug, error, info, warn};
+ 
+ #[derive(Clone)]
+@@ -36,6 +41,7 @@ pub struct TemplateData {
+     coinbase_tx: Transaction,
+     block_reward_remaining: u64,
+     merkle_path: Vec<Vec<u8>>,
++    block: Arc<Vec<u8>>,
+     template_ipc_client: BlockTemplateIpcClient,
+     retire_at: Option<Instant>,
+ }
+@@ -48,6 +54,7 @@ impl TemplateData {
+         coinbase_tx: Transaction,
+         block_reward_remaining: u64,
+         merkle_path: Vec<Vec<u8>>,
++        block: Vec<u8>,
+         template_ipc_client: BlockTemplateIpcClient,
+     ) -> Self {
+         Self {
+@@ -56,6 +63,7 @@ impl TemplateData {
+             coinbase_tx,
+             block_reward_remaining,
+             merkle_path,
++            block: Arc::new(block),
+             template_ipc_client,
+             retire_at: None,
+         }
+@@ -157,47 +165,20 @@ impl TemplateData {
+         self.header.prev_blockhash.to_byte_array().into()
+     }
+ 
+-    #[allow(clippy::too_many_arguments)]
+-    async fn dump_solution_to_disk(
+-        &self,
+-        thread_map: ThreadMapIpcClient,
+-        solution_coinbase_tx: Transaction,
+-        solution_header_version: u32,
+-        solution_header_timestamp: u32,
+-        solution_header_nonce: u32,
+-        path_dir: &Path,
+-        cancellation_token: CancellationToken,
+-    ) {
+-        let self_clone = self.clone();
+-        let path_dir = path_dir.to_path_buf();
+-        tokio::task::spawn_local(async move {
+-            // Stop waiting once cancelled (`None`): this task runs detached, so nothing else
+-            // would notice a node that stops answering it.
+-            if let Some(Err(e)) = cancellation_token
+-                .run_until_cancelled(self_clone.archive_solution(
+-                    thread_map,
+-                    solution_coinbase_tx,
+-                    solution_header_version,
+-                    solution_header_timestamp,
+-                    solution_header_nonce,
+-                    &path_dir,
+-                ))
+-                .await
+-            {
+-                error!("Not archiving solution: {e}");
+-            }
+-        });
+-    }
+-
+-    async fn archive_solution(
++    /// Writes the block of a solution to `path_dir`, as `<block hash>.dat`.
++    ///
++    /// Nothing here waits: not for Bitcoin Core, which is not asked for anything, and not for the
++    /// disk, as the block is put together and written on a thread of its own. The runtime waits for
++    /// that thread when it is dropped.
++    pub fn archive_solution(
+         &self,
+-        thread_map: ThreadMapIpcClient,
+-        solution_coinbase_tx: Transaction,
+-        solution_header_version: u32,
+-        solution_header_timestamp: u32,
+-        solution_header_nonce: u32,
+-        path_dir: &Path,
++        submit_solution: &SubmitSolutionOwned,
++        path_dir: PathBuf,
+     ) -> Result<(), TemplateDataError> {
++        let solution_coinbase_tx: Transaction =
++            deserialize(&submit_solution.coinbase_tx.to_owned_bytes())
++                .map_err(TemplateDataError::InvalidCoinbaseTx)?;
++
+         // validate the solution
+         if solution_coinbase_tx.version != self.coinbase_tx.version
+             || solution_coinbase_tx.lock_time != self.coinbase_tx.lock_time
+@@ -224,11 +205,11 @@ impl TemplateData {
+         }
+ 
+         let solution_header = Header {
+-            version: Version::from_consensus(solution_header_version as i32),
++            version: Version::from_consensus(submit_solution.version as i32),
+             prev_blockhash: self.header.prev_blockhash,
+             merkle_root: sha256d::Hash::from_byte_array(current_hash).into(),
+-            time: solution_header_timestamp,
+-            nonce: solution_header_nonce,
++            time: submit_solution.ntime,
++            nonce: submit_solution.nonce,
+             bits: self.header.bits,
+         };
+ 
+@@ -236,62 +217,30 @@ impl TemplateData {
+             .validate_pow(solution_header.target())
+             .map_err(TemplateDataError::InvalidSolutionPoW)?;
+ 
+-        debug!("Creating a dedicated thread IPC client for getBlock request");
+-        let thread_ipc_client = thread_map
+-            .make_thread_request()
+-            .send()
+-            .promise
+-            .await?
+-            .get()?
+-            .get_result()?;
+-
+-        let mut template_block_request = self.template_ipc_client.get_block_request();
+-        template_block_request
+-            .get()
+-            .get_context()?
+-            .set_thread(thread_ipc_client);
+-        let template_block_response = template_block_request.send().promise.await?;
+-
+-        // Deserialize the complete block template from Bitcoin Core's serialization format
+-        let mut solution_block: Block = deserialize(template_block_response.get()?.get_result()?)
+-            .map_err(TemplateDataError::InvalidTemplateBlock)?;
+-
+-        solution_block.txdata[0] = solution_coinbase_tx;
+-        solution_block.header = solution_header;
+-
+-        let solution_block_bytes = serialize(&solution_block);
+-        let solution_block_hash = solution_block.block_hash().to_string();
+-        let solution_block_path = path_dir.join(format!("{solution_block_hash}.dat"));
+-
+-        std::fs::create_dir_all(path_dir).map_err(TemplateDataError::FailedToWriteSolution)?;
+-        File::create(&solution_block_path)
+-            .and_then(|mut file| file.write_all(&solution_block_bytes))
+-            .map_err(TemplateDataError::FailedToWriteSolution)?;
+-        info!(
+-            "Solution block dumped to: {}",
+-            solution_block_path.display()
+-        );
++        let template_block = self.block.clone();
++        tokio::task::spawn_blocking(move || {
++            match write_solution(
++                &template_block,
++                solution_header,
++                solution_coinbase_tx,
++                &path_dir,
++            ) {
++                Ok(path) => info!("Solution block dumped to: {}", path.display()),
++                Err(e) => error!("Not archiving solution: {e}"),
++            }
++        });
+ 
+         Ok(())
+     }
+ 
+-    /// Submits a solution to Bitcoin Core, and archives it once Bitcoin Core holds its block.
++    /// Submits a solution to Bitcoin Core.
+     pub async fn submit_solution(
+         &self,
+         submit_solution: SubmitSolutionOwned,
+         thread_ipc_client: ThreadIpcClient,
+-        thread_map: ThreadMapIpcClient,
+-        path_dir: &Path,
+-        cancellation_token: CancellationToken,
+     ) -> Result<(), TemplateDataError> {
+         let solution_coinbase_tx_bytes = submit_solution.coinbase_tx.to_owned_bytes();
+ 
+-        let solution_coinbase_tx: Transaction =
+-            deserialize(&solution_coinbase_tx_bytes).map_err(|e| {
+-                error!("SubmitSolution.coinbase_tx is invalid: {}", e);
+-                TemplateDataError::InvalidCoinbaseTx(e)
+-            })?;
+-
+         let mut submit_solution_request = self.template_ipc_client.submit_solution_request();
+         let mut submit_solution_request_params = submit_solution_request.get();
+ 
+@@ -332,21 +281,6 @@ impl TemplateData {
+             info!("Bitcoin Core already had the block submitted via submitSolution");
+         }
+ 
+-        // Bitcoin Core holding the block, taken in this call or before it, is what makes the
+-        // solution worth archiving. The checks `dump_solution_to_disk` runs establish that a
+-        // solution is well formed and carries the work it claims, not that the node took the block
+-        // it belongs to, so archiving any earlier would keep blocks Bitcoin Core rejected.
+-        self.dump_solution_to_disk(
+-            thread_map,
+-            solution_coinbase_tx,
+-            submit_solution.version,
+-            submit_solution.ntime,
+-            submit_solution.nonce,
+-            path_dir,
+-            cancellation_token,
+-        )
+-        .await;
+-
+         Ok(())
+     }
+ }
+@@ -473,3 +407,33 @@ impl TemplateData {
+             .map_err(|_| TemplateDataError::FailedToCreateMerklePathSeq)
+     }
+ }
++
++// Puts the solved block together and writes it to `path_dir`.
++//
++// It appears there under its final name only once it is complete and on the disk, so whoever watches
++// the directory never reads half a block, and a power cut does not leave one behind either.
++fn write_solution(
++    template_block: &[u8],
++    solution_header: Header,
++    solution_coinbase_tx: Transaction,
++    path_dir: &Path,
++) -> Result<PathBuf, TemplateDataError> {
++    let mut block: Block =
++        deserialize(template_block).map_err(TemplateDataError::InvalidTemplateBlock)?;
++    block.header = solution_header;
++    block.txdata[0] = solution_coinbase_tx;
++
++    let path = path_dir.join(format!("{}.dat", block.block_hash()));
++    let unfinished_path = path.with_extension("part");
++    std::fs::create_dir_all(path_dir)
++        .and_then(|()| File::create(&unfinished_path))
++        .and_then(|mut file| {
++            file.write_all(&serialize(&block))?;
++            file.sync_all()
++        })
++        .and_then(|()| std::fs::rename(&unfinished_path, &path))
++        .and_then(|()| File::open(path_dir)?.sync_all())
++        .map_err(TemplateDataError::FailedToWriteSolution)?;
++
++    Ok(path)
++}

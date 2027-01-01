@@ -74,6 +74,15 @@ ZUSAMMENGESETZT = {
     "t(titel)": ["el_weg_heimnetz", "el_weg_tor"],
     "t(weg.grund)": ["el_heimnetz_compose_alt", "el_heimnetz_aus",
                      "el_tor_aus", "el_tor_wartet", "el_heim_host_fehlt"],
+    # Mining: was der Pool gerade tut, was dazu zu sagen ist, und warum er
+    # Shares ablehnt -- aus miLage() und MI_GRUENDE. Befund vom 01.01.2027.
+    "t(zeile_)": ["mi_l_ohne_adresse", "mi_l_startet", "mi_l_erstsync",
+                  "mi_l_core"],
+    't(problem, { meldung: dienst.meldung || dienst.grund || "—" })': [
+        "mi_p_ohne_adresse", "mi_p_keine_auskunft", "mi_p_erstsync",
+        "mi_p_core_weg", "mi_p_core_abbild_alt", "mi_p_nicht_bereit"],
+    "t(MI_GRUENDE[grund])": ["mi_g_zu_spaet", "mi_g_doppelt",
+                             "mi_g_zu_leicht", "mi_g_ungueltig"],
     # Die Kopfzeile der Wegwissen-Tafel wird ueber eine Schluesselliste
     # gebaut -- fuenf Spalten, fuenf Texte. Befund vom 22.09.2026.
     "t(k)": ["wg_von", "wg_nach", "wg_trug", "wg_fehl", "wg_wann"],

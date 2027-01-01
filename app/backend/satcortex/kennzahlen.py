@@ -199,6 +199,22 @@ def kanalkosten(gebuehren: Dict[str, float],
     return aus
 
 
+def netzleistung(knoten: rpc.Knoten) -> Optional[float]:
+    """Wie viele Versuche je Sekunde das ganze Netz macht.
+
+    Gemessen werden kann das nicht, nur geschaetzt: Core rechnet aus, wie viel
+    Arbeit in den letzten 120 Bloecken steckt und wie lange sie gedauert haben
+    (src/rpc/mining.cpp, GetNetworkHashPS).
+    """
+    try:
+        wert = knoten.ruf("getnetworkhashps")
+    except (rpc.NichtErreichbar, rpc.RpcFehler) as fehler:
+        log.debug("Netzleistung nicht zu haben: %s", fehler)
+        return None
+    return (float(wert) if isinstance(wert, (int, float))
+            and not isinstance(wert, bool) and wert > 0 else None)
+
+
 def schwierigkeit(knoten: rpc.Knoten, lage: Dict[str, Any],
                   jetzt: Optional[float] = None) -> Dict[str, Any]:
     """Wie schwer Schuerfen gerade ist -- und wohin es geht.

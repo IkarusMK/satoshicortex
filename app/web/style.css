@@ -2583,21 +2583,33 @@ h5.el-weg { margin: 16px 0 2px; font-size: 13px; font-weight: 600; color: var(--
 .aktionszeile > .btn { flex-shrink: 0; }
 .aktionszeile > span { flex: 1 1 16em; min-width: 0; }
 
-/* ── Der eigene Mining-Pool (31.12.2026) ─────────────────────────────────── */
-.mi-kopf, .mi-verlauf-kopf {
+/* ── Der eigene Mining-Pool (31.12.2026, neu gebaut am 01.01.2027) ───────── */
+.mi-kopf, .mi-haupt {
   display: flex; justify-content: space-between; align-items: flex-start;
   flex-wrap: wrap; gap: 10px 16px;
 }
-.mi-kopf { margin-bottom: 18px; }
 .mi-kopf h2 { font-size: 24px; line-height: 1.25; overflow-wrap: anywhere; }
-#mi-name-form { margin: -6px 0 18px; }
-/* Vier Zahlen: am Rechner nebeneinander, auf dem Handy zwei und zwei. */
-#mi-stand .lu-zahlen { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); }
-#mi-name-meldung { margin-bottom: 14px; }
-#mi-name-meldung:empty { display: none; }
-#mi-verlauf-kasten { margin: 22px 0; }
-.mi-verlauf-kopf { align-items: center; margin-bottom: 8px; }
-.mi-verlauf-kopf h3, .mi-verlauf-kopf .segmente { margin: 0; }
+.mi-lage { display: flex; align-items: center; gap: 8px; margin-top: 4px;
+           font-size: 13.5px; }
+.mi-licht { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%;
+            background: var(--dim); }
+.mi-licht.an { background: var(--ok); box-shadow: 0 0 0 4px rgb(52 211 153 / .16); }
+.mi-licht.warnt { background: var(--warn); box-shadow: 0 0 0 4px rgb(251 191 36 / .16); }
+.mi-art { padding: 4px 12px; border: 1px solid var(--border); border-radius: 999px;
+          color: var(--dim); font-size: 12px; white-space: nowrap; }
+#mi-problem { margin-top: 16px; }
+#mi-problem .btn { margin-top: 12px; }
+#mi-lokal { margin-top: 16px; }
+.mi-haupt { margin-top: 26px; align-items: flex-end; }
+.mi-haupt h3 { margin-bottom: 2px; }
+.mi-haupt .segmente { margin: 0; }
+/* Die eine Zahl, wegen der man herkommt. */
+.mi-leistung { display: flex; align-items: baseline; gap: 10px;
+               font-family: var(--mono); font-size: clamp(38px, 7vw, 54px);
+               font-weight: 600; line-height: 1.1; white-space: nowrap;
+               font-variant-numeric: tabular-nums; }
+.mi-leistung small { font-size: .42em; font-weight: 500; color: var(--dim); }
+#mi-verlauf { margin-top: 18px; }
 /* Seitlich wischen liest ab, nach oben und unten rollt weiter die Seite. */
 .mi-bild { display: block; max-width: 100%; touch-action: pan-y; }
 .mi-bild:focus-visible { outline: 2px solid var(--btc); outline-offset: 4px;
@@ -2608,6 +2620,89 @@ h5.el-weg { margin: 16px 0 2px; font-size: 13px; font-weight: 600; color: var(--
 }
 .mi-flaeche { fill: var(--btc); opacity: .12; }
 .mi-punkt { fill: var(--btc); stroke: var(--bg); stroke-width: 2; }
-/* Feste Hoehe: beim Ablesen darf die Liste darunter nicht springen. */
+/* Feste Hoehe: beim Ablesen darf darunter nichts springen. */
 #mi-ablesen { min-height: 1.6em; margin-top: 4px; }
-#mi-geschaetzt, #mi-aussicht { margin-top: 10px; }
+
+/* Zahlen mit Namen: am Rechner in einer Reihe, auf dem Handy je zwei. Eine
+   Linie statt Kaesten -- es sind Angaben, keine Knoepfe. */
+.mi-zahlen { display: grid; gap: 20px 24px;
+             grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+/* Sechs in einer Reihe, sobald die Seite so breit ist. */
+#mi-kennzahlen { margin-top: 18px; padding-top: 20px; column-gap: 18px;
+                 border-top: 1px solid var(--border);
+                 grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+.mi-zahlen > div { min-width: 0; }
+.mi-zahlen .bez { color: var(--dim); font-size: 11px; letter-spacing: .06em;
+                  text-transform: uppercase; }
+.mi-zahlen .wert { margin-top: 3px; font-family: var(--mono); font-size: 20px;
+                   font-weight: 600; line-height: 1.25; white-space: nowrap;
+                   font-variant-numeric: tabular-nums; }
+.mi-zahlen .zusatz { margin-top: 2px; color: var(--dim); font-size: 12.5px;
+                     line-height: 1.4; overflow-wrap: anywhere; }
+
+/* Der Punkt vor dem Namen. Dasselbe steht in der naechsten Spalte in Worten:
+   Farbe allein sagt nicht jedem etwas. */
+.ausw-tabelle td.mi-geraet {
+  padding-left: 18px; font-weight: 600; overflow-wrap: anywhere;
+  background: radial-gradient(circle 4px at 4px 50%, var(--dim) 94%, transparent);
+}
+.ausw-tabelle td.mi-geraet.aktiv {
+  background-image: radial-gradient(circle 4px at 4px 50%, var(--ok) 94%, transparent);
+}
+.ausw-tabelle td.mi-geraet.still {
+  background-image: radial-gradient(circle 4px at 4px 50%, var(--warn) 94%, transparent);
+}
+#mi-geraete tr:has(> .mi-geraet.weg) td { color: var(--dim); }
+/* Acht Spalten brauchen gut 800 Punkte. Zwischen Handy und Rechner sind
+   weniger da -- auf dem Tablet hochkant neben der Leiste nur 518 --, und dann
+   stuende die letzte Spalte ausserhalb. Dort wird aus jeder Zeile eine kleine
+   Karte: der Name, darunter die Werte nebeneinander. Gemessen wird der
+   Kasten, nicht das Fenster. */
+#mi-geraete, #mi-funde { container: mi-tabelle / inline-size; }
+@media (min-width: 641px) {
+  @container mi-tabelle (max-width: 840px) {
+    .ausw-tabelle { overflow-x: visible; }
+    table.stapel, table.stapel tbody { display: block; }
+    table.stapel tr:has(> th) { display: none; }
+    table.stapel tr {
+      display: grid; gap: 10px 20px; padding: 14px 0;
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      border-bottom: 1px solid var(--border);
+    }
+    table.stapel tr:last-child { border-bottom: 0; }
+    .ausw-tabelle table.stapel td {
+      padding: 0; border: 0; text-align: left; white-space: normal;
+    }
+    table.stapel td::before {
+      content: attr(data-titel); display: block; margin-bottom: 2px;
+      color: var(--dim); font: 400 10.5px/1.5 var(--sans);
+      letter-spacing: .06em; text-transform: uppercase;
+    }
+    .ausw-tabelle table.stapel td.mi-geraet {
+      grid-column: 1 / -1; padding-left: 18px; font-size: 15px;
+    }
+    table.stapel td.mi-geraet::before { content: none; }
+  }
+}
+#mi-ziele .note { margin-top: 12px; overflow-wrap: anywhere; }
+#mi-gruende { margin-top: 12px; }
+#mi-gruende:empty { display: none; }
+.mi-buendig { margin: 14px 0 0; }
+.mi-buendig p + p { margin-top: 8px; }
+.mi-keiner { font-size: 15px; }
+/* Passt der Knopf nicht mehr daneben, klebt er sonst am Wert. */
+#mi-werte .stat .v .btn { margin: 4px 0; }
+#mi-aussicht { margin-top: 10px; max-width: 78ch; }
+#mi-aussicht:empty { display: none; }
+#mi-panel .switch { margin-top: 22px; }
+@media (max-width: 640px) {
+  .mi-zahlen, #mi-kennzahlen {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 16px;
+  }
+  .mi-zahlen .wert { font-size: 18px; }
+  /* Der Name ist die Ueberschrift der Karte, nicht einer ihrer Werte. */
+  .ausw-tabelle table.stapel td.mi-geraet {
+    justify-content: flex-start; padding-left: 18px; font-size: 15px;
+  }
+  .ausw-tabelle table.stapel td.mi-geraet::before { content: none; }
+}

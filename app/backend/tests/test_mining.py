@@ -1,42 +1,32 @@
-"""Solo-Mining an der eigenen Node (seit 1.9.0) -- Konfiguration und Anzeige.
+"""Solo-Mining an der eigenen Node -- Konfiguration und Auskunft des Pools.
 
 Was hier geprueft wird:
-  * der Mining-Dienst bekommt einen EIGENEN RPC-Zugang, und der kann genau
-    die vier Befehle, die public-pool an Core schickt -- nicht mehr,
-  * dieser Zugang kommt erst mit dem ersten Einschalten in die bitcoind.conf
-    und bleibt danach stehen, auch beim Umschalten der Heimnetz-Freigabe,
-  * die Datei fuer den Dienst traegt nur, was public-pool liest, ohne
-    Zeitstempel (jede neue Pruefsumme startet den Dienst neu) und ohne
-    Gebuehrenadresse,
-  * die Anzeige nimmt aus der Antwort von public-pool nur, was sie braucht,
-    und rechnet die Aussicht auf einen Block ehrlich aus.
+  * die Zeile fuer den Mining-Socket kommt erst mit dem ersten Einschalten in
+    die bitcoind.conf, bleibt danach stehen und verdraengt den RPC-Zugang, den
+    public-pool bis 1.12.0 hatte,
+  * die pool.conf ist gueltiges TOML, traegt nur, was der Pool liest, ohne
+    Zeitstempel (jede neue Pruefsumme startet den Dienst neu) -- und ohne
+    Adresse steht auch keine darin,
+  * die Auskunft des Pools kommt von einem anderen Programm: was nicht passt,
+    zaehlt nicht, und es bringt hier nichts um.
 
-Was Core aus dem Zugang macht, misst test_mining_core.py an einem echten
-Knoten. Die Schnittstelle der Anwendung prueft test_mining_api.py.
+Die Schnittstelle der Anwendung prueft test_mining_api.py, das Zaehlwerk
+test_mining_buch.py, gefundene Bloecke test_mining_funde.py.
 """
 import json
 import pathlib
-import re
+import tomllib
 
 import pytest
 
-from satcortex import mining, nodeconfig, rpcauth
+from satcortex import mining, miningschluessel, nodeconfig, rpcauth
 
 WURZEL = pathlib.Path(__file__).resolve().parents[3]
-
-# Die Aufrufe von callRpc in public-pool, src/services/bitcoin-rpc.service.ts
-# (benjamin-wilson/public-pool, Commit 96a9202c11de, gelesen am 05.12.2026).
-# Absichtlich hier noch einmal von Hand und nicht aus nodeconfig gelesen --
-# sonst pruefte der Test die Liste gegen sich selbst.
-PUBLIC_POOL = {"getrpcinfo", "getblocktemplate", "getmininginfo",
-               "submitblock"}
 HEIMNETZ = "192.168.1.0/24"
-
-
-def _whitelists(conf):
-    return {z.split("=", 1)[1].split(":", 1)[0]:
-            set(z.split(":", 1)[1].split(","))
-            for z in nodeconfig.wirksam(conf) if z.startswith("rpcwhitelist=")}
+NETZ = "10.83.33.0/24"
+# Aus BIP 173, Abschnitt "Examples" -- gehoert niemandem hier.
+ADRESSE = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+SCHLUESSEL = miningschluessel.Poolschluessel("A" * 50, "B" * 110, "9" * 51)
 
 
 def _benutzer(conf):
@@ -46,154 +36,150 @@ def _benutzer(conf):
 
 def _mit_mining(heimnetz=HEIMNETZ):
     return nodeconfig.baue_bitcoind(nodeconfig.Knoteneinstellungen(
-        rpc_heimnetz=heimnetz,
-        mining_rpcauth=rpcauth.erzeuge(nodeconfig.MINING_BENUTZER).rpcauth))
+        rpc_heimnetz=heimnetz, mining_ipc=True))
 
 
-# ── Der Zugang in der bitcoind.conf ─────────────────────────────────────────
+def _wie_1_12(conf):
+    """Der Stand, den ein Knoten mit public-pool auf der Platte hat."""
+    alt = rpcauth.erzeuge(nodeconfig.FRUEHERER_MINING_BENUTZER)
+    zeilen = conf.replace("ipcbind=unix\n", "").split("\n")
+    i = zeilen.index("rpcwhitelistdefault=0")
+    return "\n".join(zeilen[:i] + [
+        "# Der Mining-Dienst holt hier Blockvorlagen.",
+        f"rpcauth={alt.rpcauth}",
+        "rpcwhitelist=mining:getblocktemplate,submitblock"] + zeilen[i:])
 
-def test_der_mining_zugang_kann_genau_was_public_pool_schickt():
-    assert set(nodeconfig.MINING_BEFEHLE) == PUBLIC_POOL
+
+# ── Der Socket in der bitcoind.conf ─────────────────────────────────────────
+
+def test_mit_mining_steht_der_socket_in_der_datei_und_kein_zugang():
     conf = _mit_mining()
-    assert _whitelists(conf)["mining"] == PUBLIC_POOL
-    assert _benutzer(conf) == ["mining", "satcortex", "sparrow"]
+    assert nodeconfig.wirksam(conf).count("ipcbind=unix") == 1
+    assert nodeconfig.lies_mining_ipc(conf)
+    assert _benutzer(conf) == ["satcortex", "sparrow"]
 
 
-def test_ohne_einschalten_steht_kein_mining_zugang_in_der_datei():
-    """Wer nie mined, bekommt keinen Zugang, den niemand braucht."""
+def test_ohne_einschalten_steht_nichts_davon_in_der_datei():
     conf = nodeconfig.baue_bitcoind(nodeconfig.Knoteneinstellungen())
-    assert "mining" not in _benutzer(conf)
-    assert "mining" not in _whitelists(conf)
-    assert nodeconfig.lies_mining_rpcauth(conf) == ""
-
-
-def test_rpcwhitelistdefault_steht_auch_mit_zwei_listen_genau_einmal():
-    """Ohne die Zeile bekaemen Anwendung und LND (Cookie) eine LEERE Liste.
-    Zweimal schadete nicht -- aber jede Zeile mehr ist eine, die beim
-    naechsten Umbau vergessen wird."""
-    for heimnetz in (HEIMNETZ, ""):
-        zeilen = nodeconfig.wirksam(_mit_mining(heimnetz))
-        assert zeilen.count("rpcwhitelistdefault=0") == 1, heimnetz
-        assert "satcortex" not in _whitelists(_mit_mining(heimnetz))
+    assert not nodeconfig.lies_mining_ipc(conf)
+    assert "ipcbind" not in conf
 
 
 def test_ohne_mining_bleibt_der_block_zeichen_fuer_zeichen_wie_bisher():
     """Jede Aenderung an der Datei startet bitcoind neu. Wer Mining nie
     einschaltet, darf durch das Update keinen Neustart bekommen."""
     sparrow = rpcauth.erzeuge(nodeconfig.WALLET_BENUTZER).rpcauth
-    vorher = nodeconfig.rpc_freigabe_block(HEIMNETZ, "10.83.33.0/24", sparrow)
-    nachher = nodeconfig.rpc_freigabe_block(HEIMNETZ, "10.83.33.0/24", sparrow,
-                                            "")
-    assert nachher == vorher
-    assert vorher.splitlines()[-1] == "rpcwhitelistdefault=0"
+    block = nodeconfig.rpc_freigabe_block(HEIMNETZ, NETZ, sparrow)
+    assert nodeconfig.rpc_freigabe_block(
+        HEIMNETZ, NETZ, sparrow, False) == block
+    # Genau so hat 1.12.0 ihn ohne Mining geschrieben.
+    assert block.splitlines()[-4:] == [
+        "# Ohne diese Zeile bekaemen alle anderen Zugaenge -- die",
+        "# Anwendung, LND ueber das Cookie -- mit der Zeile darueber eine",
+        "# LEERE Liste.",
+        "rpcwhitelistdefault=0"]
 
 
 @pytest.mark.parametrize("schritte", [
     [HEIMNETZ], [""], [HEIMNETZ, ""], ["", HEIMNETZ, HEIMNETZ]])
-def test_das_umschalten_der_freigabe_behaelt_den_mining_zugang(schritte):
-    vorher = _mit_mining()
-    conf = vorher
+def test_das_umschalten_der_freigabe_behaelt_den_socket(schritte):
+    conf = _mit_mining()
     for heimnetz in schritte:
         conf = nodeconfig.setze_rpc_freigabe(conf, heimnetz)
-    assert (nodeconfig.lies_mining_rpcauth(conf)
-            == nodeconfig.lies_mining_rpcauth(vorher) != "")
-    assert _whitelists(conf)["mining"] == PUBLIC_POOL
+    assert nodeconfig.wirksam(conf).count("ipcbind=unix") == 1
     assert nodeconfig.wirksam(conf).count("rpcwhitelistdefault=0") == 1
     assert nodeconfig.setze_rpc_freigabe(conf, schritte[-1]) == conf
 
 
-def test_einschalten_traegt_den_zugang_in_eine_bestehende_datei_ein():
+def test_einschalten_traegt_den_socket_in_eine_bestehende_datei_ein():
     alt = nodeconfig.baue_bitcoind(nodeconfig.Knoteneinstellungen())
-    zugang = rpcauth.erzeuge(nodeconfig.MINING_BENUTZER)
-    neu = nodeconfig.setze_rpc_freigabe(alt, "", mining_rpcauth=zugang.rpcauth)
-    assert nodeconfig.lies_mining_rpcauth(neu) == zugang.rpcauth
-    assert _whitelists(neu)["mining"] == PUBLIC_POOL
+    neu = nodeconfig.setze_rpc_freigabe(alt, "", mining_ipc=True)
+    assert nodeconfig.lies_mining_ipc(neu)
     # Sparrow und die Anwendung stehen unveraendert da.
     assert (nodeconfig.lies_wallet_rpcauth(neu)
             == nodeconfig.lies_wallet_rpcauth(alt))
-    assert _benutzer(neu) == ["mining", "satcortex", "sparrow"]
-    # Und noch einmal dasselbe aendert nichts.
-    assert nodeconfig.setze_rpc_freigabe(
-        neu, "", mining_rpcauth=zugang.rpcauth) == neu
+    assert _benutzer(neu) == ["satcortex", "sparrow"]
+    assert nodeconfig.setze_rpc_freigabe(neu, "", mining_ipc=True) == neu
 
 
-def test_die_zeile_der_anwendung_ist_nie_der_mining_zugang():
+def test_der_fruehere_rpc_zugang_verschwindet():
+    """Niemand benutzt ihn mehr. Ein Zugang, den niemand braucht, ist eine
+    offene Tuer."""
+    alt = _wie_1_12(_mit_mining())
+    assert nodeconfig.hat_frueheren_mining_zugang(alt)
+    assert _benutzer(alt) == ["mining", "satcortex", "sparrow"]
+    neu = nodeconfig.setze_rpc_freigabe(alt, HEIMNETZ, mining_ipc=True)
+    assert not nodeconfig.hat_frueheren_mining_zugang(neu)
+    assert "mining:" not in neu and _benutzer(neu) == ["satcortex", "sparrow"]
+    assert neu == nodeconfig.setze_rpc_freigabe(neu, HEIMNETZ)
+
+
+def test_die_zeile_der_anwendung_ist_nie_der_fruehere_mining_zugang():
     with pytest.raises(ValueError):
         nodeconfig.setze_app_rpcauth(
-            _mit_mining(),
-            rpcauth.erzeuge(nodeconfig.MINING_BENUTZER).rpcauth)
+            _mit_mining(), rpcauth.erzeuge("mining").rpcauth)
 
 
-# ── Die Datei fuer den Dienst ───────────────────────────────────────────────
+# ── Die Datei fuer den Pool ─────────────────────────────────────────────────
 
-def _werte(conf):
-    werte = {}
-    for zeile in conf.split("\n"):
-        if zeile and not zeile.startswith("#"):
-            schluessel, wert = zeile.split("=", 1)
-            assert schluessel not in werte, schluessel
-            werte[schluessel] = wert
-    return werte
-
-
-def test_die_pool_datei_traegt_was_public_pool_braucht():
-    zugang = rpcauth.erzeuge(nodeconfig.MINING_BENUTZER)
-    werte = _werte(mining.baue_conf("10.83.33.11", 8332, zugang))
-    assert werte["BITCOIN_RPC_URL"] == "http://10.83.33.11"
-    assert werte["BITCOIN_RPC_PORT"] == "8332"
-    assert werte["BITCOIN_RPC_USER"] == "mining"
-    assert werte["BITCOIN_RPC_PASSWORD"] == zugang.passwort
-    # rawblock -- das sendet bitcoind ohnehin schon (bitcoin.conf.tmpl), und
-    # genau das abonniert public-pool (sock.subscribe('rawblock')).
-    assert werte["BITCOIN_ZMQ_HOST"] == "tcp://10.83.33.11:28332"
-    assert werte["STRATUM_PORT"] == "3333"
-    assert werte["API_PORT"] == "3334"
-    assert werte["NETWORK"] == "mainnet"
-    assert werte["API_SECURE"] == "false"
+def test_die_pool_datei_traegt_was_der_pool_braucht():
+    """Die Namen stehen in pool-apps/pool/src/lib/config.rs (sv2-apps,
+    Commit e7f6e52c56c9). Jede Zeile hier ist am 01.01.2027 mit dem echten
+    Programm gelaufen."""
+    d = tomllib.loads(mining.baue_conf(SCHLUESSEL, ADRESSE))
+    assert d == {
+        "listen_address": "0.0.0.0:3333",
+        "monitoring_address": "0.0.0.0:3334",
+        "monitoring_cache_refresh_secs": 5,
+        "static_private_key": "A" * 50,
+        "certificate": "B" * 110,
+        "authority_public_key": "9" * 51,
+        "pool_signature": "SatoshiCortex",
+        "shares_per_minute": 6.0,
+        "share_batch_size": 1,
+        "coinbase_reward_script": f"addr({ADRESSE})",
+        "template_provider_type": {"BitcoinCoreIpc": {
+            "network": "mainnet", "data_dir": "/fast/bitcoind",
+            "fee_threshold": 1000, "min_interval": 30}},
+    }
 
 
-def test_die_pool_datei_kennt_keine_gebuehr_und_keine_fremden_dienste():
-    """DEV_FEE_ADDRESS leer heisst bei public-pool: 100 % an den Miner
-    (StratumV1Client.ts, sendNewMiningJob). Und nichts von dem, was Daten
-    nach draussen schickt -- Telegram, Discord, das Melden hoher Shares an
-    web.public-pool.io."""
-    werte = _werte(mining.baue_conf(
-        "10.83.33.11", 8332, rpcauth.erzeuge(nodeconfig.MINING_BENUTZER)))
-    assert werte["DEV_FEE_ADDRESS"] == ""
-    for fremd in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_CLIENTID",
-                  "EXTERNAL_SHARE_SUBMISSION_ENABLED", "BRAIINS_ACCESS_TOKEN",
-                  "SHARE_SUBMISSION_URL", "BITCOIN_RPC_COOKIEFILE"):
-        assert fremd not in werte, fremd
+def test_ohne_adresse_steht_keine_darin_und_keine_fremde():
+    """Mit einer Ersatzadresse ginge ein Fund an jemand anderen. Ohne nimmt
+    der Pool keinen Miner an, und die Seite sagt warum."""
+    conf = mining.baue_conf(SCHLUESSEL)
+    assert "coinbase_reward_script" not in tomllib.loads(conf)
+    assert "addr(" not in conf
 
 
 def test_die_pool_datei_ist_bei_gleichen_werten_gleich():
-    """Kein Zeitstempel: der Waechter im Container startet den Dienst bei
-    jeder neuen Pruefsumme neu."""
-    zugang = rpcauth.erzeuge(nodeconfig.MINING_BENUTZER)
-    assert (mining.baue_conf("10.83.33.11", 8332, zugang)
-            == mining.baue_conf("10.83.33.11", 8332, zugang))
-
-
-def test_der_zmq_port_ist_der_aus_der_vorlage():
-    vorlage = nodeconfig.lade_vorlage("bitcoin.conf.tmpl")
-    assert f"zmqpubrawblock=tcp://0.0.0.0:{mining.ZMQ_BLOCK_PORT}" in vorlage
+    assert (mining.baue_conf(SCHLUESSEL, ADRESSE, "Mein Pool")
+            == mining.baue_conf(SCHLUESSEL, ADRESSE, "Mein Pool"))
 
 
 @pytest.mark.parametrize("schlecht", [
-    "10.83.33.11\nDEV_FEE_ADDRESS=bc1qfremd", "10.83.33.11 # x", "",
-    "http://10.83.33.11"])
-def test_die_pool_datei_nimmt_keine_fremden_zeilen_an(schlecht):
+    f'{ADRESSE})"\ncoinbase_reward_script = "addr(bc1qfremd',
+    f"{ADRESSE} ", "bc1q", "addr(x)", ADRESSE + ")", "bc1q" + "x" * 100])
+def test_die_pool_datei_nimmt_keine_fremde_zeile_als_adresse(schlecht):
     with pytest.raises(ValueError):
-        mining.baue_conf(schlecht, 8332,
-                         rpcauth.erzeuge(nodeconfig.MINING_BENUTZER))
+        mining.baue_conf(SCHLUESSEL, schlecht)
+
+
+def test_ein_schluessel_mit_folgen_kommt_nicht_hinein():
+    schlecht = miningschluessel.Poolschluessel('x"\na = 1', "B", "9")
+    with pytest.raises(ValueError):
+        mining.baue_conf(schlecht, ADRESSE)
+    with pytest.raises(ValueError):
+        mining.baue_conf(SCHLUESSEL, ADRESSE, netz="main")
+    with pytest.raises(ValueError):
+        mining.baue_conf(SCHLUESSEL, ADRESSE, knoten_ordner='/x"\ny')
 
 
 # ── Der eigene Name des Pools ───────────────────────────────────────────────
 
 def _mit_name(name):
-    return _werte(mining.baue_conf(
-        "10.83.33.11", 8332, rpcauth.erzeuge(nodeconfig.MINING_BENUTZER),
-        name=name))["POOL_IDENTIFIER"]
+    return tomllib.loads(
+        mining.baue_conf(SCHLUESSEL, ADRESSE, name))["pool_signature"]
 
 
 @pytest.mark.parametrize("name,steht_da", [
@@ -208,10 +194,9 @@ def test_der_eigene_name_steht_in_der_pool_datei(name, steht_da):
 
 
 @pytest.mark.parametrize("schlecht", [
-    # Eine zweite Zeile waere eine zweite Einstellung -- hier 1,5 % Gebuehr.
-    "Pool\nDEV_FEE_ADDRESS=bc1qfremd", "Pool\rX=1",
-    # In einer .env beginnt mit # ein Kommentar, und Anfuehrungszeichen am
-    # Anfang verschwinden: im Block stuende etwas anderes als auf der Seite.
+    # Eine zweite Zeile waere eine zweite Einstellung -- hier eine fremde
+    # Adresse fuer die Belohnung.
+    'Pool"\ncoinbase_reward_script = "addr(bc1qfremd)', "Pool\rX=1",
     "Pool # 1", '"Pool"', "'Pool'", "`Pool`", "Pool=1", "$HOME", "Pool\\n",
     "M\u00fcller", "Pool \u26cf", "Pool\x00", "A" * (mining.POOLNAME_MAX + 1),
     None, 7])
@@ -222,190 +207,60 @@ def test_ein_name_mit_folgen_wird_abgelehnt(schlecht):
         _mit_name(schlecht)
 
 
-# ── Was die Anzeige aus public-pool nimmt ───────────────────────────────────
+# ── Was im Miner steht ──────────────────────────────────────────────────────
 
-INFO = {
-    "blockData": [{"height": 900001, "minerAddress": "bc1qbeispiel",
-                   "worker": "nerd", "sessionId": "abcd1234"}],
-    "userAgents": [
-        {"userAgent": "NerdMinerV2", "count": "2",
-         "bestDifficulty": "0.4321", "totalHashRate": "156000.5"},
-        {"userAgent": "bitaxe/BM1370", "count": 1,
-         "bestDifficulty": 1234567.0, "totalHashRate": 1.1e12},
-    ],
-    "highScores": [{"updatedAt": "2026-12-05T10:00:00.000Z",
-                    "bestDifficulty": 2345678.9,
-                    "bestDifficultyUserAgent": "bitaxe/BM1370"}],
-    "uptime": "2026-12-05T09:00:00.000Z",
-}
-
-
-def test_die_anzeige_nimmt_geraete_leistung_und_bestwerte():
-    d = mining.werte_aus(INFO)
-    assert d["geraete"] == 3
-    assert d["hashrate"] == pytest.approx(156000.5 + 1.1e12)
-    assert d["arten"][0] == {"name": "NerdMinerV2", "platz": "", "anzahl": 2,
-                             "ungemessen": 0,
-                             "hashrate": 156000.5, "beste": 0.4321,
-                             "schnitt": None, "zuletzt": None}
-    assert d["beste_je"] == pytest.approx(2345678.9)
-    assert d["bloecke"] == [900001]
-    # Die Adresse, an die ein gefundener Block ging, gehoert nicht in die
-    # Anzeige -- sie steht im Miner und in der Kette.
-    assert "bc1qbeispiel" not in json.dumps(d)
+@pytest.mark.parametrize("kennung,name,adresse", [
+    ("NerdMiner", "NerdMiner", ""),
+    ("bitaxe.keller", "bitaxe.keller", ""),
+    (f"{ADRESSE}.NerdMiner", "NerdMiner", ADRESSE),
+    (ADRESSE, "", ADRESSE),
+    (f"sri/solo/{ADRESSE}/Mac/Buero", "Mac/Buero", ADRESSE),
+    (f"sri/solo/{ADRESSE}", "", ADRESSE),
+    ("sri/donate/NerdMiner", "NerdMiner", ""),
+    ("1BoatSLRHtKNngkdXEeobR76b53LETtpyT.a", "a",
+     "1BoatSLRHtKNngkdXEeobR76b53LETtpyT"),
+    # Ein O, eine 0, ein l: in einer alten Adresse gibt es sie nicht. Genau
+    # das ist der Tippfehler, den die Seite melden soll.
+    ("1BoatSLRHtKNngkdXEeobR76b53LETt0Ol.a", "a",
+     "1BoatSLRHtKNngkdXEeobR76b53LETt0Ol"),
+    # Und ein langer Name ist keine Adresse.
+    ("MeinNerdMinerImKellerNebenan", "MeinNerdMinerImKellerNebenan", ""),
+    ("NerdMinerInDerGarageHinten.2", "NerdMinerInDerGarageHinten.2", ""),
+    ("", "", ""), (None, "", ""), ("x\x00\ny", "xy", ""),
+    ("A" * 500, "A" * mining.NAME_MAX, "")])
+def test_name_und_adresse_kommen_aus_der_kennung(kennung, name, adresse):
+    """Die Adresse gehoert nicht in die Geraeteliste: dort steht, wie das
+    Geraet heisst."""
+    assert mining.teile_kennung(kennung) == {"name": name, "adresse": adresse}
 
 
-@pytest.mark.parametrize("kaputt", [
-    None, [], "x", {"userAgents": "x"}, {"userAgents": [None, 3, "a"]},
-    {"userAgents": [{"userAgent": "a" * 5000, "count": "-3",
-                     "totalHashRate": "nan", "bestDifficulty": "inf"}]},
-    {"blockData": [{"height": "x"}, {"height": -1}, {"height": True}]},
-])
-def test_eine_seltsame_antwort_bringt_die_anzeige_nicht_um(kaputt):
-    d = mining.werte_aus(kaputt)
-    assert d["geraete"] >= 0 and d["hashrate"] >= 0
-    for art in d["arten"]:
-        assert len(art["name"]) <= mining.NAME_MAX
-        assert art["anzahl"] >= 0 and art["hashrate"] >= 0
-    assert all(isinstance(h, int) and h > 0 for h in d["bloecke"])
+def test_die_schwierigkeit_kommt_aus_dem_ziel():
+    # Ziel 0xffff * 2^208 ist Schwierigkeit 1 ("bdiff").
+    eins = f"{0xffff * 2 ** 208:064x}"
+    assert mining.schwierigkeit_aus_ziel(eins) == pytest.approx(1, rel=1e-4)
+    # Gemessen am echten Pool, 01.01.2027: Geraet mit 50 kH/s.
+    assert mining.schwierigkeit_aus_ziel(
+        "0000218d" + "f" * 56) == pytest.approx(0.0001164, rel=1e-3)
+    for unsinn in (None, "", "xyz", "-1", "f" * 65):
+        assert mining.schwierigkeit_aus_ziel(unsinn) == 0.0
 
 
-def test_die_summe_zaehlt_jede_art_auch_ueber_die_liste_hinaus():
-    """Die Seite zeigt hoechstens ARTEN_MAX Zeilen. Zusammengezaehlt wird
-    trotzdem alles, was der Dienst meldet."""
-    viele = mining.ARTEN_MAX + 7
-    d = mining.werte_aus({"userAgents": [
-        {"userAgent": f"miner{i}", "count": 1, "totalHashRate": 1000.0}
-        for i in range(viele)]})
-    assert len(d["arten"]) == mining.ARTEN_MAX
-    assert d["geraete"] == viele
-    assert d["hashrate"] == pytest.approx(viele * 1000.0)
+# ── Die Auskunft des Pools ──────────────────────────────────────────────────
+
+# So antwortet pool_sv2 0.10.0 (gemessen am 01.01.2027, gekuerzt).
+KANAL = {"channel_id": 2, "user_identity": "NerdMiner",
+         "nominal_hashrate": 50000.0, "stable_hashrate": False,
+         "target_hex": "0000218d" + "f" * 56,
+         "expected_shares_per_minute": 6.0, "shares_accepted": 4,
+         "shares_rejected": 1,
+         "shares_rejected_by_reason": {"stale-share": 1},
+         "share_work_sum": 0.0004656551131887454,
+         "best_diff": 0.0003287634521836251, "blocks_found": 0}
 
 
-def test_wer_noch_nicht_gemessen_ist_fehlt_nicht_still_in_der_summe():
-    """BEFUND VOM 31.12.2026: ein Geraet ohne Messung zaehlte als 0 H/s, und
-    die Summe sah vollstaendig aus. Die Seite soll es sagen koennen."""
-    d = mining.werte_aus({"userAgents": [
-        {"userAgent": "cpuminer", "count": 1, "totalHashRate": 50e6,
-         "unmeasuredCount": 0},
-        {"userAgent": "NerdMiner", "count": 3, "totalHashRate": 686e3,
-         "unmeasuredCount": "1"},
-        {"userAgent": "bitaxe", "count": 1, "totalHashRate": 0,
-         "unmeasuredCount": 1}]})
-    assert [a["ungemessen"] for a in d["arten"]] == [0, 1, 1]
-    assert d["ungemessen"] == 2
-    assert d["hashrate"] == pytest.approx(50e6 + 686e3)
-
-
-def test_ein_aelterer_dienst_meldet_die_messphase_nicht_eigens():
-    """Die Abbilder werden einzeln aktualisiert. Bis 1.11.1 schickt der
-    Dienst kein unmeasuredCount -- 0 H/s heisst dann: noch keine Messung."""
-    d = mining.werte_aus({"userAgents": [
-        {"userAgent": "NerdMiner", "count": 2, "totalHashRate": 0},
-        {"userAgent": "bitaxe", "count": 1, "totalHashRate": 1e12}]})
-    assert [a["ungemessen"] for a in d["arten"]] == [2, 0]
-    assert d["ungemessen"] == 2
-
-
-def test_die_geraeteliste_nennt_schnitt_und_letzten_share():
-    d = mining.werte_aus({"userAgents": [
-        {"userAgent": "cpuminer", "clientName": "attic", "count": 1,
-         "totalHashRate": 50e6, "averageHashRate": 25e6,
-         "lastShare": 1798730477},
-        {"userAgent": "NerdMiner", "clientName": "worker", "count": 0,
-         "totalHashRate": 0, "averageHashRate": 340e3,
-         "lastShare": 1798727477},
-        {"userAgent": "bitaxe", "clientName": "x\x00y", "count": 1,
-         "totalHashRate": 1e12, "averageHashRate": "nan",
-         "lastShare": "gestern"}]})
-    # "worker" setzt public-pool selbst ein, wenn im Miner kein Name steht.
-    assert [a["platz"] for a in d["arten"]] == ["attic", "", "xy"]
-    assert [a["zuletzt"] for a in d["arten"]] == [1798730477, 1798727477, None]
-    assert [a["schnitt"] for a in d["arten"]] == [25e6, 340e3, 0]
-    # Wer gerade weg ist, zaehlt nicht als Geraet -- aber im Tagesschnitt.
-    assert d["geraete"] == 2
-    assert d["schnitt"] == pytest.approx(25e6 + 340e3)
-
-
-def test_ohne_schnitt_steht_da_keine_null():
-    """In der ersten Stunde und bei einem Dienst bis 1.11.1 gibt es keinen
-    Schnitt. Eine Null waere eine Aussage."""
-    d = mining.werte_aus({"userAgents": [
-        {"userAgent": "a", "count": 1, "totalHashRate": 1e6,
-         "averageHashRate": None}, {"userAgent": "b", "count": 1}]})
-    assert d["schnitt"] is None
-    assert [a["schnitt"] for a in d["arten"]] == [None, None]
-
-
-# ── Der Verlauf der Hashrate ────────────────────────────────────────────────
-
-JETZT = 1798730477                       # 2026-12-31 15:21:17 UTC
-
-
-def _verlauf(*punkte):
-    return mining.werte_verlauf(
-        [{"label": label, "data": wert} for label, wert in punkte], JETZT)
-
-
-def test_der_verlauf_zeigt_pausen_als_null():
-    """public-pool hat fuer eine Pause gar keine Zeile. Verbaende die Linie
-    einfach die Nachbarn, liefe der Miner auf dem Bild durch."""
-    v = _verlauf(("2026-12-31T14:00:00.000Z", 50e6),
-                 ("2026-12-31T14:30:00.000Z", 49e6),
-                 ("2026-12-31T15:00:00.000Z", 51e6))
-    assert v["ab"] == JETZT - JETZT % 600 - 80 * 60
-    assert v["schritt"] == 600
-    # Der Abschnitt ab 15:10 ist gerade erst zu Ende. Fehlt er noch, ist das
-    # keine Pause.
-    assert v["werte"] == [50e6, 0, 0, 49e6, 0, 0, 51e6]
-
-
-def test_ein_miner_der_aufhoert_faellt_auf_null():
-    v = _verlauf(("2026-12-31T14:30:00.000Z", 50e6))
-    assert v["werte"] == [50e6, 0, 0, 0]
-
-
-def test_der_verlauf_reicht_sieben_tage_und_nicht_weiter():
-    v = _verlauf(("2026-12-20T00:00:00.000Z", 1e6),
-                 ("2026-12-24T15:30:00.000Z", 2e6),
-                 ("2026-12-31T15:10:00.000Z", 3e6),
-                 ("2027-01-05T00:00:00.000Z", 4e6))
-    # 7 * 144 Abschnitte, davon laeuft der juengste noch.
-    assert len(v["werte"]) == 7 * 144 - 1
-    assert (v["werte"][0], v["werte"][-1]) == (2e6, 3e6)
-
-
-@pytest.mark.parametrize("kaputt", [
-    None, {}, "x", [], [None, 3], [{"label": "x", "data": 1}],
-    [{"label": None, "data": 1}], [{"label": 5, "data": 1}],
-    [{"label": "2026-12-31T14:00:00", "data": 1}]])
-def test_ein_seltsamer_verlauf_ist_keiner(kaputt):
-    assert mining.werte_verlauf(kaputt, JETZT) is None
-
-
-def test_die_aussicht_rechnet_mit_der_schwierigkeit_der_eigenen_node():
-    """Erwartete Hashes je Block: Schwierigkeit mal 2^32. Bei 78 kH/s und
-    einer Schwierigkeit von 1,5e14 sind das rund 2,6e11 Jahre -- ein
-    Lotterielos, kein Einkommen."""
-    a = mining.aussicht(78_000, 1.5e14)
-    jahre = 1.5e14 * 2 ** 32 / 78_000 / (365.25 * 86400)
-    assert a["jahre"] == pytest.approx(jahre)
-    # Chance je Block (alle zehn Minuten im Mittel): 1 zu ...
-    assert a["eins_zu"] == pytest.approx(1.5e14 * 2 ** 32 / (78_000 * 600))
-
-
-@pytest.mark.parametrize("hashrate,schwierigkeit",
-                         [(0, 1.5e14), (78_000, 0), (-1, 1), (None, 1)])
-def test_ohne_leistung_gibt_es_keine_aussicht(hashrate, schwierigkeit):
-    assert mining.aussicht(hashrate, schwierigkeit) is None
-
-
-class _Antwort:
+class Antwort:
     def __init__(self, rumpf):
         self.rumpf = rumpf
-
-    def read(self, _n=-1):
-        return self.rumpf
 
     def __enter__(self):
         return self
@@ -413,76 +268,117 @@ class _Antwort:
     def __exit__(self, *_a):
         return False
 
+    def read(self, n=-1):
+        return self.rumpf[:n] if n >= 0 else self.rumpf
 
-def test_lies_stand_fragt_public_pool_im_compose_netz():
+
+def _pool(kanaele, **anders):
+    """Ein Pool mit je einer Verbindung je Eintrag."""
     gefragt = []
 
     def oeffne(url, timeout):
-        gefragt.append((url, timeout))
-        return _Antwort(json.dumps(INFO).encode())
+        assert url.startswith("http://10.83.33.14:3334/api/v1/")
+        pfad = url.split("/api/v1", 1)[1]
+        gefragt.append(pfad)
+        nackt, _, frage = pfad.partition("?")
+        if nackt in anders:
+            inhalt = anders[nackt]
+            if isinstance(inhalt, Exception):
+                raise inhalt
+            return Antwort(inhalt if isinstance(inhalt, bytes)
+                           else json.dumps(inhalt).encode())
+        if nackt == "/state":
+            d = {"ready": True, "reason": None, "message": None, "since": 1}
+        elif nackt == "/global":
+            d = {"server": None, "sv2_clients": {}, "uptime_secs": 111}
+        elif nackt == "/clients":
+            ab = int(frage.split("offset=")[1].split("&")[0])
+            alle = [{"client_id": i + 1} for i in range(len(kanaele))]
+            d = {"items": alle[ab:ab + mining.SEITE], "total": len(alle)}
+        else:
+            i = int(nackt.split("/")[2]) - 1
+            d = {"standard_channels": kanaele[i], "extended_channels": []}
+        return Antwort(json.dumps(d).encode())
 
-    d = mining.lies_stand("10.83.33.14", oeffne=oeffne)
-    assert gefragt == [("http://10.83.33.14:3334/api/info",
-                        mining.ABFRAGE_FRIST)]
-    assert d["geraete"] == 3
-
-
-def test_lies_verlauf_fragt_den_verlauf_ab():
-    gefragt = []
-
-    def oeffne(url, timeout):
-        gefragt.append(url)
-        return _Antwort(b'[{"label": "2026-12-31T15:10:00.000Z", "data": 5}]')
-
-    v = mining.lies_verlauf("10.83.33.14", JETZT, oeffne=oeffne)
-    assert gefragt == ["http://10.83.33.14:3334/api/info/chart"]
-    assert v["werte"] == [5]
-    assert mining.lies_verlauf(
-        "10.83.33.14", JETZT,
-        oeffne=lambda u, timeout: _Antwort(b"<html>")) is None
-
-
-def test_lies_stand_meldet_none_wenn_der_dienst_nicht_antwortet():
-    def kaputt(url, timeout):
-        raise OSError("Connection refused")
-
-    assert mining.lies_stand("10.83.33.14", oeffne=kaputt) is None
-    assert mining.lies_stand(
-        "10.83.33.14", oeffne=lambda u, timeout: _Antwort(b"<html>")) is None
+    oeffne.gefragt = gefragt
+    return oeffne
 
 
-def test_lies_stand_liest_nicht_endlos():
-    """Die Antwort kommt aus dem Compose-Netz -- trotzdem keine Datei ohne
-    Grenze in einen Container mit 400 MB."""
-    gelesen = []
-
-    class Gross(_Antwort):
-        def read(self, n=-1):
-            gelesen.append(n)
-            return b"{" + b" " * (n - 1)
-
-    assert mining.lies_stand(
-        "10.83.33.14", oeffne=lambda u, timeout: Gross(b"")) is None
-    assert gelesen == [mining.ANTWORT_MAX + 1]
+def _stand(kanaele, **anders):
+    return mining.lies_stand("10.83.33.14", oeffne=_pool(kanaele, **anders))
 
 
-def test_unsere_korrekturen_an_public_pool_sind_kenntlich_gemacht():
-    """public-pool steht unter der GPL-3.0. Wer etwas daran aendert und
-    weitergibt, macht das kenntlich, mit Datum, und legt es bei (Abschnitt 5).
-    Und jede Datei gehoert zu genau dem Commit, der im Dockerfile steht."""
-    pool = WURZEL / "images" / "pool"
-    bauplan = "\n".join(z for z in (pool / "Dockerfile").read_text().split("\n")
-                        if not z.lstrip().startswith("#"))
-    commit = re.search(r"ARG PUBLIC_POOL_COMMIT=([0-9a-f]{40})",
-                       bauplan).group(1)
-    korrekturen = sorted((pool / "patches").glob("*.patch"))
-    assert korrekturen
-    for datei in korrekturen:
-        kopf = datei.read_text().split("\ndiff --git ", 1)[0]
-        assert "SatoshiCortex changes public-pool here." in kopf, datei.name
-        assert re.search(r"Date of the change: \d{4}-\d{2}-\d{2}\.", kopf), (
-            datei.name)
-        assert commit in kopf, datei.name
-        assert "GPL-3.0" in kopf, datei.name
-    assert "/usr/share/licenses/public-pool/patches" in bauplan
-    assert "apply" in bauplan
+def test_der_stand_nennt_jedes_geraet_mit_seinen_zaehlern():
+    d = _stand([[KANAL], [{**KANAL, "user_identity": f"{ADRESSE}.Mac"}]])
+    assert (d["bereit"], d["grund"], d["laufzeit"]) == (True, "", 111)
+    assert [k["name"] for k in d["kanaele"]] == ["NerdMiner", "Mac"]
+    k = d["kanaele"][0]
+    assert k == {"nummer": "1/2", "name": "NerdMiner", "adresse": "",
+                 "arbeit": KANAL["share_work_sum"], "angenommen": 4,
+                 "abgelehnt": 1, "gruende": {"stale-share": 1},
+                 "beste": KANAL["best_diff"], "bloecke": 0,
+                 "schwierigkeit": pytest.approx(0.0001164, rel=1e-3)}
+
+
+def test_extended_kanaele_zaehlen_genauso():
+    d = _stand([[]], **{"/clients/1/channels": {
+        "standard_channels": [], "extended_channels": [KANAL]}})
+    assert [k["name"] for k in d["kanaele"]] == ["NerdMiner"]
+
+
+def test_mehr_als_eine_seite_geraete():
+    viele = mining.SEITE + 5
+    d = _stand([[KANAL]] * viele)
+    assert len(d["kanaele"]) == viele
+    assert len({k["nummer"] for k in d["kanaele"]}) == viele
+
+
+def test_ein_pool_der_nicht_bereit_ist_nennt_den_grund():
+    d = _stand([], **{"/state": {"ready": False, "reason": "not_configured",
+                                 "message": "No payout script\x00"}})
+    assert d["bereit"] is False
+    assert (d["grund"], d["meldung"]) == ("not_configured", "No payout script")
+
+
+@pytest.mark.parametrize("pfad", ["/state", "/global", "/clients"])
+@pytest.mark.parametrize("kaputt", [
+    OSError("weg"), b"", b"kein json", [], None, b"x" * (300 * 1024)])
+def test_ein_halber_stand_ist_keiner(pfad, kaputt):
+    """Sonst saehe es aus, als waeren gerade alle Geraete gegangen."""
+    assert _stand([[KANAL]], **{pfad: kaputt}) is None
+
+
+def test_ein_geraet_das_gerade_geht_haelt_die_anderen_nicht_auf():
+    d = _stand([[KANAL], [KANAL]], **{"/clients/1/channels": OSError("404")})
+    assert [k["nummer"] for k in d["kanaele"]] == ["2/2"]
+
+
+@pytest.mark.parametrize("kaputt", [
+    None, 7, {}, {"share_work_sum": "nan", "shares_accepted": -3,
+                  "best_diff": True, "shares_rejected_by_reason": [1],
+                  "user_identity": 7, "target_hex": []}])
+def test_ein_seltsamer_kanal_bringt_die_anzeige_nicht_um(kaputt):
+    d = _stand([[kaputt, KANAL]])
+    assert d["kanaele"][-1]["name"] == "NerdMiner"
+    for k in d["kanaele"]:
+        assert k["arbeit"] >= 0 and k["angenommen"] >= 0 and k["beste"] >= 0
+
+
+def test_gefragt_wird_nur_an_einer_ip_adresse():
+    with pytest.raises(ValueError):
+        mining.lies_stand("pool.example.com", oeffne=_pool([]))
+
+
+# ── Die Aussicht ────────────────────────────────────────────────────────────
+
+def test_die_aussicht_rechnet_mit_der_schwierigkeit_dieser_node():
+    a = mining.aussicht(1e12, 1.5e14)
+    versuche = 1.5e14 * 2 ** 32
+    assert a["jahre"] == pytest.approx(versuche / 1e12 / 31_557_600)
+    assert a["eins_zu"] == pytest.approx(versuche / (1e12 * 600))
+
+
+@pytest.mark.parametrize("hashrate,schwierigkeit", [
+    (0, 1e14), (1e12, 0), (None, 1e14), (1e12, None), (float("nan"), 1)])
+def test_ohne_zahlen_keine_aussicht(hashrate, schwierigkeit):
+    assert mining.aussicht(hashrate, schwierigkeit) is None

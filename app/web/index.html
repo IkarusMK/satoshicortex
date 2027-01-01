@@ -563,76 +563,68 @@
            getrennt nach on-chain und Lightning; die Einrichtung woanders.
            Also steht hier ab jetzt der Inhalt, und die Einrichtung hat einen
            eigenen Reiter. -->
-      <!-- Solo-Mining an der eigenen Node (seit 1.9.0). Ein Miner im
-           Heimnetz holt seine Arbeit beim Dienst "pool", und der fragt DIESE
-           Node (mining.py). Die Seite sagt, was man im Miner eintraegt, ob er
-           arbeitet -- und ehrlich, wie klein die Chance auf einen Block ist. -->
+      <!-- Solo-Mining an der eigenen Node (seit 1.9.0, Stratum V2 seit dem
+           01.01.2027). Oben, was man jeden Tag ansieht: der Pool, das Netz,
+           gegen das er rechnet, die Miner, die Funde. Darunter, was man
+           einmal braucht: die Werte fuer den Miner und die Einstellungen.
+           Ist Mining aus, steht nur der letzte Kasten da. -->
       <section data-ansicht="mining" class="hidden">
-        <div class="panel" id="mi-panel">
-          <h3 data-i18n="mi_titel"></h3>
-          <p class="dim small" data-i18n="mi_lead"></p>
-          <div class="note warn hidden" id="mi-compose"
-               data-i18n="compose_ohne_mining"></div>
-          <div id="mi-schalter-zeile">
-            <label class="switch">
-              <input type="checkbox" id="mi-an">
-              <span><b data-i18n="mi_schalter"></b></span>
-            </label>
-            <span class="dim small" id="mi-schalter-meldung"></span>
-          </div>
-          <div class="note hidden" id="mi-neustart" data-i18n="mi_neustart"></div>
-          <div class="note warn hidden" id="mi-lokal" data-i18n="mi_nur_lokal"></div>
-          <div class="note hidden" id="mi-erstsync" data-i18n="mi_erstsync"></div>
-          <details class="erklaerung">
-            <summary data-i18n="mehr_dazu"></summary>
-            <p class="dim small" data-i18n="mi_erklaerung"></p>
-          </details>
-        </div>
-
-        <!-- Der eigene Pool, wie man es von den grossen kennt (31.12.2026):
-             Name, Kennzahlen, Verlauf, Geraete. Er steht ueber den Werten
-             zum Eintragen: die braucht man einmal, das hier jeden Tag. -->
-        <div class="panel hidden" id="mi-stand-panel">
+        <div class="panel hidden" id="mi-pool">
           <div class="mi-kopf">
             <div>
               <h2 id="mi-pool-name"></h2>
-              <p class="dim small" data-i18n="mi_pool_solo"></p>
+              <p class="mi-lage"><span class="mi-licht" id="mi-licht"
+                 aria-hidden="true"></span><span id="mi-lage"
+                 aria-live="polite"></span></p>
             </div>
-            <button type="button" class="btn ghost schmal" id="mi-name-aendern"
-                    aria-expanded="false" aria-controls="mi-name-form"
-                    data-i18n="mi_name_aendern"></button>
+            <span class="mi-art" data-i18n="mi_art"></span>
           </div>
-          <form id="mi-name-form" class="hidden">
-            <label class="feld">
-              <b data-i18n="mi_name"></b>
-              <span class="dim small" data-i18n="mi_name_d"></span>
-              <input type="text" id="mi-name" maxlength="32"
-                     autocomplete="off" spellcheck="false">
-            </label>
-            <div class="aktionszeile">
-              <button type="submit" class="btn schmal" id="mi-name-speichern"
-                      data-i18n="mi_name_speichern"></button>
-              <button type="button" class="btn ghost schmal" id="mi-name-abbrechen"
-                      data-i18n="a_ad_abbrechen"></button>
-            </div>
-          </form>
-          <p class="dim small" id="mi-name-meldung" aria-live="polite"></p>
-          <div id="mi-stand"></div>
-          <div class="hidden" id="mi-verlauf-kasten">
-            <div class="mi-verlauf-kopf">
-              <h3 data-i18n="mi_verlauf"></h3>
-              <div class="segmente" id="mi-zeitraum" role="group"
-                   data-i18n-attr="aria-label=le_zeitraum">
-                <button type="button" data-stunden="24" data-i18n="mi_24_stunden"></button>
-                <button type="button" data-stunden="168" data-i18n="mi_7_tage"></button>
-              </div>
-            </div>
-            <div id="mi-verlauf"></div>
-            <p class="dim small" id="mi-ablesen" aria-live="polite"></p>
+          <div class="hidden" id="mi-problem">
+            <div class="note warn" id="mi-problem-text"></div>
+            <button type="button" class="btn schmal" id="mi-zur-adresse"
+                    data-i18n="mi_adresse_eintragen"></button>
           </div>
+          <div class="note warn hidden" id="mi-lokal" data-i18n="mi_nur_lokal"></div>
+          <div id="mi-zahlenteil">
+          <div class="mi-haupt">
+            <div>
+              <h3 data-i18n="mi_jetzt"></h3>
+              <p class="mi-leistung"><span id="mi-jetzt"></span>
+                 <small id="mi-jetzt-einheit"></small></p>
+              <p class="dim small" id="mi-jetzt-d"></p>
+            </div>
+            <div class="segmente" id="mi-zeitraum" role="group"
+                 data-i18n-attr="aria-label=le_zeitraum">
+              <button type="button" data-stunden="24" data-i18n="mi_24_stunden"></button>
+              <button type="button" data-stunden="168" data-i18n="mi_7_tage"></button>
+              <button type="button" data-stunden="720" data-i18n="mi_30_tage"></button>
+            </div>
+          </div>
+          <div id="mi-verlauf"></div>
+          <p class="dim small" id="mi-ablesen" aria-live="polite"></p>
+          <dl class="mi-zahlen" id="mi-kennzahlen"></dl>
+          </div>
+        </div>
+
+        <div class="panel hidden" id="mi-netz">
+          <h3 data-i18n="mi_netz"></h3>
+          <dl class="mi-zahlen" id="mi-netz-zahlen"></dl>
+        </div>
+
+        <div class="panel hidden" id="mi-miner">
+          <h3 data-i18n="mi_miner"></h3>
           <div id="mi-geraete"></div>
-          <div id="mi-bloecke"></div>
-          <p class="dim small hidden" id="mi-geschaetzt" data-i18n="mi_geschaetzt"></p>
+          <div id="mi-ziele"></div>
+          <p class="dim small" id="mi-gruende"></p>
+          <details class="erklaerung mi-buendig" id="mi-wie-gemessen">
+            <summary data-i18n="mi_wie_gemessen"></summary>
+            <p class="dim small" data-i18n="mi_geschaetzt"></p>
+          </details>
+        </div>
+
+        <div class="panel hidden" id="mi-bloecke">
+          <h3 data-i18n="mi_bloecke"></h3>
+          <div id="mi-funde"></div>
           <p class="dim small" id="mi-aussicht"></p>
         </div>
 
@@ -644,10 +636,9 @@
           <div class="note hidden" id="mi-host-name"
                data-i18n="mi_host_name"></div>
           <div id="mi-werte"></div>
-          <p class="dim small" data-i18n="mi_adresse_d"></p>
           <!-- Die Adresse der NAS im Heimnetz -- dieselbe, die sich die
                Electrum-Karte merkt. Offen, wenn sie fehlt. -->
-          <details class="erklaerung" id="mi-host-kasten">
+          <details class="erklaerung mi-buendig" id="mi-host-kasten">
             <summary data-i18n="mi_host_aendern"></summary>
             <label class="feld">
               <b data-i18n="el_heim_host"></b>
@@ -656,27 +647,64 @@
                      autocomplete="off" spellcheck="false"
                      placeholder="192.168.1.20">
             </label>
-            <div style="display:flex;gap:12px;align-items:center;margin-top:8px">
-              <button type="button" class="btn ghost" id="mi-host-speichern"
+            <div class="aktionszeile">
+              <button type="button" class="btn ghost schmal" id="mi-host-speichern"
                       data-i18n="el_heim_host_uebernehmen"></button>
-              <span class="dim small" id="mi-host-meldung"></span>
+              <span class="dim small" id="mi-host-meldung" aria-live="polite"></span>
             </div>
           </details>
-          <details class="erklaerung">
-            <summary data-i18n="mi_nerdminer_titel"></summary>
-            <ol class="dim small anleitung">
-              <li data-i18n="mi_nerdminer_1"></li>
-              <li data-i18n="mi_nerdminer_2"></li>
-              <li data-i18n="mi_nerdminer_3"></li>
-              <li data-i18n="mi_nerdminer_4"></li>
-            </ol>
-          </details>
-          <details class="erklaerung">
-            <summary data-i18n="mi_andere_titel"></summary>
-            <p class="dim small" data-i18n="mi_andere_d"></p>
+          <details class="erklaerung mi-buendig">
+            <summary data-i18n="mi_werte_titel"></summary>
+            <p class="dim small" data-i18n="mi_werte_schluessel"></p>
+            <p class="dim small" data-i18n="mi_werte_benutzer"></p>
           </details>
         </div>
 
+        <div class="panel" id="mi-panel">
+          <h3 id="mi-panel-titel"></h3>
+          <p class="dim small" id="mi-lead" data-i18n="mi_lead"></p>
+          <div class="note warn hidden" id="mi-compose"
+               data-i18n="compose_ohne_mining"></div>
+          <form id="mi-adresse-form">
+            <label class="feld">
+              <b data-i18n="mi_adresse"></b>
+              <span class="dim small" data-i18n="mi_adresse_d"></span>
+              <input type="text" id="mi-adresse" maxlength="100"
+                     autocomplete="off" autocapitalize="off" spellcheck="false"
+                     placeholder="bc1q…">
+            </label>
+            <div class="aktionszeile">
+              <button type="submit" class="btn ghost schmal" id="mi-adresse-speichern"
+                      data-i18n="mi_adresse_speichern"></button>
+              <span class="dim small" id="mi-adresse-meldung" aria-live="polite"></span>
+            </div>
+          </form>
+          <form id="mi-name-form">
+            <label class="feld">
+              <b data-i18n="mi_name"></b>
+              <span class="dim small" data-i18n="mi_name_d"></span>
+              <input type="text" id="mi-name" maxlength="32"
+                     autocomplete="off" spellcheck="false">
+            </label>
+            <div class="aktionszeile">
+              <button type="submit" class="btn ghost schmal" id="mi-name-speichern"
+                      data-i18n="mi_name_speichern"></button>
+              <span class="dim small" id="mi-name-meldung" aria-live="polite"></span>
+            </div>
+          </form>
+          <div id="mi-schalter-zeile">
+            <label class="switch">
+              <input type="checkbox" id="mi-an">
+              <span><b data-i18n="mi_schalter"></b></span>
+            </label>
+            <span class="dim small" id="mi-schalter-meldung" aria-live="polite"></span>
+          </div>
+          <div class="note hidden" id="mi-neustart" data-i18n="mi_neustart"></div>
+          <details class="erklaerung mi-buendig">
+            <summary data-i18n="mehr_dazu"></summary>
+            <p class="dim small" data-i18n="mi_erklaerung"></p>
+          </details>
+        </div>
       </section>
 
       <section data-ansicht="ln-wallet" class="hidden">

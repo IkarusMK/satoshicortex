@@ -431,66 +431,126 @@ const I18N = {
     el_heim_host_fehlt: "Trag oben die Adresse deiner NAS im Heimnetz ein, dann stehen hier die Zeilen für die Apps.",
     el_heim_host_ungueltig: "Das nimmt keine App an. Bitte nur die IP-Adresse oder den Namen im Heimnetz – ohne http:// und ohne Port.",
     mi_titel: "Solo-Mining an deiner Node",
-    mi_lead: "Ein Miner in deinem Heimnetz – ein NerdMiner, eine Bitaxe – holt seine Arbeit direkt bei deiner Node. Kein fremder Pool dazwischen, keine Gebühr: Findet er einen Block, geht die ganze Belohnung an die Adresse, die im Miner steht.",
+    mi_einstellungen: "Einstellungen des Pools",
+    mi_lead: "Dein eigener Mining-Pool: Ein Miner in deinem Heimnetz holt seine Arbeit direkt bei deiner Node. Kein fremder Pool dazwischen, keine Gebühr – findet er einen Block, gehört die ganze Belohnung dir.",
     compose_ohne_mining: "Deine docker-compose.yml kennt den Mining-Dienst noch nicht. Hol dir die neue Fassung aus dem Repository und starte den Stapel neu. Dann steht hier der Schalter.",
     mi_schalter: "Mining einschalten",
-    mi_neustart: "Beim ersten Einschalten bekommt der Mining-Dienst einen eigenen Zugang zu bitcoind – nur für die vier Befehle, die er braucht. Dafür startet bitcoind einmal neu.",
-    mi_neustart_laeuft: "Eingeschaltet. bitcoind startet jetzt einmal neu, für den eigenen Zugang des Mining-Dienstes. Sobald er wieder läuft, bekommt der Miner seine Arbeit von selbst.",
-    mi_eingeschaltet: "Eingeschaltet. Der Mining-Dienst startet.",
-    mi_ausgeschaltet: "Ausgeschaltet. Der Mining-Dienst fährt herunter.",
-    mi_nur_lokal: "In deiner .env steht MINING_BIND=127.0.0.1 – so erreicht kein Gerät im Heimnetz den Dienst. Setz MINING_BIND=0.0.0.0 und starte den Stapel neu.",
-    mi_erstsync: "Deine Node holt noch die Blockchain nach. Bis sie aufgeholt hat, bekommt ein Miner keine Arbeit.",
-    mi_erklaerung: "Der Dienst ist public-pool, ein Stratum-Server, gebaut aus einem festgenagelten Stand seines Quelltexts, mit ein paar eigenen Korrekturen. Er holt seine Blockvorlagen bei deiner Node – mit einem eigenen Zugang, der nur getblocktemplate, getmininginfo, getrpcinfo und submitblock darf – und reicht einen gefundenen Block auch dort ein. Nichts verlässt dein Heimnetz: keine Gebühr, keine Meldung an fremde Server. Öffne den Port nie in deinem Router – Solo-Mining braucht das nicht.",
-    mi_eintragen_titel: "Im Miner eintragen",
-    mi_eintragen_lead: "Diese Werte gehören in die Einrichtung deines Miners. Die Feldnamen stehen so da, wie der NerdMiner sie zeigt.",
-    mi_host_fehlt: "Für „Pool url“ fehlt die Adresse deiner NAS im Heimnetz. Trag sie unten ein – etwa 192.168.1.20.",
-    mi_host_name: "Ein NerdMiner findet die NAS am sichersten über ihre IP-Adresse – Namen im Heimnetz löst er nicht immer auf. Trag unten lieber die IP ein.",
-    mi_adresse_d: "Bei „Your BTC address“ steht deine eigene Bitcoin-Adresse – aus einer Wallet, deren Schlüssel du hast, am besten deiner Hardware-Wallet. Dorthin geht die Belohnung, wenn dein Miner einen Block findet; ausgeben lässt sie sich nach 100 Bestätigungen.",
-    mi_host_aendern: "Adresse der NAS im Heimnetz",
-    mi_nerdminer_titel: "So richtest du einen NerdMiner ein",
-    mi_nerdminer_1: "Ist der NerdMiner noch nicht eingerichtet oder zurückgesetzt, öffnet er ein eigenes WLAN namens „NerdMinerAP“. Verbinde dein Telefon oder deinen Rechner damit.",
-    mi_nerdminer_2: "Die Einrichtungsseite öffnet sich meist von selbst, sonst unter 192.168.4.1. Wähle dort dein WLAN und gib sein Passwort ein.",
-    mi_nerdminer_3: "Trag darunter die Werte von oben ein: „Pool url“, „Pool port“, „Pool password“ und deine Adresse bei „Your BTC address“.",
-    mi_nerdminer_4: "Speichern. Der NerdMiner startet neu, verbindet sich mit deinem WLAN und erscheint hier unten, sobald er seinen ersten Share abgegeben hat – der Dienst gibt seine Auskunft einmal pro Minute, also meist nach ein bis zwei Minuten.",
-    mi_andere_titel: "Bitaxe und andere Miner",
-    mi_andere_d: "Jeder Miner, der Stratum spricht, geht genauso: als Server oder Stratum-Host die Adresse deiner NAS, dazu der Port von oben, als Benutzer deine Bitcoin-Adresse und als Passwort x. Manche Miner wollen alles in einer Zeile: stratum+tcp://Adresse:Port.",
-    mi_pool_solo: "Solo-Mining an deiner eigenen Node",
-    mi_name_aendern: "Umbenennen",
-    mi_name: "Name deines Pools",
-    mi_name_d: "Bis zu 32 Zeichen: Buchstaben ohne Umlaute, Ziffern, Leerzeichen und . _ - + & ! ' ( ) /. Findet dein Miner einen Block, steht der Name darin – für immer und für jeden sichtbar. Nimm also nichts, was dich verrät. Bleibt das Feld leer, steht dort „SatoshiCortex“. Beim Speichern startet der Mining-Dienst einmal neu, und die Messung der Leistung beginnt von vorn.",
-    mi_name_speichern: "Namen speichern",
-    mi_name_gespeichert: "Gespeichert.",
-    mi_name_neustart: "Gespeichert. Der Mining-Dienst startet einmal neu; deine Miner verbinden sich von selbst wieder.",
-    mi_name_ungueltig: "Dieser Name geht nicht: höchstens 32 Zeichen, vorn ein Buchstabe oder eine Ziffer, keine Umlaute, kein # und kein Anführungszeichen.",
-    mi_jetzt: "Hashrate jetzt",
-    mi_schnitt: "Schnitt 24 h",
-    mi_fehlt_noch: "Noch in Messung und deshalb nicht mitgezählt – Geräte: {anzahl}.",
-    mi_verlauf: "Verlauf der Hashrate",
+    mi_neustart: "Beim ersten Einschalten startet bitcoind einmal neu: Er öffnet dafür seine Mining-Schnittstelle, über die der Pool seine Blockvorlagen bekommt.",
+    mi_neustart_laeuft: "Eingeschaltet. bitcoind startet jetzt einmal neu und öffnet seine Mining-Schnittstelle. Sobald er wieder läuft, bekommen deine Miner ihre Arbeit von selbst.",
+    mi_eingeschaltet: "Eingeschaltet. Der Pool startet.",
+    mi_ausgeschaltet: "Ausgeschaltet. Der Pool fährt herunter.",
+    mi_nur_lokal: "In deiner .env steht MINING_BIND=127.0.0.1 – so erreicht kein Gerät im Heimnetz den Pool. Setz MINING_BIND=0.0.0.0 und starte den Stapel neu.",
+    mi_erklaerung: "Der Pool ist der aus dem Stratum-V2-Projekt (sv2-apps), gebaut aus einem festgenagelten Stand seines Quelltexts. Seine Blockvorlagen bekommt er über die Mining-Schnittstelle von Bitcoin Core, einen Anschluss im Datenordner deiner Node, der von außen nicht erreichbar ist. Die Verbindung zum Miner ist verschlüsselt. Nichts verlässt dein Heimnetz: keine Gebühr, keine Meldung an fremde Server. Öffne den Port nie in deinem Router – Solo-Mining braucht das nicht.",
+    mi_art: "Solo · Stratum V2",
+    mi_l_laeuft: "Läuft seit {spanne}",
+    mi_l_gestartet: "Gerade gestartet",
+    mi_l_leer: "Bereit – noch kein Miner verbunden",
+    mi_l_ohne_adresse: "Wartet auf deine Bitcoin-Adresse",
+    mi_l_startet: "Startet",
+    mi_l_erstsync: "Wartet auf die Blockchain",
+    mi_l_core: "Wartet auf Bitcoin Core",
+    mi_p_ohne_adresse: "Dem Pool fehlt die Adresse für die Belohnung. Ohne sie nimmt er keinen Miner an – sonst ginge ein gefundener Block ins Leere.",
+    mi_p_keine_auskunft: "Der Pool gibt noch keine Auskunft, er startet gerade. Nach dem ersten Einschalten startet auch bitcoind einmal neu; dann kann es ein paar Minuten dauern.",
+    mi_p_erstsync: "Deine Node holt noch die Blockchain nach. Bis sie aufgeholt hat, bekommt ein Miner keine Arbeit.",
+    mi_p_core_weg: "Bitcoin Core antwortet dem Pool gerade nicht, meist weil er neu startet. Der Pool verbindet sich von selbst wieder.",
+    mi_p_core_abbild_alt: "Das Abbild von bitcoind ist zu alt für Stratum V2: Ihm fehlt die Mining-Schnittstelle. Stelle den Stapel mit der aktuellen docker-compose.yml neu bereit, dann holt er das neue Abbild, auch wenn die Versionsnummer gleich bleibt. Der Pool läuft danach von selbst an.",
+    mi_p_nicht_bereit: "Der Pool ist noch nicht bereit. Er meldet: {meldung}",
+    mi_adresse_eintragen: "Adresse eintragen",
+    mi_jetzt: "Hashrate",
+    mi_jetzt_d: "Mittel der letzten zehn Minuten",
+    mi_fehlt_noch: "Mittel der letzten zehn Minuten · noch in Messung: {anzahl}",
+    mi_wird_gemessen: "wird gemessen",
     mi_24_stunden: "24 Stunden",
     mi_7_tage: "7 Tage",
-    mi_verlauf_leer: "Der Verlauf beginnt gerade. Die erste Linie steht nach etwa einer halben Stunde hier, bei 7 Tagen nach anderthalb Stunden.",
-    mi_verlauf_stunden: "Je Punkt zehn Minuten. Null heißt: Es kam kein Share an.",
-    mi_verlauf_tage: "Je Punkt das Mittel einer Stunde. Aufgezeichnet seit {seit}.",
+    mi_30_tage: "30 Tage",
+    mi_verlauf_leer: "Der Verlauf beginnt gerade. Die erste Linie steht nach etwa einer halben Stunde hier.",
+    mi_je_punkt_min: "Je Punkt {n} Minuten. Null heißt: Es kam kein Share an.",
+    mi_je_punkt_std: "Je Punkt das Mittel von {n} Stunden.",
+    mi_je_punkt_eine: "Je Punkt das Mittel einer Stunde.",
     mi_verlauf_bild: "Verlauf der Hashrate: zuletzt {zuletzt}, höchstens {hoch}, mindestens {tief}.",
     mi_punkt: "{zeit}: {leistung}",
-    mi_t_geraet: "Gerät",
+    mi_k_stunde: "Letzte Stunde",
+    mi_k_tag: "Schnitt 24 h",
+    mi_k_angenommen: "Shares 24 h",
+    mi_k_gesamt: "{anzahl} insgesamt",
+    mi_k_abgelehnt: "Abgelehnt 24 h",
+    mi_k_anzahl: "{anzahl} Shares",
+    mi_k_beste: "Bester Share",
+    mi_k_miner: "Miner aktiv",
+    mi_k_von: "{aktiv} von {alle}",
+    mi_netz: "Bitcoin-Netz",
+    mi_n_schwierigkeit: "Schwierigkeit",
+    mi_n_schwierigkeit_d: "ab hier wird ein Share zum Block",
+    mi_n_anpassung: "Nächste Anpassung",
+    mi_n_anpassung_d: "in {bloecke} Blöcken, rund {spanne}",
+    mi_n_leistung: "Hashrate im Netz",
+    mi_n_leistung_d: "geschätzt aus 120 Blöcken",
+    mi_n_hoehe: "Blockhöhe",
+    mi_n_belohnung: "Nächster Block bringt",
+    mi_n_belohnung_d: "davon {gebuehren} BTC Gebühren",
+    mi_miner: "Deine Miner",
+    mi_t_geraet: "Miner",
     mi_t_jetzt: "Jetzt",
+    mi_t_tag: "24 h",
+    mi_t_angenommen: "Shares 24 h",
+    mi_t_abgelehnt: "Abgelehnt",
+    mi_t_stufe: "Je Share",
     mi_t_beste: "Bester Share",
     mi_t_zuletzt: "Letzter Share",
+    mi_ohne_namen: "ohne Namen",
+    mi_still: "liefert nichts",
     mi_weg: "nicht verbunden",
     mi_gerade_eben: "gerade eben",
-    mi_wert_adresse: "deine eigene Bitcoin-Adresse",
-    mi_keine_auskunft: "Der Mining-Dienst gibt noch keine Auskunft – er startet gerade. Nach dem ersten Einschalten startet auch bitcoind einmal neu; dann kann es ein paar Minuten dauern.",
-    mi_kein_geraet: "Noch kein Miner verbunden. Ein Miner erscheint hier, sobald er seinen ersten Share abgegeben hat.",
-    mi_geraete: "Geräte",
-    mi_wird_gemessen: "wird noch gemessen",
-    mi_noch_ungemessen: "{leistung} · {anzahl} noch in Messung",
-    mi_geschaetzt: "Die Hashrate ist aus den Shares geschätzt und über bis zu eine Stunde gemittelt: am Anfang grob, später auf etwa 10 % genau. Der Miner selbst weiß es genauer. Im Schnitt über 24 Stunden zählen auch die Pausen mit.",
-    mi_beste: "Bester Share bisher",
+    mi_kein_geraet: "Noch kein Miner hat sich gemeldet. Die Werte für deinen Miner stehen weiter unten.",
+    mi_gruende: "Abgelehnt, seit dein Pool läuft: {liste}.",
+    mi_g_zu_spaet: "zu spät",
+    mi_g_doppelt: "doppelt",
+    mi_g_zu_leicht: "zu niedrig",
+    mi_g_ungueltig: "ungültig",
+    mi_ziel_falsch: "{miner}: Die Adresse in diesem Miner ist ungültig: {adresse}. Ist es ein Tippfehler, geht ein Fund an die Adresse aus den Einstellungen. Trag sie im Miner richtig ein oder lass sie weg, dann genügt der Name.",
+    mi_ziel_eigen: "{miner}: Ein Fund geht an die Adresse, die in diesem Miner steht, nicht an die aus den Einstellungen: {adresse}",
+    mi_wie_gemessen: "So wird gemessen",
+    mi_geschaetzt: "Der Pool sieht nur die Shares, die ein Miner abgibt. Daraus rechnet diese Seite die Hashrate aus – eine Schätzung, denn ein Share ist Zufall: nach zehn Minuten auf gut ein Zehntel genau, über einen Tag viel genauer. Der Miner selbst weiß es besser. Im Schnitt über 24 Stunden zählen auch Pausen mit. „Je Share“ ist die Schwierigkeit, die der Pool diesem Miner gibt: so viel, dass etwa alle zehn Sekunden ein Share kommt.",
     mi_bloecke: "Gefundene Blöcke",
-    mi_keine_bloecke: "noch keiner",
+    mi_keine_bloecke: "Noch keiner.",
+    mi_f_hoehe: "Höhe",
+    mi_f_zeit: "Gefunden",
+    mi_f_miner: "Miner",
+    mi_f_belohnung: "Belohnung",
+    mi_f_stand: "Stand",
+    mi_f_offen: "wird eingereicht",
+    mi_f_wartet: "{n} von 101 Bestätigungen",
+    mi_f_reif: "ausgebbar",
+    mi_f_verwaist: "nicht in der Kette",
+    mi_f_abgelehnt: "abgelehnt: {grund}",
     mi_aussicht: "Bei dieser Leistung steht die Chance je Block 1 zu {eins_zu} – im Mittel fändest du alle {jahre} Jahre einen. Ein Lotterielos, kein Einkommen: Trifft ein Share doch, gehört der ganze Block dir.",
-    mi_aussicht_spaeter: "Die Chance rechnet die Seite aus, sobald der Dienst eine Leistung gemessen hat – das dauert ein paar Minuten.",
+    mi_aussicht_spaeter: "Deine Chance steht hier, sobald die Hashrate gemessen ist.",
+    mi_eintragen_titel: "Miner verbinden",
+    mi_eintragen_lead: "Diese Werte gehören in deinen Miner. Er muss Stratum V2 sprechen; ein Miner, der nur V1 kann, bekommt hier keine Arbeit.",
+    mi_w_server: "Server",
+    mi_w_port: "Port",
+    mi_w_schluessel: "Schlüssel des Pools",
+    mi_w_benutzer: "Benutzer",
+    mi_w_benutzer_wert: "Name des Miners, etwa NerdMiner",
+    mi_w_zeile: "Alles in einer Zeile",
+    mi_werte_titel: "Was die Werte bedeuten",
+    mi_werte_schluessel: "Am Schlüssel des Pools erkennt der Miner, dass er wirklich mit deinem Pool spricht. Er ist nicht geheim. Er bleibt gleich, auch wenn du den Pool umbenennst oder aktualisierst.",
+    mi_werte_benutzer: "Als Benutzer genügt ein Name; unter ihm steht der Miner oben in der Liste. Soll ein Fund dieses Miners an eine andere Adresse gehen, schreib sie davor: Adresse.Name.",
+    mi_host_fehlt: "Es fehlt die Adresse deiner NAS im Heimnetz. Trag sie unten ein – etwa 192.168.1.20.",
+    mi_host_name: "Kleine Miner finden die NAS am sichersten über ihre IP-Adresse, Namen im Heimnetz lösen sie nicht immer auf. Trag unten lieber die IP ein.",
+    mi_host_aendern: "Adresse der NAS im Heimnetz",
+    mi_adresse: "Adresse für die Belohnung",
+    mi_adresse_d: "Deine eigene Bitcoin-Adresse, aus einer Wallet, deren Schlüssel du hast – am besten deiner Hardware-Wallet. Findet ein Miner einen Block, geht die ganze Belohnung dorthin; ausgeben lässt sie sich nach 100 weiteren Blöcken. Deine Node prüft die Adresse beim Speichern.",
+    mi_adresse_speichern: "Adresse speichern",
+    mi_adresse_fehlt: "Trag zuerst die Adresse für die Belohnung ein und speichere sie.",
+    mi_adresse_ungueltig: "Das ist keine gültige Bitcoin-Adresse. Es wurde nichts geändert.",
+    mi_adresse_ungeprueft: "Deine Node antwortet gerade nicht und kann die Adresse nicht prüfen. Es wurde nichts geändert – versuch es gleich noch einmal.",
+    mi_name: "Name deines Pools",
+    mi_name_d: "Bis zu 32 Zeichen: Buchstaben ohne Umlaute, Ziffern, Leerzeichen und . _ - + & ! ' ( ) /. Findet dein Miner einen Block, steht der Name darin – für immer und für jeden sichtbar. Nimm also nichts, was dich verrät. Bleibt das Feld leer, steht dort „SatoshiCortex“.",
+    mi_name_speichern: "Namen speichern",
+    mi_gespeichert: "Gespeichert.",
+    mi_gespeichert_neustart: "Gespeichert. Der Pool startet einmal neu; deine Miner verbinden sich von selbst wieder.",
+    mi_name_ungueltig: "Dieser Name geht nicht: höchstens 32 Zeichen, vorn ein Buchstabe oder eine Ziffer, keine Umlaute, kein # und kein Anführungszeichen.",
     el_heimnetz_aus: "Aus. Zum Einschalten in der .env ELECTRUM_BIND=0.0.0.0 und ELECTRUM_LAN_PORT=50001 setzen und neu ausrollen.",
     el_heimnetz_compose_alt: "Deine docker-compose.yml ist älter und kennt diesen Weg noch nicht. Übernimm die aktuelle Fassung, dann erscheint er hier.",
     el_tor_aus: "Tor ist in diesem Knoten abgeschaltet.",
@@ -2218,66 +2278,126 @@ const I18N = {
     el_heim_host_fehlt: "Enter your NAS's home network address above, and the lines for the apps appear here.",
     el_heim_host_ungueltig: "No app accepts that. Just the IP address or the name on your home network, please – no http:// and no port.",
     mi_titel: "Solo mining on your node",
-    mi_lead: "A miner on your home network – a NerdMiner, a Bitaxe – gets its work straight from your node. No one else's pool in between, no fee: if it finds a block, the whole reward goes to the address set in the miner.",
+    mi_einstellungen: "Pool settings",
+    mi_lead: "Your own mining pool: a miner on your home network gets its work straight from your node. No one else's pool in between, no fee – if it finds a block, the whole reward is yours.",
     compose_ohne_mining: "Your docker-compose.yml does not know the mining service yet. Get the new version from the repository and restart the stack. Then the switch appears here.",
     mi_schalter: "Switch mining on",
-    mi_neustart: "The first time you switch it on, the mining service gets its own access to bitcoind – limited to the four commands it needs. bitcoind restarts once for that.",
-    mi_neustart_laeuft: "Switched on. bitcoind is restarting once now, for the mining service's own access. Once it is running again, the miner gets its work by itself.",
-    mi_eingeschaltet: "Switched on. The mining service is starting.",
-    mi_ausgeschaltet: "Switched off. The mining service is shutting down.",
-    mi_nur_lokal: "Your .env says MINING_BIND=127.0.0.1 – that way no device on your home network can reach the service. Set MINING_BIND=0.0.0.0 and restart the stack.",
-    mi_erstsync: "Your node is still catching up with the blockchain. Until it has, a miner gets no work.",
-    mi_erklaerung: "The service is public-pool, a Stratum server built from a pinned version of its source, with a few corrections of our own. It takes its block templates from your node – with its own access that may only use getblocktemplate, getmininginfo, getrpcinfo and submitblock – and hands a found block back to it. Nothing leaves your home network: no fee, no reports to anyone else's server. Never open the port in your router – solo mining does not need it.",
-    mi_eintragen_titel: "Enter in your miner",
-    mi_eintragen_lead: "These values go into your miner's setup. The field names are written as the NerdMiner shows them.",
-    mi_host_fehlt: "For “Pool url” your NAS's home network address is missing. Enter it below – such as 192.168.1.20.",
-    mi_host_name: "A NerdMiner finds the NAS most reliably by its IP address – it does not always resolve names on the home network. Better enter the IP below.",
-    mi_adresse_d: "“Your BTC address” is your own bitcoin address – from a wallet whose keys you hold, ideally your hardware wallet. That is where the reward goes if your miner finds a block; it can be spent after 100 confirmations.",
-    mi_host_aendern: "Your NAS's address on the home network",
-    mi_nerdminer_titel: "How to set up a NerdMiner",
-    mi_nerdminer_1: "When the NerdMiner is not set up yet, or has been reset, it opens its own Wi-Fi called “NerdMinerAP”. Connect your phone or computer to it.",
-    mi_nerdminer_2: "The setup page usually opens by itself, otherwise at 192.168.4.1. Choose your Wi-Fi there and enter its password.",
-    mi_nerdminer_3: "Below that, enter the values from above: “Pool url”, “Pool port”, “Pool password” and your address under “Your BTC address”.",
-    mi_nerdminer_4: "Save. The NerdMiner restarts, joins your Wi-Fi and shows up down here as soon as it has submitted its first share – the service reports once a minute, so usually within a minute or two.",
-    mi_andere_titel: "Bitaxe and other miners",
-    mi_andere_d: "Any miner that speaks Stratum works the same way: your NAS's address as the server or stratum host, the port from above, your bitcoin address as the user and x as the password. Some miners want it all in one line: stratum+tcp://address:port.",
-    mi_pool_solo: "Solo mining on your own node",
-    mi_name_aendern: "Rename",
-    mi_name: "Name of your pool",
-    mi_name_d: "Up to 32 characters: unaccented letters, digits, spaces and . _ - + & ! ' ( ) /. If your miner finds a block, the name is written into it – for good, and visible to everyone. So pick nothing that gives you away. Left empty, it says “SatoshiCortex”. Saving restarts the mining service once, and the hash rate is measured afresh.",
-    mi_name_speichern: "Save name",
-    mi_name_gespeichert: "Saved.",
-    mi_name_neustart: "Saved. The mining service restarts once; your miners reconnect by themselves.",
-    mi_name_ungueltig: "That name does not work: 32 characters at most, a letter or digit first, no accented letters, no # and no quotation marks.",
-    mi_jetzt: "Hash rate now",
-    mi_schnitt: "24 h average",
-    mi_fehlt_noch: "Still being measured and therefore not counted – devices: {anzahl}.",
-    mi_verlauf: "Hash rate history",
+    mi_neustart: "The first time you switch it on, bitcoind restarts once: it opens its mining interface, which gives the pool its block templates.",
+    mi_neustart_laeuft: "Switched on. bitcoind is restarting once now and opening its mining interface. Once it is running again, your miners get their work by themselves.",
+    mi_eingeschaltet: "Switched on. The pool is starting.",
+    mi_ausgeschaltet: "Switched off. The pool is shutting down.",
+    mi_nur_lokal: "Your .env says MINING_BIND=127.0.0.1 – that way no device on your home network can reach the pool. Set MINING_BIND=0.0.0.0 and restart the stack.",
+    mi_erklaerung: "The pool is the one from the Stratum V2 project (sv2-apps), built from a pinned version of its source. It gets its block templates through Bitcoin Core's mining interface, a socket in your node's data folder that cannot be reached from outside. The connection to the miner is encrypted. Nothing leaves your home network: no fee, no reports to anyone else's server. Never open the port in your router – solo mining does not need it.",
+    mi_art: "Solo · Stratum V2",
+    mi_l_laeuft: "Running for {spanne}",
+    mi_l_gestartet: "Just started",
+    mi_l_leer: "Ready – no miner connected yet",
+    mi_l_ohne_adresse: "Waiting for your bitcoin address",
+    mi_l_startet: "Starting",
+    mi_l_erstsync: "Waiting for the blockchain",
+    mi_l_core: "Waiting for Bitcoin Core",
+    mi_p_ohne_adresse: "The pool has no address for the reward. Without one it accepts no miner – otherwise a found block would go to no one.",
+    mi_p_keine_auskunft: "The pool is not answering yet, it is starting. After the first switch-on bitcoind restarts once too; then it can take a few minutes.",
+    mi_p_erstsync: "Your node is still catching up with the blockchain. Until it has, a miner gets no work.",
+    mi_p_core_weg: "Bitcoin Core is not answering the pool right now, usually because it is restarting. The pool reconnects by itself.",
+    mi_p_core_abbild_alt: "The bitcoind image is too old for Stratum V2: it lacks the mining interface. Redeploy the stack with the current docker-compose.yml: it then fetches the new image, even if the version number stays the same. After that the pool starts by itself.",
+    mi_p_nicht_bereit: "The pool is not ready yet. It says: {meldung}",
+    mi_adresse_eintragen: "Enter address",
+    mi_jetzt: "Hash rate",
+    mi_jetzt_d: "Average of the last ten minutes",
+    mi_fehlt_noch: "Average of the last ten minutes · still measuring: {anzahl}",
+    mi_wird_gemessen: "measuring",
     mi_24_stunden: "24 hours",
     mi_7_tage: "7 days",
-    mi_verlauf_leer: "The history is just starting. The first line shows up after about half an hour, for 7 days after an hour and a half.",
-    mi_verlauf_stunden: "Ten minutes per point. Zero means no share came in.",
-    mi_verlauf_tage: "Each point is the average of one hour. Recorded since {seit}.",
+    mi_30_tage: "30 days",
+    mi_verlauf_leer: "The history is just starting. The first line shows up after about half an hour.",
+    mi_je_punkt_min: "{n} minutes per point. Zero means no share came in.",
+    mi_je_punkt_std: "Each point is the average of {n} hours.",
+    mi_je_punkt_eine: "Each point is the average of one hour.",
     mi_verlauf_bild: "Hash rate history: latest {zuletzt}, highest {hoch}, lowest {tief}.",
     mi_punkt: "{zeit}: {leistung}",
-    mi_t_geraet: "Device",
+    mi_k_stunde: "Last hour",
+    mi_k_tag: "24 h average",
+    mi_k_angenommen: "Shares 24 h",
+    mi_k_gesamt: "{anzahl} in total",
+    mi_k_abgelehnt: "Rejected 24 h",
+    mi_k_anzahl: "{anzahl} shares",
+    mi_k_beste: "Best share",
+    mi_k_miner: "Miners active",
+    mi_k_von: "{aktiv} of {alle}",
+    mi_netz: "Bitcoin network",
+    mi_n_schwierigkeit: "Difficulty",
+    mi_n_schwierigkeit_d: "a share this high is a block",
+    mi_n_anpassung: "Next adjustment",
+    mi_n_anpassung_d: "in {bloecke} blocks, about {spanne}",
+    mi_n_leistung: "Network hash rate",
+    mi_n_leistung_d: "estimated from 120 blocks",
+    mi_n_hoehe: "Block height",
+    mi_n_belohnung: "Next block pays",
+    mi_n_belohnung_d: "including {gebuehren} BTC in fees",
+    mi_miner: "Your miners",
+    mi_t_geraet: "Miner",
     mi_t_jetzt: "Now",
+    mi_t_tag: "24 h",
+    mi_t_angenommen: "Shares 24 h",
+    mi_t_abgelehnt: "Rejected",
+    mi_t_stufe: "Per share",
     mi_t_beste: "Best share",
     mi_t_zuletzt: "Last share",
+    mi_ohne_namen: "unnamed",
+    mi_still: "no shares",
     mi_weg: "not connected",
     mi_gerade_eben: "just now",
-    mi_wert_adresse: "your own bitcoin address",
-    mi_keine_auskunft: "The mining service is not answering yet – it is starting. After the first switch-on bitcoind restarts once too; then it can take a few minutes.",
-    mi_kein_geraet: "No miner connected yet. A miner shows up here as soon as it has submitted its first share.",
-    mi_geraete: "Devices",
-    mi_wird_gemessen: "still measuring",
-    mi_noch_ungemessen: "{leistung} · {anzahl} still measuring",
-    mi_geschaetzt: "The hash rate is estimated from the shares and averaged over up to an hour: rough at first, later within about 10%. The miner itself knows it more exactly. The 24 h average includes the breaks.",
-    mi_beste: "Best share so far",
+    mi_kein_geraet: "No miner has shown up yet. The values for your miner are further down.",
+    mi_gruende: "Rejected since your pool has been running: {liste}.",
+    mi_g_zu_spaet: "too late",
+    mi_g_doppelt: "duplicate",
+    mi_g_zu_leicht: "too low",
+    mi_g_ungueltig: "invalid",
+    mi_ziel_falsch: "{miner}: The address in this miner is not valid: {adresse}. If it is a typo, a find goes to the address from the settings. Correct it in the miner, or leave it out – the name is enough.",
+    mi_ziel_eigen: "{miner}: A find goes to the address set in this miner, not to the one from the settings: {adresse}",
+    mi_wie_gemessen: "How this is measured",
+    mi_geschaetzt: "The pool only sees the shares a miner submits. This page works out the hash rate from them – an estimate, because a share is luck: within about a tenth after ten minutes, much closer over a day. The miner itself knows better. The 24 h average includes breaks. “Per share” is the difficulty the pool gives this miner: just enough for a share about every ten seconds.",
     mi_bloecke: "Blocks found",
-    mi_keine_bloecke: "none yet",
+    mi_keine_bloecke: "None yet.",
+    mi_f_hoehe: "Height",
+    mi_f_zeit: "Found",
+    mi_f_miner: "Miner",
+    mi_f_belohnung: "Reward",
+    mi_f_stand: "Status",
+    mi_f_offen: "being submitted",
+    mi_f_wartet: "{n} of 101 confirmations",
+    mi_f_reif: "spendable",
+    mi_f_verwaist: "not in the chain",
+    mi_f_abgelehnt: "rejected: {grund}",
     mi_aussicht: "At this hash rate the chance per block is 1 in {eins_zu} – on average you would find one every {jahre} years. A lottery ticket, not an income: if a share does hit, the whole block is yours.",
-    mi_aussicht_spaeter: "The page works out the chance as soon as the service has measured a hash rate – that takes a few minutes.",
+    mi_aussicht_spaeter: "Your odds appear here once the hash rate has been measured.",
+    mi_eintragen_titel: "Connect a miner",
+    mi_eintragen_lead: "These values go into your miner. It has to speak Stratum V2; a miner that only knows V1 gets no work here.",
+    mi_w_server: "Server",
+    mi_w_port: "Port",
+    mi_w_schluessel: "Pool key",
+    mi_w_benutzer: "User",
+    mi_w_benutzer_wert: "a name for the miner, such as NerdMiner",
+    mi_w_zeile: "All in one line",
+    mi_werte_titel: "What the values mean",
+    mi_werte_schluessel: "The pool key tells the miner that it is really talking to your pool. It is not a secret. It stays the same when you rename or update the pool.",
+    mi_werte_benutzer: "A name is enough as the user; the miner appears under it in the list above. If a block found by this miner should pay a different address, put it in front: address.name.",
+    mi_host_fehlt: "Your NAS's home network address is missing. Enter it below – such as 192.168.1.20.",
+    mi_host_name: "Small miners find the NAS most reliably by its IP address; they do not always resolve names on the home network. Better enter the IP below.",
+    mi_host_aendern: "Your NAS's address on the home network",
+    mi_adresse: "Address for the reward",
+    mi_adresse_d: "Your own bitcoin address, from a wallet whose keys you hold – ideally your hardware wallet. If a miner finds a block, the whole reward goes there; it can be spent after 100 more blocks. Your node checks the address when you save it.",
+    mi_adresse_speichern: "Save address",
+    mi_adresse_fehlt: "First enter the address for the reward and save it.",
+    mi_adresse_ungueltig: "That is not a valid bitcoin address. Nothing was changed.",
+    mi_adresse_ungeprueft: "Your node is not answering right now and cannot check the address. Nothing was changed – try again in a moment.",
+    mi_name: "Name of your pool",
+    mi_name_d: "Up to 32 characters: unaccented letters, digits, spaces and . _ - + & ! ' ( ) /. If your miner finds a block, the name is written into it – for good, and visible to everyone. So pick nothing that gives you away. Left empty, it says “SatoshiCortex”.",
+    mi_name_speichern: "Save name",
+    mi_gespeichert: "Saved.",
+    mi_gespeichert_neustart: "Saved. The pool restarts once; your miners reconnect by themselves.",
+    mi_name_ungueltig: "That name does not work: 32 characters at most, a letter or digit first, no accented letters, no # and no quotation marks.",
     el_heimnetz_aus: "Off. To switch it on, set ELECTRUM_BIND=0.0.0.0 and ELECTRUM_LAN_PORT=50001 in the .env and redeploy.",
     el_heimnetz_compose_alt: "Your docker-compose.yml is older and does not know this route yet. Take the current version and it appears here.",
     el_tor_aus: "Tor is switched off on this node.",
@@ -12715,28 +12835,25 @@ async function speichereAdresse() {
   }
 }
 
-/* ── Mining: solo an der eigenen Node (seit 1.9.0) ─────────────────────────
+/* ── Mining: der eigene Pool (seit 1.9.0, Stratum V2 seit dem 01.01.2027) ──
    Ein Miner im Heimnetz holt seine Arbeit beim Dienst "pool", und der fragt
-   DIESE Node (mining.py). Hier stehen der Schalter, die Werte fuer den Miner
-   und was er tut. Die Chance auf einen Block steht dabei -- ehrlich, aus der
-   Schwierigkeit dieser Node: fuer einen NerdMiner ein Lotterielos, kein
-   Einkommen. */
+   DIESE Node (mining.py). Was die Miner leisten, schreibt die Anwendung mit
+   (miningbuch.py); hier steht es: der Pool, das Netz, gegen das er rechnet,
+   die Miner, die Funde. Die Chance auf einen Block steht dabei -- ehrlich,
+   aus der Schwierigkeit dieser Node. */
 
 let MI_DATEN = null;
 let MI_TAKT = null;
+// So oft sieht die Anwendung beim Pool nach; oefter zu fragen zeigte nichts
+// Neues.
+const MI_TAKT_MS = 10000;
 // Wie bei Electrum: die Zeilen zum Kopieren nur neu bauen, wenn sie sich
 // aendern -- sonst nimmt der naechste Takt die "Kopiert"-Meldung weg.
 let MI_WERTE_STAND = "";
-// public-pool haelt seine Auskunft eine Minute (/api/info); oefter zu
-// fragen zeigte nichts Neues.
-const MI_TAKT_MS = 30000;
-// So heissen die Felder im Einrichtungsportal des NerdMiners -- englisch,
-// in jeder Sprache (src/wManager.cpp, NerdMiner v1.8.3). Die Seite nennt
-// sie so, wie man sie dort sieht.
-const MI_FELD_POOL = "Pool url";
-const MI_FELD_PORT = "Pool port";
-const MI_FELD_PASSWORT = "Pool password";
-const MI_FELD_ADRESSE = "Your BTC address";
+// Was zuletzt vom Server in den Feldern stand. Nur wenn sich DAS aendert,
+// wird ein Feld neu gefuellt -- sonst loeschte der Takt, was jemand gerade
+// eintippt.
+const MI_FELDER = {};
 
 function miOrt() {
   return LANG === "de" ? "de-DE" : "en-US";
@@ -12744,7 +12861,8 @@ function miOrt() {
 
 // Welche Einheit zu einer Leistung passt, und wodurch man dafuer teilt.
 function miStufe(h) {
-  const einheiten = ["H/s", "kH/s", "MH/s", "GH/s", "TH/s", "PH/s"];
+  const einheiten = ["H/s", "kH/s", "MH/s", "GH/s", "TH/s", "PH/s", "EH/s",
+                     "ZH/s"];
   let teiler = 1;
   let stufe = 0;
   while (h / teiler >= 1000 && stufe < einheiten.length - 1) {
@@ -12754,36 +12872,63 @@ function miStufe(h) {
   return { teiler, einheit: einheiten[stufe] };
 }
 
+function miStellen(wert, stellen) {
+  return wert.toLocaleString(miOrt(), { maximumSignificantDigits: stellen });
+}
+
 // 78000 -> "78 kH/s". Drei Stellen genuegen, die Leistung schwankt ohnehin.
+// Kein Wert ist etwas anderes als 0 H/s.
 function miLeistung(h) {
+  if (h === null || h === undefined) return "—";
   const wert = Number(h) || 0;
   const { teiler, einheit } = miStufe(wert);
-  return (wert / teiler).toLocaleString(miOrt(),
-    { maximumSignificantDigits: 3 }) + " " + einheit;
+  return miStellen(wert / teiler, 3) + " " + einheit;
 }
 
-// Ohne Messung keine Zahl: die ersten Shares sagen fast nichts. Fehlt in
-// einer Summe noch ein Geraet, steht das dabei (31.12.2026).
-function miMessung(h, ungemessen) {
-  if (!h) return t("mi_wird_gemessen");
-  if (!ungemessen) return miLeistung(h);
-  return t("mi_noch_ungemessen", {
-    leistung: miLeistung(h), anzahl: zahl(ungemessen) });
+// Schwierigkeiten: vom Share eines NerdMiners (0,0006) bis zu der des Netzes
+// (148 T). Die Buchstaben stehen in jeder Sprache so, wie Miner sie zeigen --
+// nur so lassen sich der beste Share und die des Netzes vergleichen.
+function miSchwierigkeit(d, stellen = 3) {
+  const wert = Number(d) || 0;
+  if (!wert) return "—";
+  const stufen = [[1e18, "E"], [1e15, "P"], [1e12, "T"], [1e9, "G"],
+                  [1e6, "M"], [1e3, "k"]];
+  const [teiler, kuerzel] = stufen.find(([s]) => wert >= s) || [1, ""];
+  return miStellen(wert / teiler, stellen) + (kuerzel ? " " + kuerzel : "");
 }
 
-// Von 0,0005 (ein Share eines NerdMiners) bis zu Billionen (Jahre bis zum
-// Block) -- in beiden Faellen kurz und lesbar.
+// Jahre bis zum Block und "1 zu ...": Billionen, in Worten.
 function miZahl(n) {
   const wert = Number(n) || 0;
-  if (wert < 10000) {
-    return wert.toLocaleString(miOrt(), { maximumSignificantDigits: 3 });
-  }
+  if (wert < 10000) return miStellen(wert, 3);
   return wert.toLocaleString(miOrt(), {
     notation: "compact", maximumSignificantDigits: 3 });
 }
 
-// Ein NerdMiner findet die NAS am sichersten ueber ihre IP-Adresse: Namen
-// im Heimnetz loest er nicht immer auf (ein ".local" etwa gar nicht).
+// Wie viel abgelehnt wurde. Sehr wenig ist nicht nichts.
+function miQuote(abgelehnt, angenommen) {
+  const alle = abgelehnt + angenommen;
+  if (!alle) return "—";
+  const prozent = abgelehnt / alle * 100;
+  if (prozent > 0 && prozent < 0.01) return "< " + nachkomma(0.01, 2) + " %";
+  return nachkomma(prozent, prozent && prozent < 10 ? 2 : 0) + " %";
+}
+
+// Verglichen wird mit der Uhr der NAS (jetzt), nicht mit der des Telefons.
+function miVor(zeit, jetzt) {
+  if (!zeit) return "—";
+  const sekunden = jetzt - zeit;
+  return sekunden < 60 ? t("mi_gerade_eben")
+    : t("kurs_vor", { spanne: dauer(sekunden) });
+}
+
+function miDatum(sekunden) {
+  return new Date(sekunden * 1000).toLocaleDateString(miOrt(),
+    { day: "numeric", month: "short", year: "numeric" });
+}
+
+// Kleine Miner finden die NAS am sichersten ueber ihre IP-Adresse: Namen im
+// Heimnetz loesen sie nicht immer auf (ein ".local" etwa gar nicht).
 function miIstIp(host) {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
 }
@@ -12796,21 +12941,45 @@ async function miningLaden() {
   } catch (e) {
     if (e && e.abgemeldet) return;
     log_fehler("Mining", e);
+    // Weiter nachsehen: eine verlorene Antwort soll die Seite nicht anhalten.
+    if (ANSICHT === "mining") MI_TAKT = setTimeout(miningLaden, MI_TAKT_MS);
     return;
   }
   MI_DATEN = d;
   zeichneMining();
-  // Nachsehen, solange Mining an ist -- aber nur, solange der Reiter offen
-  // ist.
-  if (d.an && ANSICHT === "mining") {
-    MI_TAKT = setTimeout(miningLaden, MI_TAKT_MS);
-  }
+  if (!d.an || ANSICHT !== "mining") return;
+  miVerlaufLaden(false);
+  MI_TAKT = setTimeout(miningLaden, MI_TAKT_MS);
 }
 
 function zeichneMining() {
   const d = MI_DATEN;
   if (!d || !d.eingerichtet) return;
   const an = !!d.an;
+  for (const kasten of ["#mi-pool", "#mi-netz", "#mi-miner", "#mi-bloecke",
+                        "#mi-eintragen"]) {
+    $(kasten).classList.toggle("hidden", !an);
+  }
+  miEinstellungen(d, an);
+  if (!an) return;
+  // Solange noch nie ein Miner da war, gibt es nichts zu zeigen ausser
+  // Strichen und Nullen.
+  const gelaufen = d.geraete.length > 0 || d.pool.angenommen > 0;
+  for (const teil of ["#mi-zahlenteil", "#mi-wie-gemessen", "#mi-bloecke"]) {
+    $(teil).classList.toggle("hidden", !gelaufen);
+  }
+  miKopf(d);
+  miKennzahlen(d);
+  miNetz(d);
+  miMiner(d);
+  miFunde(d);
+  miWerte(d);
+  zeichneMiVerlauf();
+}
+
+function miEinstellungen(d, an) {
+  $("#mi-panel-titel").textContent = t(an ? "mi_einstellungen" : "mi_titel");
+  $("#mi-lead").classList.toggle("hidden", an);
   $("#mi-compose").classList.toggle("hidden", !!d.verfuegbar);
   // Ohne Dienst in der Compose ginge der Schalter ins Leere. Ist Mining
   // trotzdem an (eine aeltere Compose zurueckgespielt), bleibt er zum
@@ -12819,13 +12988,214 @@ function zeichneMining() {
   $("#mi-an").checked = an;
   $("#mi-neustart").classList.toggle(
     "hidden", an || !d.verfuegbar || !d.bitcoind_neustart);
-  $("#mi-lokal").classList.toggle("hidden", !an || !d.nur_lokal);
-  $("#mi-erstsync").classList.toggle("hidden", !an || !d.im_erstsync);
-  $("#mi-eintragen").classList.toggle("hidden", !an);
-  $("#mi-stand-panel").classList.toggle("hidden", !an);
-  if (!an) return;
-  miWerte(d);
-  miStand(d);
+  miFeld("#mi-adresse", d.adresse || "");
+  miFeld("#mi-name", d.pool_name || "");
+}
+
+function miFeld(feld, wert) {
+  if (MI_FELDER[feld] === wert) return;
+  MI_FELDER[feld] = wert;
+  $(feld).value = wert;
+}
+
+// Was oben steht, und was dazu zu sagen ist: [Licht, Zeile, Erklaerung].
+function miLage(d) {
+  const lagen = {
+    ohne_adresse: ["warnt", "mi_l_ohne_adresse", "mi_p_ohne_adresse"],
+    keine_auskunft: ["wartet", "mi_l_startet", "mi_p_keine_auskunft"],
+    erstsync: ["wartet", "mi_l_erstsync", "mi_p_erstsync"],
+    core_weg: ["wartet", "mi_l_core", "mi_p_core_weg"],
+    core_abbild_alt: ["warnt", "mi_l_core", "mi_p_core_abbild_alt"],
+    nicht_bereit: ["wartet", "mi_l_startet", "mi_p_nicht_bereit"],
+  };
+  const dienst = d.dienst || {};
+  const [licht, zeile_, problem] = lagen[d.zustand] || [];
+  if (licht) {
+    return [licht, t(zeile_), t(problem, {
+      meldung: dienst.meldung || dienst.grund || "—" })];
+  }
+  if (!d.geraete.some((g) => g.zustand !== "weg")) {
+    return ["an", t("mi_l_leer"), ""];
+  }
+  return ["an", dienst.laufzeit < 60 ? t("mi_l_gestartet")
+    : t("mi_l_laeuft", { spanne: dauer(dienst.laufzeit) }), ""];
+}
+
+function miKopf(d) {
+  $("#mi-pool-name").textContent = d.pool_name || d.pool_name_vorgabe || "";
+  const [licht, text, problem] = miLage(d);
+  $("#mi-licht").className = "mi-licht " + licht;
+  // Nur bei einer Aenderung: sonst liest ein Bildschirmleser die Zeile alle
+  // zehn Sekunden vor.
+  if ($("#mi-lage").textContent !== text) $("#mi-lage").textContent = text;
+  $("#mi-problem").classList.toggle("hidden", !problem);
+  $("#mi-problem-text").textContent = problem;
+  $("#mi-zur-adresse").classList.toggle("hidden", d.zustand !== "ohne_adresse");
+  $("#mi-lokal").classList.toggle("hidden", !d.nur_lokal);
+
+  const p = d.pool;
+  const gemessen = p.jetzt !== null && p.jetzt !== undefined;
+  const { teiler, einheit } = miStufe(p.jetzt || 0);
+  $("#mi-jetzt").textContent = gemessen ? miStellen(p.jetzt / teiler, 3) : "—";
+  $("#mi-jetzt-einheit").textContent = gemessen ? einheit : "";
+  $("#mi-jetzt-d").textContent = !gemessen && p.ungemessen
+    ? t("mi_wird_gemessen")
+    : p.ungemessen ? t("mi_fehlt_noch", { anzahl: zahl(p.ungemessen) })
+      : t("mi_jetzt_d");
+}
+
+// Eine Zahl mit Namen, und darunter klein, was dazugehoert.
+function miKachel(name, wert, zusatz) {
+  const kasten = document.createElement("div");
+  for (const [art, klasse, text] of [["dt", "bez", name], ["dd", "wert", wert],
+                                     ["dd", "zusatz", zusatz]]) {
+    if (!text) continue;
+    const teil = document.createElement(art);
+    teil.className = klasse;
+    teil.textContent = text;
+    kasten.append(teil);
+  }
+  return kasten;
+}
+
+function miKennzahlen(d) {
+  const p = d.pool;
+  const beste = p.beste_von === null ? "" : [
+    p.beste_von || t("mi_ohne_namen"), miDatum(p.beste_zeit)].join(" · ");
+  $("#mi-kennzahlen").replaceChildren(
+    miKachel(t("mi_k_stunde"), miLeistung(p.stunde)),
+    miKachel(t("mi_k_tag"), miLeistung(p.tag)),
+    miKachel(t("mi_k_angenommen"), zahl(p.angenommen_tag),
+             t("mi_k_gesamt", { anzahl: zahl(p.angenommen) })),
+    miKachel(t("mi_k_abgelehnt"), miQuote(p.abgelehnt_tag, p.angenommen_tag),
+             t("mi_k_anzahl", { anzahl: zahl(p.abgelehnt_tag) })),
+    miKachel(t("mi_k_beste"), miSchwierigkeit(p.beste), beste),
+    miKachel(t("mi_k_miner"), t("mi_k_von", {
+      aktiv: zahl(p.aktiv), alle: zahl(p.geraete) })));
+}
+
+function miNetz(d) {
+  const n = d.netz;
+  const prozent = n.anpassung_prozent;
+  const bloecke = n.anpassung_bloecke;
+  const da = (wert, text) => (wert === null || wert === undefined ? "—" : text());
+  $("#mi-netz-zahlen").replaceChildren(
+    miKachel(t("mi_n_schwierigkeit"), miSchwierigkeit(n.schwierigkeit, 4),
+             t("mi_n_schwierigkeit_d")),
+    miKachel(t("mi_n_anpassung"),
+             da(prozent, () => (prozent >= 0 ? "+" : "−")
+               + nachkomma(Math.abs(prozent), 1) + " %"),
+             bloecke ? t("mi_n_anpassung_d", { bloecke: zahl(bloecke),
+               spanne: dauer(bloecke * 600) }) : ""),
+    miKachel(t("mi_n_leistung"), n.leistung ? miLeistung(n.leistung) : "—",
+             t("mi_n_leistung_d")),
+    miKachel(t("mi_n_hoehe"), da(n.hoehe, () => zahl(n.hoehe)),
+             n.blockzeit ? miVor(n.blockzeit, d.jetzt) : ""),
+    miKachel(t("mi_n_belohnung"), n.belohnung_sat
+      ? nachkomma(n.belohnung_sat / 1e8, 4) + " BTC" : "—",
+             da(n.gebuehren_sat, () => "") === "—" ? ""
+               : t("mi_n_belohnung_d", {
+                 gebuehren: nachkomma(n.gebuehren_sat / 1e8, 4) })));
+}
+
+// Eine Zeile der Liste. Die Namen kommen vom Geraet -- sie gehen als Text
+// auf die Seite, nie als HTML.
+function miGeraet(g, jetzt) {
+  const leistung = g.zustand === "weg" ? t("mi_weg")
+    : g.zustand === "still" ? t("mi_still")
+      : g.jetzt === null ? t("mi_wird_gemessen") : miLeistung(g.jetzt);
+  return [
+    [g.name || t("mi_ohne_namen"), "text mi-geraet " + g.zustand],
+    [leistung, "zahl"],
+    [miLeistung(g.tag), "zahl"],
+    [zahl(g.angenommen_tag), "zahl"],
+    [miQuote(g.abgelehnt_tag, g.angenommen_tag), "zahl"],
+    [miSchwierigkeit(g.schwierigkeit), "zahl"],
+    [miSchwierigkeit(g.beste), "zahl"],
+    [miVor(g.zuletzt, jetzt), "zahl"],
+  ];
+}
+
+// So nennt der Pool seine Gruende (sv2-apps 0.10.0). Was er nennt und hier
+// fehlt, steht so da, wie er es nennt.
+const MI_GRUENDE = {
+  "stale-share": "mi_g_zu_spaet",
+  "invalid-job-id": "mi_g_zu_spaet",
+  "duplicate-share": "mi_g_doppelt",
+  "difficulty-too-low": "mi_g_zu_leicht",
+  "invalid-share": "mi_g_ungueltig",
+};
+
+function miGruende(gruende) {
+  const summen = new Map();
+  for (const [grund, anzahl] of Object.entries(gruende || {})) {
+    const name = MI_GRUENDE[grund] ? t(MI_GRUENDE[grund]) : grund;
+    summen.set(name, (summen.get(name) || 0) + anzahl);
+  }
+  return [...summen].sort((a, b) => b[1] - a[1])
+    .map(([name, anzahl]) => `${name} ${zahl(anzahl)}`).join(", ");
+}
+
+// Wohin ein Fund geht, wenn nicht an die Adresse aus den Einstellungen --
+// und wo jemand sich im Miner vertippt hat: der Pool nimmt ihn trotzdem an,
+// und am Miner merkt man nichts. Das Falsche zuerst.
+function miZiele(d) {
+  const ziele = d.geraete.flatMap((g) => g.adressen.map((a) => ({
+    ...a, miner: g.name || t("mi_ohne_namen") })));
+  return [
+    ...ziele.filter((z) => z.gilt === false).map(({ miner, adresse }) =>
+      [t("mi_ziel_falsch", { miner, adresse }), "warn"]),
+    ...ziele.filter((z) => z.gilt && z.adresse !== d.adresse)
+      .map(({ miner, adresse }) => [t("mi_ziel_eigen", { miner, adresse }), ""])];
+}
+
+function miMiner(d) {
+  $("#mi-ziele").replaceChildren(
+    ...miZiele(d).map(([text, art]) => hinweis(text, art)));
+  const kasten = $("#mi-geraete");
+  kasten.textContent = "";
+  kasten.append(d.geraete.length ? htlcTabelle(
+    ["mi_t_geraet", "mi_t_jetzt", "mi_t_tag", "mi_t_angenommen",
+     "mi_t_abgelehnt", "mi_t_stufe", "mi_t_beste", "mi_t_zuletzt"],
+    d.geraete.map((g) => miGeraet(g, d.jetzt))) : hinweis(t("mi_kein_geraet"), ""));
+  const gruende = miGruende(d.pool.gruende);
+  $("#mi-gruende").textContent = gruende ? t("mi_gruende", { liste: gruende }) : "";
+}
+
+function miFundStand(f) {
+  if (f.stand === "angenommen") {
+    return [t("mi_f_wartet", { n: zahl(f.bestaetigungen) }), "zahl"];
+  }
+  if (f.stand === "reif") return [t("mi_f_reif"), "zahl ok"];
+  if (f.stand === "verwaist") return [t("mi_f_verwaist"), "zahl bad"];
+  if (f.stand === "abgelehnt") {
+    return [t("mi_f_abgelehnt", { grund: f.grund }), "zahl bad"];
+  }
+  return [t("mi_f_offen"), "zahl"];
+}
+
+function miFunde(d) {
+  const kasten = $("#mi-funde");
+  kasten.textContent = "";
+  if (d.funde.length) {
+    kasten.append(htlcTabelle(
+      ["mi_f_hoehe", "mi_f_zeit", "mi_f_miner", "mi_f_belohnung", "mi_f_stand"],
+      d.funde.map((f) => [
+        [f.hoehe ? zahl(f.hoehe) : "—", "hoehe"],
+        [datumZeit(f.zeit * 1000), "text"],
+        [f.geraet || "—", "text"],
+        [f.belohnung_sat === null ? "—"
+          : nachkomma(f.belohnung_sat / 1e8, 4) + " BTC", "zahl"],
+        miFundStand(f)])));
+  } else {
+    const keiner = document.createElement("p");
+    keiner.className = "mi-keiner";
+    keiner.textContent = t("mi_keine_bloecke");
+    kasten.append(keiner);
+  }
+  $("#mi-aussicht").textContent = d.aussicht ? t("mi_aussicht", {
+    jahre: miZahl(d.aussicht.jahre), eins_zu: miZahl(d.aussicht.eins_zu) })
+    : d.pool.aktiv ? t("mi_aussicht_spaeter") : "";
 }
 
 function miWerte(d) {
@@ -12835,128 +13205,74 @@ function miWerte(d) {
   $("#mi-host-fehlt").classList.toggle("hidden", !fehlt);
   $("#mi-host-name").classList.toggle("hidden", !name);
   if (fehlt || name) $("#mi-host-kasten").open = true;
-  const feld = $("#mi-host");
-  if (document.activeElement !== feld) feld.value = heim.host;
+  miFeld("#mi-host", heim.host);
 
-  const stand = JSON.stringify([heim.host, d.port, LANG]);
+  const stand = JSON.stringify([heim.host, d.port, d.schluessel, LANG]);
   if (stand === MI_WERTE_STAND) return;
   MI_WERTE_STAND = stand;
   const werte = $("#mi-werte");
   werte.textContent = "";
-  if (heim.host) werte.append(elKopierzeile(MI_FELD_POOL, heim.host));
-  werte.append(elKopierzeile(MI_FELD_PORT, String(d.port || "")));
-  werte.append(elKopierzeile(MI_FELD_PASSWORT, "x"));
+  if (heim.host) werte.append(elKopierzeile(t("mi_w_server"), heim.host));
+  werte.append(elKopierzeile(t("mi_w_port"), String(d.port || "")));
+  if (d.schluessel) {
+    werte.append(elKopierzeile(t("mi_w_schluessel"), d.schluessel));
+  }
   // Kein Wert zum Kopieren, sondern was dorthin gehoert -- darum nicht in
   // der Schrift der Werte.
-  werte.append(zeile(MI_FELD_ADRESSE, t("mi_wert_adresse"), "platzhalter"));
-}
-
-function miStand(d) {
-  const name = d.pool_name || d.pool_name_vorgabe || "";
-  $("#mi-pool-name").textContent = name;
-  const kasten = $("#mi-stand");
-  const geraete = $("#mi-geraete");
-  const bloecke = $("#mi-bloecke");
-  const aussicht = $("#mi-aussicht");
-  for (const teil of [kasten, geraete, bloecke, aussicht]) teil.textContent = "";
-  const s = d.stand;
-  $("#mi-geschaetzt").classList.toggle("hidden", !(s && s.geraete));
-  $("#mi-verlauf-kasten").classList.toggle("hidden", !s);
-  if (!s) {
-    kasten.append(hinweis(t("mi_keine_auskunft"), ""));
-    return;
+  werte.append(zeile(t("mi_w_benutzer"), t("mi_w_benutzer_wert"),
+                     "platzhalter"));
+  if (heim.host && d.schluessel) {
+    werte.append(elKopierzeile(t("mi_w_zeile"),
+                               miAdresszeile(heim.host, d.port, d.schluessel)));
   }
-  if (!s.geraete) kasten.append(hinweis(t("mi_kein_geraet"), ""));
-  kasten.append(kennzahlenLeiste([
-    [t("mi_jetzt"), s.hashrate ? miLeistung(s.hashrate) : "—"],
-    [t("mi_schnitt"), miSchnitt(s.schnitt)],
-    [t("mi_geraete"), zahl(s.geraete)],
-    [t("mi_beste"), s.beste_je ? miZahl(s.beste_je) : "—"]]));
-  if (s.hashrate && s.ungemessen) {
-    const fehlt = document.createElement("p");
-    fehlt.className = "dim small";
-    fehlt.textContent = t("mi_fehlt_noch", { anzahl: zahl(s.ungemessen) });
-    kasten.append(fehlt);
-  }
-  if ((s.arten || []).length) {
-    geraete.append(htlcTabelle(
-      ["mi_t_geraet", "mi_t_jetzt", "mi_schnitt", "mi_t_beste", "mi_t_zuletzt"],
-      s.arten.map((a) => miGeraet(a, d.jetzt))));
-  }
-  const gefunden = s.bloecke || [];
-  bloecke.append(zeile(t("mi_bloecke"), gefunden.length
-    ? gefunden.map(zahl).join(", ") : t("mi_keine_bloecke")));
-  if (d.aussicht) {
-    aussicht.textContent = t("mi_aussicht", {
-      jahre: miZahl(d.aussicht.jahre), eins_zu: miZahl(d.aussicht.eins_zu) });
-  } else if (s.geraete) {
-    aussicht.textContent = t("mi_aussicht_spaeter");
-  }
-  zeichneMiVerlauf();
 }
 
-// Noch kein Schnitt (die erste Stunde) ist etwas anderes als 0 H/s.
-function miSchnitt(h) {
-  return h === null || h === undefined ? "—" : miLeistung(h);
+// So schreiben Miner mit Stratum V2 ihr Ziel: der Schluessel steht hinter dem
+// Schraegstrich. Eine IPv6-Adresse braucht Klammern.
+function miAdresszeile(host, port, schluessel) {
+  const ziel = host.includes(":") ? `[${host}]` : host;
+  return `stratum2+tcp://${ziel}:${port}/${schluessel}`;
 }
 
-// Der Dienst schreibt hoechstens einmal in der Minute mit und haelt seine
-// Auskunft eine weitere -- "vor 6 Sekunden" waere geraten. Verglichen wird
-// mit der Uhr der NAS (jetzt), nicht mit der des Telefons.
-function miZuletzt(zuletzt, jetzt) {
-  if (!zuletzt) return "—";
-  const minuten = Math.round((jetzt - zuletzt) / 60);
-  if (minuten < 3) return t("mi_gerade_eben");
-  const spanne = minuten < 120 ? t("dauer_min", { n: minuten })
-    : t("dauer_std", { n: Math.round(minuten / 60) });
-  return t("kurs_vor", { spanne });
-}
-
-// Eine Zeile der Liste. Die Namen kommen vom Geraet -- sie gehen als Text
-// auf die Seite, nie als HTML.
-function miGeraet(a, jetzt) {
-  const name = a.platz ? `${a.name} · ${a.platz}` : a.name;
-  return [
-    [a.anzahl > 1 ? `${name} (${zahl(a.anzahl)}×)` : name, "text"],
-    [a.anzahl ? miMessung(a.hashrate, a.ungemessen) : t("mi_weg"), "zahl"],
-    [miSchnitt(a.schnitt), "zahl"],
-    [a.beste ? miZahl(a.beste) : "—", "zahl"],
-    [miZuletzt(a.zuletzt, jetzt), "zahl"],
-  ];
-}
-
-/* ── Der Verlauf der Hashrate (31.12.2026) ─────────────────────────────────
-   24 Stunden in Punkten zu zehn Minuten, sieben Tage in Punkten zu einer
-   Stunde. Der Dienst zaehlt in Abschnitten von zehn Minuten; ohne Share
-   steht dort 0 (mining.werte_verlauf), damit eine Pause auch als Pause zu
-   sehen ist. */
+/* ── Der Verlauf der Hashrate ──────────────────────────────────────────────
+   Ein Tag, eine Woche, ein Monat. Die Anwendung rechnet die Punkte
+   (miningbuch.verlauf); ohne Share steht dort 0, damit eine Pause auch als
+   Pause zu sehen ist. */
 let MI_STUNDEN = 24;
+// Je Zeitraum, was zuletzt kam: {zeit, verlauf}.
+const MI_VERLAEUFE = {};
+// Ein neuer Punkt entsteht hoechstens alle zehn Minuten.
+const MI_VERLAUF_MS = 60000;
 // Was die letzte Zeichnung hinterlaesst: die Punkte fuers Ablesen, und woran
 // zu erkennen ist, dass sich nichts geaendert hat.
 let MI_BILD = null;
 const MI_HOEHE = 220;
 const MI_RAND = { oben: 24, unten: 26, links: 44, rechts: 10 };
 
-function miPunkte(v, stunden) {
-  const je = stunden > 24 ? 6 : 1;
-  const ende = v.ab + v.werte.length * v.schritt;
-  const punkte = [];
-  // Von hinten gruppiert: so ist die juengste Stunde immer eine ganze.
-  for (let bis = v.werte.length; bis > 0; bis -= je) {
-    const von = Math.max(0, bis - je);
-    const beginn = v.ab + von * v.schritt;
-    if (beginn < ende - stunden * 3600) break;
-    const teil = v.werte.slice(von, bis);
-    punkte.unshift({ von: beginn, bis: v.ab + bis * v.schritt,
-                     wert: teil.reduce((a, b) => a + b, 0) / teil.length });
+async function miVerlaufLaden(sofort) {
+  const stunden = MI_STUNDEN;
+  const alt = MI_VERLAEUFE[stunden];
+  if (!sofort && alt && Date.now() - alt.zeit < MI_VERLAUF_MS) return;
+  try {
+    const d = await api(`/mining/verlauf?stunden=${stunden}`);
+    MI_VERLAEUFE[stunden] = { zeit: Date.now(), verlauf: d.verlauf };
+  } catch (e) {
+    if (!(e && e.abgemeldet)) log_fehler("Mining", e);
+    return;
   }
-  return { ab: ende - stunden * 3600, ende, punkte };
+  if (stunden === MI_STUNDEN) zeichneMiVerlauf();
+}
+
+function miPunkte(v, stunden) {
+  const ende = v.ab + v.werte.length * v.schritt;
+  return { ab: ende - stunden * 3600, ende,
+    punkte: v.werte.map((wert, i) => ({ von: v.ab + i * v.schritt,
+      bis: v.ab + (i + 1) * v.schritt, wert })) };
 }
 
 // Volle Stunden oder Tage nach der Uhr dessen, der hinsieht.
 function miZeitmarken(ab, ende, stunden, breite) {
-  const tage = stunden > 24;
-  const schritt = tage ? 24 : breite < 560 ? 6 : 3;
+  const eng = breite < 560;
   const marken = [];
   // "18:00", aber "6 PM": drei "06:00 PM" laufen auf dem Handy ineinander.
   const form = LANG === "de" ? { hour: "2-digit", minute: "2-digit" }
@@ -12965,20 +13281,32 @@ function miZeitmarken(ab, ende, stunden, breite) {
   d.setMinutes(0, 0, 0);
   for (let ms = d.getTime(); ms <= ende * 1000; ms += 3600000) {
     const uhr = new Date(ms);
-    if (ms < ab * 1000 || uhr.getHours() % schritt) continue;
-    marken.push({ zeit: ms / 1000, text: tage
-      ? uhr.toLocaleDateString(miOrt(), { weekday: "short" })
-      : uhr.toLocaleTimeString(miOrt(), form) });
+    if (ms < ab * 1000) continue;
+    if (stunden > 24 ? uhr.getHours() : uhr.getHours() % (eng ? 6 : 3)) continue;
+    marken.push({ zeit: ms / 1000, text: stunden > 168
+      ? uhr.toLocaleDateString(miOrt(), { day: "numeric", month: "short" })
+      : stunden > 24 ? uhr.toLocaleDateString(miOrt(), { weekday: "short" })
+        : uhr.toLocaleTimeString(miOrt(), form) });
   }
-  return marken;
+  // Dreissig Tage passen nicht nebeneinander: jeder fuenfte, auf dem Handy
+  // jeder zehnte.
+  const jeder = stunden > 168 ? (eng ? 10 : 5) : 1;
+  return marken.filter((_, i) => i % jeder === Math.floor(jeder / 2));
 }
 
 function miPunktText(p) {
   const von = new Date(p.von * 1000).toLocaleString(miOrt(), {
-    weekday: "short", hour: "2-digit", minute: "2-digit" });
+    weekday: "short", day: "numeric", month: "short", hour: "2-digit",
+    minute: "2-digit" });
   const bis = new Date(p.bis * 1000).toLocaleTimeString(miOrt(), {
     hour: "2-digit", minute: "2-digit" });
   return t("mi_punkt", { zeit: `${von} – ${bis}`, leistung: miLeistung(p.wert) });
+}
+
+function miRuhetext(schritt) {
+  if (schritt < 3600) return t("mi_je_punkt_min", { n: zahl(schritt / 60) });
+  return schritt === 3600 ? t("mi_je_punkt_eine")
+    : t("mi_je_punkt_std", { n: zahl(schritt / 3600) });
 }
 
 function miAblesenAus() {
@@ -13028,14 +13356,18 @@ function zeichneMiVerlauf() {
     b.classList.toggle("an", an);
     b.setAttribute("aria-pressed", String(an));
   });
-  const v = MI_DATEN && MI_DATEN.verlauf;
+  // Noch nicht geholt ist etwas anderes als leer: bis die Antwort da ist,
+  // bleibt das Bild, wie es war.
+  const geholt = MI_VERLAEUFE[MI_STUNDEN];
+  if (!geholt) return;
+  const v = geholt.verlauf;
   const kasten = $("#mi-verlauf");
   // Die Breite messen und daraus zeichnen, eins zu eins -- eine gestreckte
   // viewBox streckt die Schrift mit. Unsichtbar: spaeter noch einmal.
   const B = Math.round(kasten.clientWidth);
   if (!B) return;
-  // Alle 30 Sekunden kommt derselbe Stand. Neu gezeichnet wird nur, was sich
-  // geaendert hat -- sonst verschwaende das Fadenkreuz unter dem Finger.
+  // Meist kommt derselbe Stand. Neu gezeichnet wird nur, was sich geaendert
+  // hat -- sonst verschwaende das Fadenkreuz unter dem Finger.
   const kennung = JSON.stringify([v && v.ab, v && v.werte.length,
     v && v.werte[v.werte.length - 1], MI_STUNDEN, LANG, B]);
   const vorher = MI_BILD;
@@ -13082,8 +13414,7 @@ function zeichneMiVerlauf() {
   for (let w = 0; w <= hoch * 1.001; w += stufe) {
     svg.append(kursEl("line", { x1: x0, x2: x1, y1: y(w), y2: y(w),
                                 class: "kurs-raster" }));
-    beschrifte((w / teiler).toLocaleString(miOrt(),
-      { maximumSignificantDigits: 3 }),
+    beschrifte(miStellen(w / teiler, 3),
       { x: x0 - 8, y: y(w) + 3.5, "text-anchor": "end" });
   }
   for (const marke of miZeitmarken(ab, ende, MI_STUNDEN, B)) {
@@ -13105,9 +13436,7 @@ function zeichneMiVerlauf() {
   kasten.append(svg);
 
   MI_BILD = { kennung, svg, punkte, x, y, kreuz, index: -1,
-    ruhetext: MI_STUNDEN > 24
-      ? t("mi_verlauf_tage", { seit: datumZeit(punkte[0].von * 1000) })
-      : t("mi_verlauf_stunden") };
+              ruhetext: miRuhetext(v.schritt) };
   miAblesenAus();
   if (imBild) svg.focus({ preventScroll: true });
   const stelle = gelesen === null ? -1
@@ -13115,74 +13444,68 @@ function zeichneMiVerlauf() {
   if (stelle >= 0) miAblesen(stelle);
 }
 
-function miNameZeigen(auf) {
-  $("#mi-name-form").classList.toggle("hidden", !auf);
-  $("#mi-name-aendern").setAttribute("aria-expanded", String(auf));
-  if (!auf) return;
-  $("#mi-name-meldung").textContent = "";
-  const feld = $("#mi-name");
-  feld.value = (MI_DATEN && MI_DATEN.pool_name) || "";
-  feld.focus();
+/* ── Was man einstellt ─────────────────────────────────────────────────── */
+
+function miZurAdresse() {
+  const ruhig = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $("#mi-adresse-form").scrollIntoView({
+    behavior: ruhig ? "auto" : "smooth", block: "center" });
+  $("#mi-adresse").focus({ preventScroll: true });
 }
 
-async function miNameSpeichern(ereignis) {
-  ereignis.preventDefault();
-  const knopf = $("#mi-name-speichern");
-  const meldung = $("#mi-name-meldung");
+// Ein Wert, ein Knopf, eine Meldung. Gibt zurueck, ob es geklappt hat.
+async function miSpeichern(knopf, meldung, senden) {
   knopf.disabled = true;
   meldung.textContent = "";
   try {
-    const r = await api("/mining/name", "POST", { name: $("#mi-name").value });
-    miNameZeigen(false);
-    meldung.textContent = t(r.neustart ? "mi_name_neustart"
-                                       : "mi_name_gespeichert");
+    meldung.textContent = await senden();
     await miningLaden();
+    return true;
   } catch (e) {
-    if (e && e.abgemeldet) return;
+    if (e && e.abgemeldet) return false;
     const d = e.detail || {};
     meldung.textContent = t(d.meldung || "e_fehler");
+    return false;
   } finally {
     knopf.disabled = false;
   }
+}
+
+function miGespeichert(r) {
+  return t(r.neustart ? "mi_gespeichert_neustart" : "mi_gespeichert");
+}
+
+function miNameSpeichern(ereignis) {
+  ereignis.preventDefault();
+  return miSpeichern($("#mi-name-speichern"), $("#mi-name-meldung"),
+    async () => miGespeichert(
+      await api("/mining/name", "POST", { name: $("#mi-name").value })));
+}
+
+function miAdresseSpeichern(ereignis) {
+  ereignis.preventDefault();
+  return miSpeichern($("#mi-adresse-speichern"), $("#mi-adresse-meldung"),
+    async () => miGespeichert(
+      await api("/mining/adresse", "POST", { adresse: $("#mi-adresse").value })));
+}
+
+// Dieselbe Adresse wie bei Electrum, derselbe Weg zum Server.
+function miningHostSpeichern() {
+  return miSpeichern($("#mi-host-speichern"), $("#mi-host-meldung"),
+    async () => {
+      await api("/electrum/heimnetz", "POST", { host: $("#mi-host").value });
+      return t("el_heim_host_gemerkt");
+    });
 }
 
 async function miningSchalten() {
   const knopf = $("#mi-an");
-  const meldung = $("#mi-schalter-meldung");
-  knopf.disabled = true;
-  meldung.textContent = "";
-  try {
+  const gut = await miSpeichern(knopf, $("#mi-schalter-meldung"), async () => {
     const r = await api("/mining", "POST", { an: knopf.checked });
-    meldung.textContent = !r.an ? t("mi_ausgeschaltet")
-      : r.bitcoind_neustart ? t("mi_neustart_laeuft") : t("mi_eingeschaltet");
-    await miningLaden();
-  } catch (e) {
-    if (e && e.abgemeldet) return;
-    const d = e.detail || {};
-    meldung.textContent = t(d.meldung || "e_fehler");
-    knopf.checked = !knopf.checked;
-  } finally {
-    knopf.disabled = false;
-  }
-}
-
-// Dieselbe Adresse wie bei Electrum, derselbe Weg zum Server.
-async function miningHostSpeichern() {
-  const knopf = $("#mi-host-speichern");
-  const meldung = $("#mi-host-meldung");
-  knopf.disabled = true;
-  meldung.textContent = "";
-  try {
-    await api("/electrum/heimnetz", "POST", { host: $("#mi-host").value });
-    meldung.textContent = t("el_heim_host_gemerkt");
-    await miningLaden();
-  } catch (e) {
-    if (e && e.abgemeldet) return;
-    const d = e.detail || {};
-    meldung.textContent = t(d.meldung || "e_fehler");
-  } finally {
-    knopf.disabled = false;
-  }
+    return t(!r.an ? "mi_ausgeschaltet"
+      : r.bitcoind_neustart ? "mi_neustart_laeuft" : "mi_eingeschaltet");
+  });
+  if (!gut) knopf.checked = !!(MI_DATEN && MI_DATEN.an);
 }
 
 /* ── Senden ───────────────────────────────────────────────────────────────
@@ -16305,18 +16628,15 @@ async function start() {
   $("#el-heim-host-speichern").addEventListener("click", electrumHeimHostSpeichern);
   $("#mi-an").addEventListener("change", miningSchalten);
   $("#mi-host-speichern").addEventListener("click", miningHostSpeichern);
-  $("#mi-name-aendern").addEventListener("click", () => miNameZeigen(
-    $("#mi-name-form").classList.contains("hidden")));
-  $("#mi-name-abbrechen").addEventListener("click", () => {
-    miNameZeigen(false);
-    $("#mi-name-aendern").focus();
-  });
   $("#mi-name-form").addEventListener("submit", miNameSpeichern);
+  $("#mi-adresse-form").addEventListener("submit", miAdresseSpeichern);
+  $("#mi-zur-adresse").addEventListener("click", miZurAdresse);
   $("#mi-zeitraum").addEventListener("click", (ereignis) => {
     const knopf = ereignis.target.closest("button[data-stunden]");
     if (!knopf) return;
     MI_STUNDEN = Number(knopf.dataset.stunden);
     zeichneMiVerlauf();
+    miVerlaufLaden(true);
   });
   const miKasten = $("#mi-verlauf");
   miKasten.addEventListener("pointermove", miZeigerBewegt);

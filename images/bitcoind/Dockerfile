@@ -77,14 +77,19 @@ RUN export GNUPGHOME=/build/gnupg \
 RUN BOGEN="$(cat /build/bogen)" \
     && grep " bitcoin-${BITCOIN_VERSION}-${BOGEN}.tar.gz\$" SHA256SUMS | sha256sum -c -
 
-# 5) Nur die Binaries auspacken, die wir wirklich brauchen
+# 5) Nur die Binaries auspacken, die wir wirklich brauchen.
+#    bitcoin-node liegt im Release neben bin/ in libexec/: dasselbe Core, das
+#    zusaetzlich den Socket fuer den Mining-Pool oeffnen kann. Welches von
+#    beiden laeuft, entscheidet kern.sh.
 RUN tar -xzf "bitcoin-${BITCOIN_VERSION}-$(cat /build/bogen).tar.gz" \
     && mkdir -p /out/bin \
     && cp "bitcoin-${BITCOIN_VERSION}/bin/bitcoind"    /out/bin/ \
     && cp "bitcoin-${BITCOIN_VERSION}/bin/bitcoin-cli" /out/bin/ \
+    && cp "bitcoin-${BITCOIN_VERSION}/libexec/bitcoin-node" /out/bin/ \
     && mkdir -p /out/licenses \
     && cp "bitcoin-${BITCOIN_VERSION}/share/doc/bitcoin/"* /out/licenses/ 2>/dev/null || true \
-    && /out/bin/bitcoind -version | head -1
+    && /out/bin/bitcoind -version | head -1 \
+    && /out/bin/bitcoin-node -version | head -1
 
 
 FROM debian:trixie-slim
@@ -110,6 +115,7 @@ COPY --from=verifier /out/licenses/ /usr/share/licenses/bitcoin-core/
 # Treffer und meldet irrefuehrend "executable file not found in $PATH".
 COPY --chmod=0755 images/common/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY --chmod=0755 images/common/gesund.sh     /usr/local/bin/gesund.sh
+COPY --chmod=0755 images/bitcoind/kern.sh     /usr/local/bin/kern.sh
 
 USER 1000:1000
 # Kein VOLUME: die Daten liegen unter /fast und /bulk, und die kommen aus der
@@ -125,4 +131,4 @@ HEALTHCHECK --interval=60s --timeout=15s --start-period=10m --retries=5 \
   CMD gesund.sh bitcoind bitcoin-cli -datadir=/fast/bitcoind -rpcwait -rpcwaittimeout=10 getblockchaininfo || exit 1
 
 ENTRYPOINT ["entrypoint.sh", "bitcoind", \
-            "bitcoind", "-datadir=/fast/bitcoind", "-conf=/fast/config/bitcoind.conf"]
+            "kern.sh", "-datadir=/fast/bitcoind", "-conf=/fast/config/bitcoind.conf"]

@@ -291,7 +291,7 @@ needs the new details from that page once.
 | `bitcoind.conf` | from `app/templates/bitcoin.conf.tmpl`, with generated `rpcauth`, performance and network values |
 | `tor.conf` | from `torrc.tmpl`, with the onion services your visibility choice calls for |
 | `lnd.conf` | alias, colour, announced addresses, fees |
-| `pool.conf` | only when you switch mining on: where bitcoind is, the mining service's own RPC login, no fee address |
+| `pool.conf` | only when you switch mining on: where bitcoind's socket is, the address for the reward, the pool's name and its keys |
 | `<name>.ready` | the release — only with it does a service start |
 
 The application generates its RPC password itself and puts only the hash into
@@ -302,10 +302,8 @@ sends (see above). Its password is shown in exactly one place: under
 **External wallets → Wallet software**, when you allow your own machine to
 use the node. Without that release it is shown nowhere.
 
-The mining service gets a third user when you switch mining on, limited to the
-four commands it needs (see *Solo mining*). Its password is generated like
-the others, kept in a secret file of the application and written into
-`pool.conf`; it is never shown.
+The mining service has no RPC login. It talks to Bitcoin Core through a socket
+in the data folder (see *Solo mining on your own node*).
 
 ## The container network
 
@@ -376,14 +374,12 @@ All built ourselves, no third-party images, no `:latest` tags:
 - **lnd** — GitHub release, `manifest-*.sig` against the pinned Lightning Labs
   key.
 - **tor** — Debian package, verified by apt against the Debian archive key.
-- **pool** — public-pool, which publishes no releases. It is built from a
-  pinned commit: git checks that content and commit hash match, the npm
-  packages come from `package-lock.json` with their checksums, and the two
-  native modules are built against Debian's libraries instead of downloading
-  anything no checksum covers. public-pool is GPL-3.0, so the source of
-  exactly that commit ships inside the image, under
-  `/usr/share/licenses/public-pool/` — together with our few corrections to it
-  (`images/pool/patches`), each with its reason.
+- **pool** — `pool_sv2` from the Stratum V2 project (sv2-apps). It is built
+  from a pinned commit: git checks that content and commit hash match, and the
+  Rust packages come from `Cargo.lock` with their checksums. The licences of
+  the project and of every package inside ship in the image, under
+  `/usr/share/licenses/sv2-apps/`, together with our own correction
+  (`images/pool/patches`) and its reason.
 
 ### Building yourself instead of pulling
 
@@ -1348,139 +1344,158 @@ of it is lying around.
   check (`tools/electrum_waechter.py`) reads both apps' sources and fails the
   moment either asks for something this service does not answer.
 
-## Solo mining with a NerdMiner or a Bitaxe
+## Solo mining on your own node
 
 A miner on your home network can take its work straight from your node. No
-pool in between and no fee: if it finds a block, the whole reward goes to the
-address set in the miner. The service behind it is
-[public-pool](https://github.com/benjamin-wilson/public-pool), a Stratum
-server, built from a pinned commit of its source with a few corrections of our
-own (see *The images*).
+pool in between and no fee: if it finds a block, the whole reward goes to your
+own address. The service behind it is the pool of the Stratum V2 project,
+[sv2-apps](https://github.com/stratum-mining/sv2-apps), built from a pinned
+commit of its source with a correction of our own (see *The images*).
+
+**The miner has to speak Stratum V2.** One that only knows the older V1 gets
+no work here. V1 sends everything in the clear: whoever sits in between on your
+network can redirect a miner's work to an address of their own. V2 encrypts the
+connection, and the miner checks that it is talking to your pool. Look in your
+miner's firmware notes for "Stratum V2" or "SV2".
 
 ### Switching it on
 
-Open **Mining** in the sidebar and switch it on.
+Open **Mining** in the sidebar.
 
-- **The first time, bitcoind restarts once.** The mining service gets an RPC
-  login of its own, and that line has to go into Bitcoin Core's configuration.
-  Switching off and on again later does not restart it.
+1. Enter the **address for the reward** and save it. Use one from a wallet
+   whose keys you hold, ideally your hardware wallet. Your node checks the
+   address. Without one the pool takes no miner, because a block would pay
+   nobody.
+2. Switch mining on.
+
+- **The first time, bitcoind restarts once.** It opens its mining interface,
+  and that line has to go into Bitcoin Core's configuration. Switching off and
+  on again later does not restart it.
 - **The first work comes by itself** once bitcoind is running again. The same
-  goes for every later restart or update of bitcoind: leave the miner alone, it
-  gets its work within seconds of your node being ready.
+  goes for every later restart or update of bitcoind.
 - **While your node is still catching up with the chain,** a miner gets no
   work. The page says so.
+- **bitcoind has to be recent enough.** An older image has no mining
+  interface. The page then says so. Redeploy with the current
+  `docker-compose.yml`: it fetches the new image even if the version number in
+  your `.env` stays the same. `docker compose pull bitcoind` followed by
+  `docker compose up -d` does the same. The pool then starts by itself.
 
 A compose file from before 1.9.0 has no mining service; the page then says
 so instead of showing the switch. Take the current `docker-compose.yml` and
 redeploy. The three lines in `example.env` (`MINING_VERSION`, `MINING_BIND`,
 `MINING_PORT`) carry the defaults and need not be in your `.env`.
 
-### Setting up a NerdMiner
+### Connecting a miner
 
-The page shows the values to enter, named exactly as the NerdMiner's setup
-page names them, each with a copy button:
+The page shows the values to enter, each with a copy button:
 
-| Field in the NerdMiner | What goes there |
+| Value | What goes there |
 |---|---|
-| **Pool url** | your NAS's IP address on the home network, such as `192.168.1.20` |
-| **Pool port** | `3335` (or your `MINING_PORT`) |
-| **Pool password** | `x` |
-| **Your BTC address** | your own bitcoin address |
+| **Server** | your NAS's IP address on the home network, such as `192.168.1.20` |
+| **Port** | `3335` (or your `MINING_PORT`) |
+| **Pool key** | the public key of your pool, a line starting with `9` |
+| **User** | a name for this miner, such as `NerdMiner` |
 
-1. When the NerdMiner is new or has been reset, it opens its own Wi-Fi
-   called **NerdMinerAP**. Connect your phone or computer to it.
-2. The setup page usually opens by itself, otherwise at `192.168.4.1`. Choose
-   your Wi-Fi there and enter its password.
-3. Below, enter the four values from the table.
-4. Save. The NerdMiner restarts, joins your Wi-Fi and shows up on the page
-   once it has submitted its first share. The service reports once a minute,
-   so allow a minute or two.
+Some miners want it in one line:
+`stratum2+tcp://192.168.1.20:3335/<pool key>`.
 
-**Your NAS's address** is the same one the Electrum card uses — enter it once,
-on either page. Use the IP address, not a name: a NerdMiner does not always
-resolve names on the home network, and `.local` names not at all.
+**The pool key** is how the miner recognises your pool. It is not secret, and
+it stays the same through updates, restarts and a new name. Some firmware calls
+it *authority public key*.
 
-**Your BTC address** belongs to a wallet whose keys you hold — ideally your
-hardware wallet. That is where the reward goes. A block reward can be spent
-after 100 confirmations.
+**The user** is the name under which the miner shows up on the page. If one
+miner's finds should go to another address, put that address in front:
+`address.name`. The page then shows that address. If it has a typo, the pool
+takes the miner anyway and a find goes to the address from the settings; the
+page shows a warning.
 
-### Bitaxe and other miners
-
-Any miner that speaks Stratum works the same way: the NAS's IP address as the
-server or stratum host, the port from the page, your bitcoin address as the
-user and `x` as the password. Some miners want it in one line:
-`stratum+tcp://192.168.1.20:3335`.
-
-### A MacBook as a miner
-
-[SatoshiMiner](https://github.com/IkarusMK/SatoshiMiner) is our own small menu
-bar app for MacBooks with Apple silicon. It mines while nobody uses the Mac and
-stops as soon as you touch it. Enter the NAS's IP address, the port from the
-page and your bitcoin address. To protect the Mac it only mines on mains power,
-with the battery at 80 % or more, and pauses when the battery gets warm. You
-build it yourself with Xcode; there is no ready-made download.
-
-It is a lottery ticket too: about 136 MH/s at its gentle level on an M4, far
-more than a NerdMiner and far less than a Bitaxe.
+**Your NAS's address** is the same one the Electrum card uses, so enter it
+once, on either page. Use the IP address: a small miner does not always resolve
+names on the home network, and `.local` names not at all.
 
 ### What the page shows
 
-**The name of your pool** is at the top; *Rename* changes it. Up to 32
-characters: letters without accents, digits, spaces and `. _ - + & ! ' ( ) /`.
-If your miner finds a block, this name is written into it, for good and
-visible to everyone, so choose nothing that gives you away. Left empty, it is
-"SatoshiCortex". Saving restarts the mining service once. The miners reconnect
-by themselves, and measuring the hash rate starts over.
+**The pool.** The hash rate over the last ten minutes, and its history over 24
+hours, 7 days or 30 days. Point at the chart, or select it and use the arrow
+keys, to read a single value. Below it: the last hour, the average over 24
+hours, accepted and rejected shares, the best share, and how many miners are
+active.
 
-**Four numbers:** the hash rate now, the average over 24 hours, the devices
-connected, and the best share so far.
+**The Bitcoin network,** as your own node sees it: the difficulty, the next
+adjustment, the network's hash rate, the block height, and what the next block
+would pay, fees included.
 
-**The hash rate is an estimate.** A miner does not report it; the service works
-it out from the shares that come in, averaged over up to an hour. That is
-rough in the first minutes and within about 10 % later on. The miner's own
-display is more exact. The 24-hour average includes breaks: a miner that runs
-half the day shows half its hash rate there.
+**Your miners,** one line each: hash rate now and over 24 hours, shares,
+rejected shares, the difficulty per share, the best share and the last one. A
+miner that has been gone for 30 days leaves the list; what it did stays in the
+pool's totals.
 
-**The chart** shows the last 24 hours, one point per ten minutes, or the last
-seven days, one point per hour. Zero means that no share came in. Point at the
-chart, or select it and use the arrow keys, to read a single value.
+**Blocks found,** each with its height, the miner, the reward and its state.
+A reward can be spent after 100 more blocks. Until then a block can still drop
+out of the chain, and the page says so if it does.
 
-**The devices**, one line per kind and worker name: the name the device sends,
-such as *NerdMiner* or *bitaxe*, and what follows the dot in the user field
-(`address.garage` shows up as *garage*). A device that was here within the last
-day stays in the list as not connected.
+**The hash rate is an estimate.** A miner does not report it; the page works it
+out from the shares that come in. That is within about a tenth after ten
+minutes and much closer over a day. The miner's own display is more exact. The
+24-hour average includes breaks: a miner that runs half the day shows half its
+hash rate there.
 
-Below that are the blocks found and **the odds**, worked out from your own
-node's difficulty: the chance per block and how many years a block takes on
-average at this hash rate. For a NerdMiner (around 78 kH/s) that is hundreds
-of billions of years. It is a lottery ticket, not an income — and if a share
-does hit, the whole block is yours.
+**The odds** are worked out from the current difficulty: the chance per block
+and how many years a block takes on average at this hash rate. For a small
+miner that is millions to billions of years. It is a lottery ticket, not an
+income, and if a share does hit, the whole block is yours.
+
+### The name of your pool
+
+Under *Pool settings*. Up to 32 characters: letters without accents, digits,
+spaces and `. _ - + & ! ' ( ) /`. If your miner finds a block, this name is
+written into it, for good and visible to everyone, so choose nothing that gives
+you away. Left empty, it is "SatoshiCortex". Saving restarts the pool once. The
+miners reconnect by themselves, and the counts on the page carry on.
 
 ### If a miner finds a block
 
-The service hands it to your node right away. If bitcoind does not answer at
-that moment, because it is restarting for instance, the service keeps trying
-for up to an hour, as long as it keeps running itself. The block is also
-written to its log. *Blocks found* on the page lists only blocks your node
-accepted.
+The pool writes the whole block to `DATA_FAST/bitcoind/solutions` and hands it
+to your node, both at once. If bitcoind does not answer at that very moment,
+or crashes, the block is on your disk, and the application hands it in again
+until your node has taken it. After a crash that can take a little while: your
+node may have to fetch the last blocks again first. Until then the page says
+"being submitted". It works even if the pool was restarted in between.
 
 ### What it can and cannot do
 
-- **Its RPC login may use four commands and nothing else:**
-  `getblocktemplate`, `getmininginfo`, `getrpcinfo` and `submitblock`. It
-  cannot read a wallet, send anything or change the node over RPC.
-- **Nothing leaves your home network.** The developer fee of public-pool stays
-  off (`DEV_FEE_ADDRESS` is empty), and so does everything that would report
-  to another server — reporting high shares to its website, Telegram, Discord.
-- **The Stratum port has no sign-in** — Stratum has none. Whoever reaches it
-  can mine against your node, to their own address. That is why it exists only
-  on your home network: **never forward it in your router.** Solo mining does
-  not need it. `MINING_BIND=127.0.0.1` in the `.env` closes it for the home
-  network as well.
-- **Switching off** stops the service. Its login stays in Bitcoin Core's
-  configuration, so switching on again does not restart bitcoind.
-- The service keeps a small database of devices, best shares and seven days of
-  hash rate under `DATA_FAST/pool`. It is not needed for a restore.
+- **Nothing leaves your home network.** No fee, no reports to anyone else's
+  server.
+- **The port has no sign-in.** Whoever reaches it can mine against your node,
+  to an address of their own. That is why it exists only on your home network:
+  **never forward it in your router.** Solo mining does not need it.
+  `MINING_BIND=127.0.0.1` in the `.env` closes it for the home network as well.
+- **The pool talks to Bitcoin Core through a socket** in the data folder, not
+  over the network. Whoever holds that socket may ask Core for anything, which
+  is more than the mining login up to 1.12.0 allowed. There are no private keys
+  in your node to get at. See *SECURITY.md*.
+- **Switching off** stops the service. The line in Bitcoin Core's configuration
+  stays, so switching on again does not restart bitcoind.
+- **The history** is in the application's own database and is kept for 400
+  days. The folder `DATA_FAST/pool` from before is no longer used; you can
+  delete it.
+
+### Coming from 1.12.0 or earlier
+
+Up to 1.12.0 the service was public-pool, which speaks Stratum V1. After the
+update:
+
+1. Redeploy with the current `docker-compose.yml`, or run `docker compose pull`
+   first. **bitcoind** has to be updated along with the application and the
+   mining service, even if its version number stays the same. It restarts once;
+   the mining service's old RPC login is removed.
+2. Enter the address for the reward on the Mining page. Until now it was in
+   each miner.
+3. Put the new values into each miner. It needs firmware that speaks Stratum
+   V2.
+
+The history of the old pool is not carried over.
 
 ## What needs backing up — and what does not
 

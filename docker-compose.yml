@@ -220,6 +220,11 @@ services:
           cpus: "${BITCOIND_CPUS:-2.0}"
           memory: ${BITCOIND_MEM:-2500M}
           pids: 512
+    # The number in the image name is Bitcoin Core's, and the image around it
+    # can be rebuilt under the SAME number -- as in 2.0.0, when the program for
+    # the mining interface was added. Without this, deploying would leave the
+    # old image in place. bitcoind only restarts if the image really changed.
+    pull_policy: always
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -387,9 +392,11 @@ services:
 
   pool:
     # SOLO MINING ON YOUR OWN NODE (since 1.9.0). A miner on your home network
-    # -- a NerdMiner, a Bitaxe -- gets its work here, and this service gets it
-    # from YOUR bitcoind: no pool in between, no fee. It is public-pool, built
-    # from a pinned commit (images/pool/Dockerfile).
+    # gets its work here, and this service gets it from YOUR bitcoind: no pool
+    # in between, no fee. It is the pool of the Stratum V2 project, built from
+    # a pinned commit (images/pool/Dockerfile).
+    # The connection is encrypted, and a miner has to speak Stratum V2; one
+    # that only knows V1 gets no work here.
     #
     # Like every service here it waits for its configuration, and that only
     # comes when you switch mining on in the web interface. Until then nothing
@@ -406,8 +413,9 @@ services:
         condition: service_started
     volumes:
       # Below it live
-      #   /fast/config  the configuration the application writes
-      #   /fast/pool    the service's database (devices, best shares)
+      #   /fast/config    the configuration the application writes
+      #   /fast/bitcoind  Core's mining socket -- and the pool writes every
+      #                   block it finds there, so that none can get lost
       - ${DATA_FAST}:/fast
     environment:
       TZ: ${TZ:-UTC}

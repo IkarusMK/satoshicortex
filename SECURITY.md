@@ -69,7 +69,7 @@ reach the services' interfaces? Measured against the shipped
 | bitcoind RPC 8332 | `RPC_BIND`, default **`127.0.0.1`** | the server itself only |
 | LND REST 8080 | `LND_REST_BIND`, default **`127.0.0.1`**, and **no fixed port** unless `LND_REST_LAN_PORT` is set | nobody by default — Docker picks a random port on the server itself. Set both for the VPN route to external wallets; then your home network |
 | Electrum service 50001 | `ELECTRUM_BIND`, default **`127.0.0.1`**, and **no fixed port** unless `ELECTRUM_LAN_PORT` is set | nobody by default. Set both for hardware-wallet apps at home; then your home network, and over Tor whoever knows its onion address. The Electrum protocol has **no sign-in**: whoever reaches the port can ask about addresses — and so can test whether one belongs to an account registered here |
-| Stratum for miners 3335 | `MINING_BIND`, default `0.0.0.0` | your home network — and nothing answers on it until you switch mining on. Stratum has **no sign-in**: whoever reaches the port can mine against your node, to their own address. It hands out block templates and takes shares, nothing else. `MINING_BIND=127.0.0.1` closes it; **never forward it** |
+| Stratum for miners 3335 | `MINING_BIND`, default `0.0.0.0` | your home network — and nothing answers on it until you switch mining on. The connection is encrypted (Stratum V2), but there is **no sign-in**: whoever reaches the port can mine against your node, to their own address. It hands out work and takes shares, nothing else. `MINING_BIND=127.0.0.1` closes it; **never forward it** |
 
 **Not published** — and this is the more important half of the answer:
 
@@ -164,14 +164,14 @@ Until the review of 2026-12-02 the page showed the application's own
 credentials, which allow every call — `stop`, `invalidateblock`, `setban`,
 `addnode`. The update to the following release therefore replaces them once.
 
-The mining service gets a third user of its own when you switch mining on
-(since 1.9.0). `rpcwhitelist` limits it to four calls — `getblocktemplate`,
-`getmininginfo`, `getrpcinfo` and `submitblock` (`MINING_BEFEHLE` in
-`nodeconfig.py`) — and its password is known only to the application and
-the mining service. A test runs
-these four against a real Bitcoin Core and mines a block with them, and checks
-that other calls — `invalidateblock`, `setban`, `sendrawtransaction` and the
-wallet calls among them — are refused.
+The mining service has no RPC login since it speaks Stratum V2. It uses Bitcoin
+Core's mining interface: a Unix socket in the data folder (`node.sock`), open
+only to the user the services run as, and not reachable over the network. It
+exists only after you switch mining on. **This is wider than before:** up to
+1.12.0 the service had an RPC user limited to four calls, while Core knows no
+such limit for the socket. Whoever takes over the mining service could tell
+your node anything, such as to stop or to ban a peer. There are no private keys
+in the node. The old login is removed on the update.
 
 `rpcallowip=0.0.0.0/0` is never produced; there is a dedicated test against it.
 
@@ -196,10 +196,10 @@ The limits on each service's RPC login and macaroon hold against what it may
 *ask*, not against what it could *read* after a takeover.
 
 For Tor, which talks to the internet, this has been so from the start. The
-mining service (since 1.9.0) adds code from npm that takes unauthenticated
-Stratum connections from your home network. That is why it is off until you
-switch it on, reachable from the home network only (`MINING_BIND`), and built
-from a pinned commit with every npm package checked against its checksum.
+mining service (since 1.9.0) takes connections from your home network without
+a sign-in. That is why it is off until you switch it on, reachable from the
+home network only (`MINING_BIND`), and built from a pinned commit with every
+Rust package checked against its checksum.
 Splitting the volume per service is possible, but a bind mount Docker has to
 create itself belongs to root, and the application could no longer write into
 it — so it needs its own, tested change.

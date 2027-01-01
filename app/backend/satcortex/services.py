@@ -181,6 +181,9 @@ class Konfigurationsablage:
         ziel = self.pfad / f"{name}.geheim.json"
         storage.schreibe_privat(ziel, json.dumps(daten))
 
+    def loesche_geheim(self, name: str) -> None:
+        (self.pfad / f"{name}.geheim.json").unlink(missing_ok=True)
+
     def lies_geheim(self, name: str) -> Optional[Dict]:
         import json
         ziel = self.pfad / f"{name}.geheim.json"

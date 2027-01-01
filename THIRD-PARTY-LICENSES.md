@@ -2,9 +2,9 @@
 
 This repository contains **no third-party source code**. The Dockerfiles
 download the official releases at build time and verify their signatures
-before anything enters an image. The one exception is the mining service,
-public-pool, which publishes no releases: it is built from a pinned commit of
-its source — see below.
+before anything enters an image. The one exception is the mining service, which
+we build from a pinned commit of its source because it carries a correction of
+our own — see below.
 
 It does contain **third-party DATA**: the country outlines of the world map
 (`app/web/welt.svg`, generated from Natural Earth). See below.
@@ -19,9 +19,8 @@ are inside the images under `/usr/share/licenses/`.
 | LND | MIT | https://github.com/lightningnetwork/lnd |
 | Lightning Terminal (litd) | MIT | https://github.com/lightninglabs/lightning-terminal |
 | Tor | BSD-3-Clause | https://gitlab.torproject.org/tpo/core/tor |
-| public-pool (the mining service) | GPL-3.0 | https://github.com/benjamin-wilson/public-pool |
-| Node.js (runs public-pool) | MIT | https://nodejs.org |
-| npm packages of public-pool | see its `package-lock.json` | — |
+| sv2-apps (the mining service) | MIT or Apache-2.0 | https://github.com/stratum-mining/sv2-apps |
+| Rust packages of sv2-apps | see its `Cargo.lock`; texts in the image | — |
 | `pools-v2.json` (mining pool identifiers) | MIT | https://github.com/mempool/mining-pools |
 | Country outlines of the world map | public domain | https://www.naturalearthdata.com |
 | Region outlines (states, cantons, provinces) | public domain | https://www.naturalearthdata.com |
@@ -30,7 +29,7 @@ are inside the images under `/usr/share/licenses/`.
 | Python dependencies of the application | see `app/backend/requirements.txt` | — |
 
 Of these, what is currently shipped is **Bitcoin Core, LND, Tor and
-public-pool**. The licence text sits inside the respective image under
+sv2-apps**. The licence text sits inside the respective image under
 `/usr/share/licenses/`, and CI verifies on every build that it really is there
 and readable.
 
@@ -38,34 +37,27 @@ The web interface brings **no** third-party libraries with it: no npm, no
 bundler, no loading from a CDN. Everything the browser loads lives under
 `app/web/` — the price chart is hand-drawn SVG, so is the world map.
 
-## public-pool (the mining service)
+## sv2-apps (the mining service)
 
-The image `satcortex-pool` (since 1.9.0) runs
-[public-pool](https://github.com/benjamin-wilson/public-pool), a Stratum
-server, licensed **GPL-3.0**. It is built from commit
-`96a9202c11de2c6fc8d41155e2e779912a476dc7`, pinned in
+The image `satcortex-pool` runs `pool_sv2` from
+[sv2-apps](https://github.com/stratum-mining/sv2-apps), licensed **MIT or
+Apache-2.0**. It is built from commit
+`e7f6e52c56c96d62fa1a6be75800e3db23ed53cb` (version 0.10.0), pinned in
 `images/pool/Dockerfile`; git checks while fetching that content and hash
 belong together.
 
-Whoever passes on a GPL program has to pass on its source as well. So the
-source of exactly that commit ships **inside the image**, as
-`/usr/share/licenses/public-pool/public-pool-<commit>.tar.gz`, next to the
-licence text and a file naming the commit — independent of whether the commit
-stays on GitHub. How the image is built from it is the Dockerfile in this
-repository. CI checks on every build that the archive is there and contains
-the source.
+The program contains several hundred Rust packages, each pinned in the
+project's `Cargo.lock`. The licence texts of the project and of those packages
+are inside the image under `/usr/share/licenses/sv2-apps/`, next to a file
+naming the commit.
 
-**SatoshiCortex changes public-pool** in a few places, so that a found block is
-not lost and a miner gets its work without waiting (first on 2026-12-31). The
-changes are the files in `images/pool/patches/`, each with its reason and date.
-They are under the GPL-3.0 as well and ship in the image under
-`/usr/share/licenses/public-pool/patches/`.
+**SatoshiCortex changes sv2-apps** in one place, so that a found block is not
+lost when Bitcoin Core fails to answer at that moment. The change is the file
+in `images/pool/patches/`, with its reason, and ships in the image as well.
 
-public-pool runs as a program of its own in a container of its own and talks
-to the rest only over the network (Stratum, its own HTTP interface, Bitcoin
-Core's RPC). SatoshiCortex itself stays Apache-2.0; the image `satcortex-pool`
-is labelled `GPL-3.0-only AND Apache-2.0`, because it also carries our start
-scripts.
+Up to version 1.12.0 this image contained
+[public-pool](https://github.com/benjamin-wilson/public-pool), licensed
+GPL-3.0. Those images carry its source and licence inside.
 
 ## Mining pool identifiers
 
@@ -138,7 +130,7 @@ a rule came from is part of it.
 
 SatoshiCortex is not affiliated with, endorsed by or supported by the Bitcoin
 Core project, Lightning Labs, the Tor Project, Mempool Holdings or the
-public-pool project. All
+Stratum V2 project. All
 trademarks mentioned belong to their respective owners.
 
 In particular: SatoshiCortex uses **no code** from the mempool application

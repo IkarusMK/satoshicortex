@@ -203,6 +203,35 @@ CREATE TABLE IF NOT EXISTS fuellstand (
 );
 CREATE INDEX IF NOT EXISTS fuellstand_nach_zeit ON fuellstand(zeit_s);
 
+-- Solo-Mining (seit dem 01.01.2027): was die Miner im Heimnetz geliefert
+-- haben. Der Pool selbst merkt sich nichts ueber einen Neustart hinaus, also
+-- schreibt die Anwendung mit (miningbuch.py). "arbeit" ist die Summe der
+-- Schwierigkeiten angenommener Shares.
+CREATE TABLE IF NOT EXISTS mining_zeit (
+    ab          INTEGER NOT NULL,     -- Beginn des Abschnitts, zehn Minuten
+    geraet      TEXT NOT NULL,
+    arbeit      REAL NOT NULL,
+    angenommen  INTEGER NOT NULL,
+    abgelehnt   INTEGER NOT NULL,
+    PRIMARY KEY (ab, geraet)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS mining_geraet (
+    geraet      TEXT PRIMARY KEY,
+    daten       TEXT NOT NULL         -- die Summen seit dem ersten Share
+);
+-- Genau eine Zeile: was die Zaehler des Pools zuletzt sagten. Sie wird mit
+-- den Abschnitten in einer Transaktion geschrieben, sonst zaehlte ein
+-- Neustart doppelt.
+CREATE TABLE IF NOT EXISTS mining_merker (
+    eins        INTEGER PRIMARY KEY CHECK (eins = 1),
+    daten       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mining_fund (
+    hash        TEXT PRIMARY KEY,
+    zeit_s      INTEGER NOT NULL,
+    daten       TEXT NOT NULL
+);
+
 -- Was das NETZ fuers Weiterleiten nimmt, einmal am Tag gemessen.
 --
 -- Eine Zeile je Tag, und der Tag ist der Schluessel: wer zweimal misst,
@@ -956,6 +985,56 @@ class Ablage:
             return v.execute("DELETE FROM fuellstand WHERE zeit_s < ?",
                              (grenze,)).rowcount
 
+    # ── Solo-Mining ────────────────────────────────────────────────────────
+
+    def mining_buchen(self, zeilen: Sequence[Tuple],
+                      geraete: Dict[str, Dict], merker: Dict) -> None:
+        """Was in den Abschnitten dazukam, die Summen je Geraet und der Stand
+        der Zaehler dazu -- alles oder nichts."""
+        with self._schreibend() as v:
+            v.executemany(
+                "INSERT INTO mining_zeit VALUES (?,?,?,?,?) "
+                "ON CONFLICT(ab, geraet) DO UPDATE SET "
+                "arbeit = arbeit + excluded.arbeit, "
+                "angenommen = angenommen + excluded.angenommen, "
+                "abgelehnt = abgelehnt + excluded.abgelehnt", zeilen)
+            v.executemany(
+                "INSERT OR REPLACE INTO mining_geraet VALUES (?,?)",
+                [(name, json.dumps(d)) for name, d in geraete.items()])
+            v.execute("INSERT OR REPLACE INTO mining_merker VALUES (1,?)",
+                      (json.dumps(merker),))
+
+    def mining_merker(self) -> Optional[Dict]:
+        z = self.v.execute("SELECT daten FROM mining_merker").fetchone()
+        return json.loads(z["daten"]) if z else None
+
+    def mining_geraete(self) -> Dict[str, Dict]:
+        return {z["geraet"]: json.loads(z["daten"]) for z in
+                self.v.execute("SELECT geraet, daten FROM mining_geraet")}
+
+    def mining_zeiten(self, seit: int) -> List[Tuple]:
+        return [tuple(z) for z in self.v.execute(
+            "SELECT ab, geraet, arbeit, angenommen, abgelehnt "
+            "FROM mining_zeit WHERE ab >= ?", (seit,))]
+
+    def mining_fund_merken(self, hash_: str, zeit_s: int, daten: Dict) -> None:
+        with self._schreibend() as v:
+            v.execute("INSERT INTO mining_fund VALUES (?,?,?) "
+                      "ON CONFLICT(hash) DO UPDATE SET daten = excluded.daten",
+                      (hash_, zeit_s, json.dumps(daten)))
+
+    def mining_funde(self) -> List[Dict]:
+        """Die gefundenen Bloecke, der juengste zuerst."""
+        return [{"hash": z["hash"], "zeit": z["zeit_s"],
+                 **json.loads(z["daten"])} for z in self.v.execute(
+                     "SELECT * FROM mining_fund ORDER BY zeit_s DESC, hash")]
+
+    def mining_aufraeumen(self, tage: int) -> int:
+        """Alte Abschnitte. Die Summen je Geraet und die Funde bleiben."""
+        with self._schreibend() as v:
+            return v.execute("DELETE FROM mining_zeit WHERE ab < ?",
+                             (int(time.time()) - tage * 86400,)).rowcount
+
     def netzgebuehren_merken(self, tag: str, zeit_s: int,
                              werte: Dict) -> None:
         """Die Tagesmessung festhalten -- oder die des Tages ersetzen."""
@@ -1279,6 +1358,23 @@ class LeereAblage:
         return 0
 
     netzgebuehren_merken = _nichts
+
+    mining_buchen = mining_fund_merken = _nichts
+
+    def mining_merker(self) -> Optional[Dict]:
+        return None
+
+    def mining_geraete(self) -> Dict[str, Dict]:
+        return {}
+
+    def mining_zeiten(self, seit: int) -> List[Tuple]:
+        return []
+
+    def mining_funde(self) -> List[Dict]:
+        return []
+
+    def mining_aufraeumen(self, tage: int) -> int:
+        return 0
 
     def netzgebuehren_verlauf(self, tage: int = 28) -> List[Dict]:
         return []

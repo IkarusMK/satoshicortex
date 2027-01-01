@@ -1,27 +1,28 @@
-"""Solo-Mining an der eigenen Node (seit 1.9.0, 05.12.2026).
+"""Solo-Mining an der eigenen Node -- der Pool (Stratum V2, seit 01.01.2027).
 
-Ein Miner im Heimnetz -- ein NerdMiner, eine Bitaxe -- spricht Stratum. Das
-kann bitcoind nicht; dazwischen steht der Dienst "pool" (images/pool), ein
-public-pool aus einem festgenagelten Commit, seit dem 31.12.2026 mit eigenen
-Korrekturen (images/pool/patches). Er holt seine Blockvorlagen bei
-DIESER Node, mit einem eigenen, beschraenkten RPC-Zugang
-(nodeconfig.MINING_BEFEHLE), und reicht einen gefundenen Block auch dort ein.
-Findet ein Miner einen, gehoert die ganze Belohnung der Adresse, die im Miner
-steht: kein fremder Pool, keine Gebuehr.
+Ein Miner im Heimnetz holt seine Arbeit beim Dienst "pool" (images/pool): dem
+offiziellen Pool aus dem Stratum-V2-Projekt (stratum-mining/sv2-apps), aus
+einem festgenagelten Commit gebaut. Der bekommt seine Blockvorlagen von DIESER
+Node und reicht einen gefundenen Block auch dort ein. Die ganze Belohnung
+gehoert dem, der ihn findet: kein fremder Pool, keine Gebuehr.
 
-WARUM public-pool UND NICHT ckpool -- gemessen am Quelltext, 05.12.2026:
-ckpool rechnet Schwierigkeiten als ganze Zahlen, die kleinste ist 1
-(src/ckpool.h, "int64_t mindiff; // Default 1"). Ein NerdMiner schafft rund
-78 kH/s; fuer einen Share der Schwierigkeit 1 braucht er im Mittel 2^32
-Versuche, also gut 15 Stunden. Die Anzeige bliebe einen halben Tag leer, und
-niemand wuesste, ob er ueberhaupt verbunden ist. public-pool nimmt die
-Schwierigkeit an, die der Miner vorschlaegt (mining.suggest_difficulty, als
-Kommazahl), und regelt danach jede Minute nach.
+Bis 1.12.0 lief hier public-pool mit Stratum V1. V1 uebertraegt alles im
+Klartext; wer im Heimnetz dazwischensitzt, kann die Arbeit eines Miners auf
+seine eigene Adresse umlenken. V2 verschluesselt die Verbindung, und der Miner
+prueft am Schluessel des Pools (miningschluessel.py), mit wem er spricht. Ein
+Miner, der nur V1 kann, bekommt hier keine Arbeit mehr.
+
+WARUM sv2-apps -- gemessen am 01.01.2027 mit Core 32.1:
+  * ein Geraet mit 40 kH/s wird richtig gezaehlt. ckpool rechnet
+    Schwierigkeiten als ganze Zahlen ab 1; ein NerdMiner braeuchte fuer einen
+    einzigen Share Stunden.
+  * neue Arbeit ist 2 bis 8 ms nach einem Block beim Miner. Core meldet sie
+    ueber seine Mining-Schnittstelle von sich aus.
 
 Die Anwendung steuert den Dienst wie jeden anderen ueber Dateien
-(services.py): pool.conf und pool.ready. Die Datei ist eine .env, wie
-public-pool sie liest (@nestjs/config); das Abbild verweist von seiner .env
-auf /fast/config/pool.conf.
+(services.py): pool.conf und pool.ready. Was der Dienst NICHT tut: er merkt
+sich nichts. Nach einem Neustart zaehlt er von vorn. Mitgeschrieben wird
+deshalb hier (miningbuch.py).
 """
 from __future__ import annotations
 
@@ -31,63 +32,68 @@ import logging
 import math
 import re
 import urllib.request
-from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
+
+from .miningschluessel import Poolschluessel
 
 log = logging.getLogger(__name__)
 
 DIENST = "pool"
 # Im Container. Nach aussen steht Stratum auf MINING_PORT (Compose), die
-# Schnittstelle von public-pool gar nicht -- sie ist nur im Compose-Netz
-# erreichbar, und nur die Anwendung fragt sie.
+# Auskunft des Pools gar nicht -- sie ist nur im Compose-Netz erreichbar, und
+# nur die Anwendung fragt sie.
 STRATUM_PORT = 3333
 API_PORT = 3334
-# rawblock, nicht hashblock: genau das abonniert public-pool
-# (sock.subscribe('rawblock')), und genau das sendet bitcoind ohnehin schon
-# fuer die Auswertung (bitcoin.conf.tmpl). An der bitcoind.conf aendert sich
-# dafuer nichts.
-ZMQ_BLOCK_PORT = 28332
+# Darin liegt der Socket von Core (nodeconfig.MINING_SOCKET), und darunter legt
+# der Pool gefundene Bloecke ab (miningfunde.py).
+KNOTEN_ORDNER = "/fast/bitcoind"
 # Steht in jedem Block, den ein Miner hier findet, in der Coinbase -- oder der
-# eigene Name des Pools, wenn es einen gibt. public-pool laesst den Text weg,
-# wenn er die Coinbase zu gross machen wuerde (MiningJob.ts); mit
-# POOLNAME_MAX passt er immer.
+# eigene Name des Pools, wenn es einen gibt.
 KENNUNG = "SatoshiCortex"
 POOLNAME_MAX = 32
 
+# Der Pool stellt jedem Geraet die Schwierigkeit so ein, dass im Mittel so
+# viele Shares kommen. Alle zehn Sekunden einer: genug, um nach ein, zwei
+# Minuten eine brauchbare Messung zu haben, und fuer einen ESP32 kein Aufwand.
+SHARES_JE_MINUTE = 6.0
+# Jeder Share wird einzeln bestaetigt. Zusammengefasst saehe man am Geraet
+# minutenlang nicht, ob er angekommen ist.
+BESTAETIGUNG_JE = 1
+# Neue Arbeit gibt es bei jedem Block sofort. Zwischendurch lohnt sie nur der
+# Gebuehren wegen: hoechstens alle 30 Sekunden, und nur, wenn 1.000 sat
+# dazukommen. Der Pool schickte sonst alle fuenf Sekunden etwas Neues.
+ARBEIT_ABSTAND_SEKUNDEN = 30
+ARBEIT_AB_SAT = 1000
+AUSKUNFT_TAKT_SEKUNDEN = 5
+
 ABFRAGE_FRIST = 3.0
-# Die Antwort auf /api/info ist bei einer Handvoll Geraete ein paar hundert
-# Byte. Die Grenze ist grosszuegig und trotzdem eine: der Container hat
-# 400 MB, und ein Dienst, der sich verschluckt, darf ihn nicht fuellen.
+# Ein Geraet sind rund 900 Byte. Die Grenze ist grosszuegig und trotzdem
+# eine: der Container hat 400 MB, und ein Dienst, der sich verschluckt, darf
+# ihn nicht fuellen.
 ANTWORT_MAX = 256 * 1024
+SEITE = 100
+VERBINDUNGEN_MAX = 200
 NAME_MAX = 64
-ARTEN_MAX = 50
-BLOECKE_MAX = 100
-# So nennt public-pool ein Geraet, in dem hinter der Adresse kein Name steht
-# (AuthorizationMessage.ts).
-PLATZ_OHNE_NAMEN = "worker"
+MELDUNG_MAX = 300
 
-# Der Verlauf: public-pool zaehlt in Abschnitten von zehn Minuten und hebt sie
-# sieben Tage auf (images/pool/patches/0006). Einen Abschnitt liefert er erst,
-# wenn er vollstaendig ist, und haelt seine Antwort eine Minute. So lange nach
-# seinem Ende gilt ein fehlender noch nicht als Pause.
-VERLAUF_SCHRITT = 600
-VERLAUF_DAUER = 7 * 86400
-VERLAUF_NACHLAUF = 300
+NETZE = ("mainnet", "testnet4", "signet", "regtest")
 
-_PASSWORT = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
-_BENUTZER = re.compile(r"^[a-z]{1,32}$")
 _STEUERZEICHEN = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-# Nur Zeichen, die in der .env und im Block dasselbe bleiben: kein Umbruch
-# (eine zweite Einstellung), kein # (dahinter beginnt ein Kommentar), kein
-# Anfuehrungszeichen am Anfang (faellt weg) und keine Umlaute -- im Block
-# stehen Bytes, und Block-Explorer zeigen davon nur ASCII richtig an.
+# Nur Zeichen, die in der Datei und im Block dasselbe bleiben: kein Umbruch
+# (eine zweite Einstellung), kein Anfuehrungszeichen und kein \ (TOML) und
+# keine Umlaute -- im Block stehen Bytes, und Block-Explorer zeigen davon nur
+# ASCII richtig an.
 _POOLNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+&!'()/-]*")
-
-
-def _pruefe_adresse(wert: str) -> str:
-    """Eine IP-Adresse aus dem Compose-Netz -- und nichts, was in einer .env
-    eine zweite Zeile, einen Kommentar oder ein anderes Ziel ergaebe."""
-    return str(ipaddress.ip_address(str(wert)))
+# Ob eine Adresse gilt, entscheidet bitcoind (adresse.pruefe). Hier geht es
+# nur darum, dass nichts anderes in die Datei kommt.
+_ADRESSE = re.compile(r"[A-Za-z0-9]{14,90}")
+# Woran eine Adresse am Anfang einer Kennung zu erkennen ist -- auch eine
+# vertippte, deshalb jeder Buchstabe und jede Ziffer. Die alten Adressen nur
+# mit 1 und 3: die der Testnetze fangen mit m und n an, und so faengt auch
+# "NerdMinerInDerGarageHinten" an.
+_WIE_ADRESSE = re.compile(
+    r"(?:(?:bc|tb|bcrt)1[a-z0-9]{8,87}|[13][a-z0-9]{25,34})", re.IGNORECASE)
+_BASE58 = re.compile(r"[1-9A-HJ-NP-Za-km-z]+")
 
 
 def pruefe_poolname(name: Any) -> str:
@@ -101,178 +107,155 @@ def pruefe_poolname(name: Any) -> str:
     return name
 
 
-def baue_conf(bitcoind: str, rpc_port: int, zugang: Any,
-              netz: str = "mainnet", name: str = "") -> str:
-    """Die .env fuer public-pool.
+def _nur(muster: re.Pattern, wert: Any, was: str) -> str:
+    text = str(wert)
+    if not muster.fullmatch(text):
+        raise ValueError(f"{was} passt nicht in die pool.conf")
+    return text
+
+
+def baue_conf(schluessel: Poolschluessel, adresse: str = "", name: str = "",
+              netz: str = "mainnet",
+              knoten_ordner: str = KNOTEN_ORDNER) -> str:
+    """Die Datei fuer den Pool (TOML).
 
     Ohne Zeitstempel: der Waechter im Container vergleicht Pruefsummen, und
     jeder Stempel startete den Dienst ohne Anlass neu.
 
-    Was absichtlich FEHLT, und warum:
-      * DEV_FEE_ADDRESS bleibt leer. Steht dort eine Adresse, gehen
-        1,5 % jeder Belohnung an sie (StratumV1Client.ts, sendNewMiningJob).
-      * Telegram, Discord, das Melden hoher Shares an web.public-pool.io
-        (EXTERNAL_SHARE_SUBMISSION_ENABLED) und Braiins: alles, was Daten
-        nach draussen schickt. Ohne die Schluessel tut public-pool das nicht.
-      * BITCOIN_RPC_COOKIEFILE: mit dem Cookie haette der Dienst JEDEN
-        Befehl. Er bekommt seinen eigenen Zugang.
+    OHNE ADRESSE STEHT KEINE DARIN, und das ist Absicht. Der Pool laeuft dann,
+    nimmt aber keinen Miner an ("No payout script is configured", gemessen am
+    01.01.2027). Eine Ersatzadresse waere der teuerste denkbare Fehler: an
+    sie ginge jeder Fund eines Miners, in dem keine oder eine vertippte
+    Adresse steht.
     """
-    adresse = _pruefe_adresse(bitcoind)
-    port = int(rpc_port)
-    if not 0 < port < 65536:
-        raise ValueError("RPC-Port ausserhalb von 1..65535")
-    if not _BENUTZER.match(zugang.benutzer or ""):
-        raise ValueError("unerwarteter RPC-Benutzer")
-    if not _PASSWORT.match(zugang.passwort or ""):
-        raise ValueError("unerwartetes RPC-Passwort")
-    if netz not in ("mainnet", "testnet", "regtest"):
+    if netz not in NETZE:
         raise ValueError("unbekanntes Netz")
+    if '"' in knoten_ordner or "\\" in knoten_ordner or "\n" in knoten_ordner:
+        raise ValueError("der Ordner passt nicht in die pool.conf")
     zeilen = [
         "# Von SatoshiCortex erzeugt -- nicht von Hand aendern.",
         "# Ein- und ausschalten unter Mining in der Weboberflaeche.",
-        f"BITCOIN_RPC_URL=http://{adresse}",
-        f"BITCOIN_RPC_PORT={port}",
-        f"BITCOIN_RPC_USER={zugang.benutzer}",
-        f"BITCOIN_RPC_PASSWORD={zugang.passwort}",
-        "BITCOIN_RPC_TIMEOUT=10000",
-        f"BITCOIN_ZMQ_HOST=tcp://{adresse}:{ZMQ_BLOCK_PORT}",
-        f"API_PORT={API_PORT}",
-        "API_SECURE=false",
-        f"STRATUM_PORT={STRATUM_PORT}",
-        f"NETWORK={netz}",
-        f"POOL_IDENTIFIER={pruefe_poolname(name) or KENNUNG}",
-        "DEV_FEE_ADDRESS=",
+        f'listen_address = "0.0.0.0:{STRATUM_PORT}"',
+        f'monitoring_address = "0.0.0.0:{API_PORT}"',
+        f"monitoring_cache_refresh_secs = {AUSKUNFT_TAKT_SEKUNDEN}",
+        'static_private_key = "%s"' % _nur(
+            _BASE58, schluessel.dienst_geheim, "der Schluessel"),
+        'certificate = "%s"' % _nur(
+            _BASE58, schluessel.zertifikat, "das Zertifikat"),
+        'authority_public_key = "%s"' % _nur(
+            _BASE58, schluessel.oeffentlich, "der Schluessel"),
+        f'pool_signature = "{pruefe_poolname(name) or KENNUNG}"',
+        f"shares_per_minute = {SHARES_JE_MINUTE}",
+        f"share_batch_size = {BESTAETIGUNG_JE}",
+    ]
+    if adresse:
+        zeilen.append('coinbase_reward_script = "addr(%s)"'
+                      % _nur(_ADRESSE, adresse, "die Adresse"))
+    zeilen += [
+        "",
+        "[template_provider_type.BitcoinCoreIpc]",
+        f'network = "{netz}"',
+        f'data_dir = "{knoten_ordner}"',
+        f"fee_threshold = {ARBEIT_AB_SAT}",
+        f"min_interval = {ARBEIT_ABSTAND_SEKUNDEN}",
     ]
     return "\n".join(zeilen) + "\n"
 
 
-# ---------------------------------------------------------------- Anzeige
+# ---------------------------------------------------------------- Auskunft
 
-def _zahl(wert: Any) -> float:
-    """public-pool liefert manche Zahl als Text (COUNT, SUM aus SQLite).
-    Alles, was keine endliche, nicht negative Zahl ist, zaehlt als 0."""
-    if isinstance(wert, bool):
+def zahl(wert: Any) -> float:
+    """Alles, was keine endliche, nicht negative Zahl ist, zaehlt als 0."""
+    if isinstance(wert, bool) or not isinstance(wert, (int, float)):
         return 0.0
-    try:
-        zahl = float(wert)
-    except (TypeError, ValueError):
+    if not math.isfinite(wert) or wert < 0:
         return 0.0
-    if not math.isfinite(zahl) or zahl < 0:
-        return 0.0
-    return zahl
+    return float(wert)
 
 
-def _name(wert: Any) -> str:
-    text = _STEUERZEICHEN.sub("", str(wert or "")).strip()
-    return text[:NAME_MAX] or "?"
+def _text(wert: Any, hoechstens: int) -> str:
+    return _STEUERZEICHEN.sub("", str(wert or "")).strip()[:hoechstens]
 
 
-def _schnitt(wert: Any) -> Optional[float]:
-    """None bleibt None: noch kein Schnitt ist etwas anderes als 0 H/s."""
-    return None if wert is None else _zahl(wert)
+def teile_kennung(kennung: Any) -> Dict[str, str]:
+    """Aus dem, was im Miner steht, den Namen des Geraets und die Adresse.
 
+    Der Pool kennt drei Formen (stratum-apps/src/payout.rs): "<Name>" -- dann
+    geht ein Fund an die Adresse des Pools --, "<Adresse>.<Name>" und
+    "sri/solo/<Adresse>/<Name>" -- dann an diese.
 
-def werte_aus(info: Any) -> Dict[str, Any]:
-    """Was die Anzeige aus /api/info nimmt -- und nur das.
-
-    Die Adressen, an die gefundene Bloecke gingen, und die Kennungen der
-    Sitzungen bleiben draussen: sie stehen im Miner und in der Kette, und
-    die Seite soll keine Liste davon fuehren.
+    EINE VERTIPPTE ADRESSE haelt er fuer einen Namen: er nimmt den Miner an,
+    und ein Fund geht an die Adresse des Pools (gemessen am 01.01.2027). Ob
+    sie gilt, prueft pruefe_adressen().
     """
-    if not isinstance(info, dict):
-        info = {}
-    arten: List[Dict[str, Any]] = []
-    roh = info.get("userAgents")
-    for eintrag in roh if isinstance(roh, list) else []:
-        if not isinstance(eintrag, dict):
-            continue
-        anzahl = int(_zahl(eintrag.get("count")))
-        hashrate = _zahl(eintrag.get("totalHashRate"))
-        platz = _name(eintrag.get("clientName") or PLATZ_OHNE_NAMEN)
-        arten.append({
-            "name": _name(eintrag.get("userAgent")),
-            # Der Name, den jemand dem Geraet im Miner gegeben hat.
-            "platz": "" if platz == PLATZ_OHNE_NAMEN else platz,
-            # 0 heisst: heute schon da gewesen, gerade nicht verbunden.
-            "anzahl": anzahl,
-            # Wie viele davon noch keine Messung haben und in der Leistung
-            # fehlen. Ein Dienst bis 1.11.1 meldet das nicht; 0 H/s heisst
-            # dort dasselbe.
-            "ungemessen": (int(_zahl(eintrag.get("unmeasuredCount")))
-                           if hashrate else anzahl),
-            "hashrate": hashrate,
-            "beste": _zahl(eintrag.get("bestDifficulty")),
-            "schnitt": _schnitt(eintrag.get("averageHashRate")),
-            "zuletzt": int(_zahl(eintrag.get("lastShare"))) or None,
-        })
-    schnitte = [a["schnitt"] for a in arten if a["schnitt"] is not None]
-    beste_je = 0.0
-    roh = info.get("highScores")
-    for eintrag in roh if isinstance(roh, list) else []:
-        if isinstance(eintrag, dict):
-            beste_je = max(beste_je, _zahl(eintrag.get("bestDifficulty")))
-    bloecke: List[int] = []
-    roh = info.get("blockData")
-    for eintrag in (roh if isinstance(roh, list) else [])[:BLOECKE_MAX]:
-        hoehe = eintrag.get("height") if isinstance(eintrag, dict) else None
-        if isinstance(hoehe, int) and not isinstance(hoehe, bool) and hoehe > 0:
-            bloecke.append(hoehe)
-    return {
-        "geraete": sum(a["anzahl"] for a in arten),
-        "hashrate": sum(a["hashrate"] for a in arten),
-        "ungemessen": sum(a["ungemessen"] for a in arten),
-        "schnitt": sum(schnitte) if schnitte else None,
-        # Nur die Liste ist begrenzt, gezaehlt ist alles.
-        "arten": arten[:ARTEN_MAX],
-        # Die beste Schwierigkeit, die je ein Share hier erreicht hat -- die
-        # Zahl, die ein NerdMiner auch auf seinem Bildschirm zeigt.
-        "beste_je": beste_je,
-        "bloecke": sorted(set(bloecke)),
-    }
+    text = _text(kennung, 255)
+    teile = text.split("/")
+    if teile[0] == "sri" and len(teile) >= 2:
+        if teile[1] == "solo" and len(teile) >= 3:
+            return {"name": "/".join(teile[3:])[:NAME_MAX],
+                    "adresse": teile[2]}
+        return {"name": teile[-1][:NAME_MAX], "adresse": ""}
+    vorn, _, rest = text.partition(".")
+    if _WIE_ADRESSE.fullmatch(vorn):
+        return {"name": rest[:NAME_MAX], "adresse": vorn}
+    return {"name": text[:NAME_MAX], "adresse": ""}
 
 
-def _abschnitt(label: Any) -> Optional[int]:
-    """Der Beginn eines Abschnitts in Sekunden -- oder None."""
-    try:
-        zeit = datetime.fromisoformat(label)
-    except (TypeError, ValueError):
-        return None
-    if zeit.tzinfo is None:
-        return None
-    return int(zeit.timestamp()) // VERLAUF_SCHRITT * VERLAUF_SCHRITT
+def pruefe_adressen(kanaele: List[Dict[str, Any]],
+                    bekannt: Dict[str, Optional[str]],
+                    pruefe: Callable[[str], Optional[str]]
+                    ) -> Dict[str, Optional[str]]:
+    """Zu jeder Adresse, die gerade in einem Miner steht: wie Core sie
+    schreibt, oder "" -- sie gilt nicht --, oder None: Core war nicht da.
 
-
-def werte_verlauf(roh: Any, jetzt: float) -> Optional[Dict[str, Any]]:
-    """Die Hashrate je Abschnitt, lueckenlos vom ersten bis zum letzten.
-
-    Fuer einen Abschnitt ohne Share hat public-pool keine Zeile. Hier steht
-    dann 0: es kam nichts an. Vor dem ersten Abschnitt ist nichts bekannt,
-    und dort steht auch nichts.
+    Gefragt wird nur nach neuen. Was in keinem Miner mehr steht, faellt weg.
     """
-    punkte = {}
-    for eintrag in roh if isinstance(roh, list) else []:
-        if not isinstance(eintrag, dict):
-            continue
-        ab = _abschnitt(eintrag.get("label"))
-        if ab is not None and jetzt - VERLAUF_DAUER <= ab <= jetzt:
-            punkte[ab] = round(_zahl(eintrag.get("data")))
-    if not punkte:
+    hier = {k["adresse"] for k in kanaele if k["adresse"]}
+    return {a: bekannt[a] if bekannt.get(a) is not None else pruefe(a)
+            for a in sorted(hier)}
+
+
+def schwierigkeit_aus_ziel(ziel: Any) -> float:
+    """Die Schwierigkeit zu einem Ziel: wie viel mal 2^32 Versuche ein Share
+    im Mittel braucht."""
+    try:
+        wert = int(str(ziel), 16)
+    except ValueError:
+        return 0.0
+    return 2 ** 224 / (wert + 1) if 0 <= wert < 2 ** 256 else 0.0
+
+
+def _gruende(roh: Any) -> Dict[str, int]:
+    if not isinstance(roh, dict):
+        return {}
+    return {_text(k, NAME_MAX): int(zahl(v)) for k, v in roh.items() if zahl(v)}
+
+
+def _kanal(verbindung: int, roh: Any) -> Optional[Dict[str, Any]]:
+    """Ein Kanal ist ein Geraet: was es bisher geliefert hat."""
+    if not isinstance(roh, dict):
         return None
-    fertig = int(jetzt - VERLAUF_NACHLAUF) // VERLAUF_SCHRITT * VERLAUF_SCHRITT
-    erster = min(punkte)
-    letzter = max(max(punkte), fertig - VERLAUF_SCHRITT)
     return {
-        "ab": erster,
-        "schritt": VERLAUF_SCHRITT,
-        "werte": [punkte.get(ab, 0) for ab in
-                  range(erster, letzter + 1, VERLAUF_SCHRITT)],
+        "nummer": f"{verbindung}/{int(zahl(roh.get('channel_id')))}",
+        **teile_kennung(roh.get("user_identity")),
+        # Die Summe der Schwierigkeiten aller angenommenen Shares. Mal 2^32
+        # sind das die Versuche, die dahinterstehen -- daraus kommt jede
+        # Leistung auf der Seite. Was das Geraet von sich behauptet
+        # (nominal_hashrate), steht nirgends.
+        "arbeit": zahl(roh.get("share_work_sum")),
+        "angenommen": int(zahl(roh.get("shares_accepted"))),
+        "abgelehnt": int(zahl(roh.get("shares_rejected"))),
+        "gruende": _gruende(roh.get("shares_rejected_by_reason")),
+        "beste": zahl(roh.get("best_diff")),
+        "bloecke": int(zahl(roh.get("blocks_found"))),
+        "schwierigkeit": schwierigkeit_aus_ziel(roh.get("target_hex")),
     }
 
 
 def _frage(host: str, port: int, pfad: str, oeffne: Callable) -> Any:
-    """Eine Antwort von public-pool. None heisst: keine Auskunft -- der Dienst
+    """Eine Antwort des Pools. None heisst: keine Auskunft -- der Dienst
     startet noch, ist aus oder antwortet Unsinn."""
-    url = f"http://{_pruefe_adresse(host)}:{int(port)}{pfad}"
+    url = f"http://{ipaddress.ip_address(str(host))}:{int(port)}/api/v1{pfad}"
     try:
         with oeffne(url, timeout=ABFRAGE_FRIST) as antwort:  # nosec B310
             rumpf = antwort.read(ANTWORT_MAX + 1)
@@ -289,19 +272,57 @@ def _frage(host: str, port: int, pfad: str, oeffne: Callable) -> Any:
         return None
 
 
+def _seiten(host: str, port: int, oeffne: Callable) -> Optional[List[int]]:
+    """Die Nummern aller Verbindungen."""
+    nummern: List[int] = []
+    while len(nummern) < VERBINDUNGEN_MAX:
+        d = _frage(host, port,
+                   f"/clients?offset={len(nummern)}&limit={SEITE}", oeffne)
+        if not isinstance(d, dict) or not isinstance(d.get("items"), list):
+            return None
+        neu = [int(zahl(e.get("client_id"))) for e in d["items"]
+               if isinstance(e, dict)]
+        nummern += neu
+        if len(neu) < SEITE:
+            break
+    return nummern[:VERBINDUNGEN_MAX]
+
+
 def lies_stand(host: str, port: int = API_PORT,
                oeffne: Callable = urllib.request.urlopen
                ) -> Optional[Dict[str, Any]]:
-    """Geraete, Leistung, Bestwerte und Bloecke -- oder None."""
-    info = _frage(host, port, "/api/info", oeffne)
-    return None if info is None else werte_aus(info)
+    """Ist der Pool bereit, und was hat jedes Geraet bisher geliefert?
 
-
-def lies_verlauf(host: str, jetzt: float, port: int = API_PORT,
-                 oeffne: Callable = urllib.request.urlopen
-                 ) -> Optional[Dict[str, Any]]:
-    """Die Hashrate der letzten sieben Tage -- oder None."""
-    return werte_verlauf(_frage(host, port, "/api/info/chart", oeffne), jetzt)
+    None, wenn auch nur eine Antwort fehlt: ein halber Stand saehe aus wie
+    Geraete, die gerade gegangen sind.
+    """
+    lage = _frage(host, port, "/state", oeffne)
+    gesamt = _frage(host, port, "/global", oeffne)
+    if not isinstance(lage, dict) or not isinstance(gesamt, dict):
+        return None
+    nummern = _seiten(host, port, oeffne)
+    if nummern is None:
+        return None
+    kanaele: List[Dict[str, Any]] = []
+    for nummer in nummern:
+        d = _frage(host, port, f"/clients/{nummer}/channels?limit={SEITE}",
+                   oeffne)
+        if not isinstance(d, dict):
+            # Zwischen den beiden Fragen gegangen. Was das Geraet bis zum
+            # letzten Durchgang geliefert hat, ist gezaehlt.
+            continue
+        for art in ("standard_channels", "extended_channels"):
+            roh = d.get(art)
+            kanaele += filter(None, (
+                _kanal(nummer, k) for k in (roh if isinstance(roh, list)
+                                            else [])))
+    return {
+        "bereit": lage.get("ready") is True,
+        "grund": _text(lage.get("reason"), NAME_MAX),
+        "meldung": _text(lage.get("message"), MELDUNG_MAX),
+        "laufzeit": int(zahl(gesamt.get("uptime_secs"))),
+        "kanaele": kanaele,
+    }
 
 
 def aussicht(hashrate: Any, schwierigkeit: Any) -> Optional[Dict[str, float]]:
@@ -312,12 +333,11 @@ def aussicht(hashrate: Any, schwierigkeit: Any) -> Optional[Dict[str, float]]:
     im Mittel). Fuer einen NerdMiner sind das Hunderte Milliarden Jahre: ein
     Lotterielos, kein Einkommen. Genau das soll die Seite sagen.
     """
-    h, d = _zahl(hashrate), _zahl(schwierigkeit)
+    h, d = zahl(hashrate), zahl(schwierigkeit)
     if h <= 0 or d <= 0:
         return None
     versuche = d * 2 ** 32
-    sekunden = versuche / h
     return {
-        "jahre": sekunden / (365.25 * 86400),
+        "jahre": versuche / h / (365.25 * 86400),
         "eins_zu": versuche / (h * 600),
     }

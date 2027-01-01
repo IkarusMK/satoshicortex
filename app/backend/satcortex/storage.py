@@ -24,10 +24,11 @@ log = logging.getLogger(__name__)
 # Was unter den beiden Mountpunkten entsteht. Getrennte Verzeichnisse je Dienst,
 # damit man einzelne spaeter verschieben kann, ohne den Rest anzufassen.
 BULK_UNTERORDNER = ("blocks", "coreindex")
-# "pool" seit 1.9.0: die Datenbank des Mining-Dienstes (public-pool, SQLite).
-# Er laeuft unter derselben Kennung wie alle anderen und legt sich den Ordner
-# nicht selbst an -- sein Abbild verweist nur dorthin.
-FAST_UNTERORDNER = ("config", "bitcoind", "lnd", "tor", "app", "pool")
+# Einen Ordner "pool" gab es von 1.9.0 bis 1.12.0: die Datenbank von
+# public-pool. Der Pool mit Stratum V2 merkt sich nichts, und mitgeschrieben
+# wird in der Datenbank der Anwendung (miningbuch.py). Wer den Ordner noch
+# hat, behaelt ihn -- geloescht wird auf fremden Platten nichts von selbst.
+FAST_UNTERORDNER = ("config", "bitcoind", "lnd", "tor", "app")
 
 # Bitcoin Core kennt -datadir und -blocksdir, aber KEINE Option fuer die
 # Indizes: txindex und die Blockfilter liegen zwingend unter

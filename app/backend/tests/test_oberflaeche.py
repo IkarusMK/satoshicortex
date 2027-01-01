@@ -242,6 +242,9 @@ ERLAUBTE_PAARE = {
     # Ertrag (30.09.2026): d.summe ist die Summe im Zeitraum, m.monat ein
     # Eintrag der Liste "monate".
     "summe", "monat",
+    # Mining (01.01.2027): p.stunde ist die Leistung der letzten Stunde,
+    # dataset.stunden der gewaehlte Zeitraum an einem Knopf.
+    "stunde",
     # Was der Browser selbst mitbringt: .value gibt es, .values auch.
     "value", "item", "key", "index", "length", "name", "type", "id",
 }

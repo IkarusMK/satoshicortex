@@ -1736,3 +1736,15 @@ def test_die_vorlage_nennt_electrum_und_laesst_es_aus():
     assert re.search(r"^# ELECTRUM_BIND=0\.0\.0\.0$", text, re.M)
     assert re.search(r"^# ELECTRUM_LAN_PORT=50001$", text, re.M)
     assert not re.search(r"^ELECTRUM_(BIND|LAN_PORT)=", text, re.M)
+
+
+def test_ein_neu_gebautes_bitcoind_kommt_beim_neubereitstellen_an():
+    """BEFUND VOM 01.01.2027: das Abbild von bitcoind traegt die Nummer von
+    Bitcoin Core, nicht die des Projekts. Fuer den Pool mit Stratum V2 wird es
+    unter DERSELBEN Nummer neu gebaut (bitcoin-node kam dazu). Ohne
+    "pull_policy: always" nimmt Docker beim Neubereitstellen das vorhandene
+    Abbild, und die Mining-Seite verlangt weiter ein neues bitcoind."""
+    compose = _lies("docker-compose.yml")
+    dienst = re.search(r"^  bitcoind:\n(.*?)(?=^  [a-z]+:\n)", compose, re.M | re.S)
+    assert dienst is not None
+    assert re.search(r"^    pull_policy: always$", dienst.group(1), re.M)

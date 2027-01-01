@@ -84,7 +84,7 @@ schritt "Uebersetzungen" python3 tools/i18n_pruefen.py
 # ---------------------------------------------------------------- Skripte
 if command -v shellcheck >/dev/null 2>&1; then
   schritt "Startskripte" shellcheck --shell=sh --severity=style \
-      images/common/entrypoint.sh images/common/gesund.sh
+      images/common/entrypoint.sh images/common/gesund.sh images/bitcoind/kern.sh
 else
   ueberspringen "Startskripte (shellcheck)" "shellcheck fehlt -- brew install shellcheck"
 fi

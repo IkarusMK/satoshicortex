@@ -31,7 +31,8 @@ from . import (auth, beitrag, betriebslog, coinbase, dyndns, electrum,
                gebiete, gebuehren as netzgebuehren, geo, graphwerte,
                groessenbremse, kanalsteuerung, karte,
                kennzahlen, kurs, lnd, logs, mempoolstrom, merker,
-               mining, nachrichten, netz, nodeconfig,
+               mining, miningbuch, miningfunde, miningschluessel,
+               nachrichten, netz, nodeconfig,
                oidc, onion, pools, profiles, rpc, rundweg, services, settings,
                sicherung, state, storage, store, tempo, updates, webtls,
                zulauf)
@@ -729,6 +730,13 @@ class Poolname(BaseModel):
     mining.pruefe_poolname -- mit einer Meldung, die die Seite zeigen kann."""
     model_config = ConfigDict(extra="forbid")
     name: StrictStr = Field(max_length=256)
+
+
+class Auszahlung(BaseModel):
+    """Wohin die Belohnung eines gefundenen Blocks geht. Ob es eine gueltige
+    Adresse ist, entscheidet bitcoind (adresse.pruefe)."""
+    model_config = ConfigDict(extra="forbid")
+    adresse: StrictStr = Field(max_length=256)
 
 
 class Wallettilgung(BaseModel):
@@ -1644,10 +1652,9 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             rpc_heimnetz=wege["rpc_heimnetz"],
             zugang=nodeconfig.hole_oder_erzeuge_zugang(ablage),
             wallet_zugang=nodeconfig.hole_oder_erzeuge_wallet_zugang(ablage),
-            # Gibt es schon einen Mining-Zugang, bleibt er in der Datei --
-            # sonst stuende ein laufender Mining-Dienst ohne Arbeit da.
-            mining_rpcauth=getattr(nodeconfig.hole_mining_zugang(ablage),
-                                   "rpcauth", ""),
+            # War Mining schon einmal an, bleibt der Socket in der Datei --
+            # sonst stuende ein laufender Pool ohne Arbeit da.
+            mining_ipc=miningschluessel.gibt_es(ablage),
         )
         conf = nodeconfig.baue_bitcoind(knoten)
         # Hier ist noch kein bitcoind befragbar -- es startet ja gleich erst.
@@ -2151,10 +2158,10 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         return netzwege_schreiben(wege)
 
     # ------------------------------------------------------------ Mining
-    # Solo-Mining an der eigenen Node (seit 1.9.0): ein Miner im Heimnetz
-    # holt seine Arbeit beim Dienst "pool", der fragt DIESE Node. Warum
-    # public-pool und wie der Zugang beschnitten ist: mining.py und
-    # nodeconfig.MINING_BEFEHLE.
+    # Solo-Mining an der eigenen Node (seit 1.9.0, Stratum V2 seit dem
+    # 01.01.2027): ein Miner im Heimnetz holt seine Arbeit beim Dienst "pool",
+    # und der bekommt sie von DIESER Node. Welcher Pool und warum: mining.py.
+    # Was die Miner leisten, schreibt diese Anwendung mit: miningbuch.py.
 
     def _mining_port() -> Optional[str]:
         """Der Port aus der Compose -- oder None, wenn sie den Dienst nicht
@@ -2176,24 +2183,51 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                         "die Vorgabe.")
             return ""
 
-    def _mining_conf_soll(zugang: Any) -> str:
-        return mining.baue_conf(netz.adresse(konf.netz_praefix, "bitcoind"),
-                                konf.bitcoind_rpc_port, zugang,
-                                name=_pool_name())
+    def _pool_adresse() -> str:
+        """Wohin die Belohnung geht -- leer, solange niemand etwas
+        eingetragen hat. Geprueft wurde sie beim Eintragen von bitcoind."""
+        return str((zustand.laden().miningwahl or {}).get("adresse") or "")
+
+    def _mining_conf_soll(schluessel: miningschluessel.Poolschluessel) -> str:
+        return mining.baue_conf(schluessel, _pool_adresse(), _pool_name())
+
+    def _mining_an() -> bool:
+        return (ablage.status(mining.DIENST).zustand
+                == services.Zustand.FREIGEGEBEN)
+
+    def mining_umziehen() -> None:
+        """Von public-pool (bis 1.12.0) auf den Pool mit Stratum V2.
+
+        Muss VOR bitcoind_netz_nachziehen laufen: danach richtet sich, ob der
+        Socket in die bitcoind.conf kommt, und beides zusammen kostet so nur
+        einen Neustart. Wer Mining nie eingeschaltet hat, hat keine pool.conf
+        -- und bekommt auch keinen Schluessel.
+        """
+        try:
+            if (ablage.lies(mining.DIENST) is None
+                    or miningschluessel.gibt_es(ablage)):
+                return
+            miningschluessel.hole_oder_erzeuge(ablage)
+            ablage.loesche_geheim(nodeconfig.FRUEHERES_MINING_GEHEIMNIS)
+            log.warning("Mining zieht auf Stratum V2 um. Miner brauchen jetzt "
+                        "den Schluessel des Pools, und der Pool eine Adresse "
+                        "fuer die Belohnung -- beides steht unter Mining.")
+        except Exception:                                        # nosec B902
+            log.exception("Umzug des Mining-Dienstes fehlgeschlagen")
 
     def mining_nachziehen() -> bool:
         """Die pool.conf auf den Stand bringen, der zu diesem Abbild gehoert
         -- nur aus Dateien, ohne RPC.
 
         Laeuft in jedem Durchgang des Waechters. Ist Mining nie eingeschaltet
-        worden, gibt es weder Datei noch Zugang, und es passiert nichts.
+        worden, gibt es weder Datei noch Schluessel, und es passiert nichts.
         """
         try:
             vorhanden = ablage.lies(mining.DIENST)
-            zugang = nodeconfig.hole_mining_zugang(ablage)
-            if vorhanden is None or zugang is None:
+            schluessel = miningschluessel.hole(ablage)
+            if vorhanden is None or schluessel is None:
                 return False
-            soll = _mining_conf_soll(zugang)
+            soll = _mining_conf_soll(schluessel)
             if soll == vorhanden:
                 return False
             ablage.schreibe(mining.DIENST, soll)
@@ -2203,31 +2237,126 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             log.exception("Nachziehen des Mining-Dienstes fehlgeschlagen")
             return False
 
+    zaehlwerk = miningbuch.Miningbuch(auswertung)
+    fundbuch = miningfunde.Fundbuch(
+        auswertung, os.path.join(konf.fast, "bitcoind"))
+    MINING_TAKT_SEKUNDEN = 10.0
+    mineradressen: Dict[str, Dict] = {"stand": {}}
+
+    def _mineradresse_pruefen(adresse: str) -> Optional[str]:
+        try:
+            return adressabfrage.pruefe(knotenverbindung(), adresse)
+        except adressabfrage.AdresseUngueltig:
+            return ""
+        except (rpc.NichtErreichbar, rpc.RpcFehler):
+            return None
+
+    def _mit_geprueften_adressen(geraet: Dict) -> Dict:
+        """Zu jeder Adresse in einem Miner, ob sie gilt. None: noch nicht
+        geprueft."""
+        stand = mineradressen["stand"]
+        adressen = []
+        for roh in geraet["adressen"]:
+            geprueft = stand.get(roh)
+            adressen.append({
+                "adresse": geprueft or roh,
+                "gilt": None if geprueft is None else bool(geprueft)})
+        return {**geraet, "adressen": adressen}
+
+    def mining_durchgang(jetzt: float) -> None:
+        """Einmal beim Pool nachsehen, buchen und gefundene Bloecke
+        verfolgen."""
+        stand = mining.lies_stand(netz.adresse(konf.netz_praefix,
+                                               mining.DIENST))
+        fundbuch.merke_finder(zaehlwerk.nimm(stand, jetzt))
+        if stand is not None:
+            mineradressen["stand"] = mining.pruefe_adressen(
+                stand["kanaele"], mineradressen["stand"],
+                _mineradresse_pruefen)
+        fundbuch.sieh_nach(knotenverbindung(), jetzt)
+
+    def mining_mitschreiben() -> None:
+        """Der Dauerlaeufer: solange Mining an ist, alle paar Sekunden."""
+        while not beenden.is_set() and _mining_an():
+            try:
+                mining_durchgang(time.time())
+            except Exception:                                    # nosec B902
+                # Ein Fehler darf das Mitschreiben nicht beenden -- was in
+                # diesem Durchgang fehlt, steckt im naechsten Zuwachs.
+                log.exception("Mitschreiben des Minings fehlgeschlagen")
+            beenden.wait(MINING_TAKT_SEKUNDEN)
+        zaehlwerk.halte_an(time.time())
+
+    def mining_anstossen() -> None:
+        if zustand.laden().eingerichtet and _mining_an():
+            im_hintergrund("mining-buch", mining_mitschreiben)
+
+    app.state.mining_durchgang = mining_durchgang
+
+    def _mining_zustand(lage: Optional[Dict],
+                        dienst: Optional[Dict]) -> str:
+        """Was auf der Seite oben steht: laeuft der Pool, und wenn nicht,
+        woran liegt es?"""
+        if not _pool_adresse():
+            return "ohne_adresse"
+        if dienst is None:
+            return "keine_auskunft"
+        if dienst["bereit"]:
+            return "bereit"
+        if lage is None:
+            return "core_weg"
+        if lage.get("im_erstsync"):
+            return "erstsync"
+        if dienst["grund"] == "template_provider_unreachable":
+            # Core antwortet der Anwendung, aber der Socket fehlt: dann
+            # laeuft ein Abbild, das ihn noch nicht kennt.
+            socket = Path(konf.fast) / "bitcoind" / nodeconfig.MINING_SOCKET
+            return "core_weg" if socket.exists() else "core_abbild_alt"
+        return "nicht_bereit"
+
+    def _mining_netz(lage: Optional[Dict]) -> Dict[str, Any]:
+        """Das Netz, gegen das hier gerechnet wird -- alles von dieser Node
+        und nur, was ohnehin schon dasteht (kennzahlen_auffrischen)."""
+        kz = kennzahlen_stand["wert"] or {}
+        stufe = kz.get("schwierigkeit") or {}
+        vorlage = kz.get("naechster_block") or {}
+        return {
+            "schwierigkeit": stufe.get("wert") or (lage or {}).get(
+                "difficulty"),
+            "anpassung_prozent": stufe.get("aenderung_prozent"),
+            "anpassung_bloecke": stufe.get("bloecke_bis_anpassung"),
+            "leistung": kz.get("netzleistung"),
+            "hoehe": (lage or {}).get("hoehe"),
+            "blockzeit": (lage or {}).get("blockzeit") or None,
+            "belohnung_sat": vorlage.get("belohnung_sat"),
+            "gebuehren_sat": vorlage.get("gebuehren_sat"),
+        }
+
     @api.get("/mining", dependencies=geschuetzt)
     def mining_lesen() -> Dict:
-        """Ist Mining an, was traegt man im Miner ein, und was tut sich?
+        """Alles fuer die Mining-Seite: der Pool, die Geraete, das Netz, und
+        was man im Miner eintraegt.
 
-        Der Stand kommt vom Dienst selbst (Geraete, Leistung, Bestwerte),
-        die Schwierigkeit aus der zuletzt geholten Lage dieser Node -- ohne
-        neue Abfrage, aus demselben Grund wie bei den Netzwegen: die Seite
-        soll nicht stehen, waehrend bitcoind den chainstate schreibt.
+        Nichts davon fragt hier bitcoind oder den Pool: gelesen wird, was der
+        Dauerlaeufer und der Sammler zuletzt geholt haben. Die Seite soll
+        nicht stehen, waehrend bitcoind den chainstate schreibt.
         """
         e = zustand.laden()
         if not e.eingerichtet:
             return {"eingerichtet": False}
-        an = (ablage.status(mining.DIENST).zustand
-              == services.Zustand.FREIGEGEBEN)
-        zugang = nodeconfig.hole_mining_zugang(ablage)
+        an = _mining_an()
+        mining_anstossen()
         btc = ablage.lies("bitcoind") or ""
-        dienst = netz.adresse(konf.netz_praefix, mining.DIENST)
-        stand = mining.lies_stand(dienst) if an else None
         lage = lage_ohne_warten()
-        schwierigkeit = (lage or {}).get("difficulty")
-        return {
+        jetzt = time.time()
+        schluessel = miningschluessel.hole(ablage)
+        antwort: Dict[str, Any] = {
             "eingerichtet": True,
             "verfuegbar": _mining_port() is not None,
             "an": an,
             "port": _mining_port(),
+            "schluessel": schluessel.oeffentlich if schluessel else None,
+            "adresse": _pool_adresse(),
             # Die Adresse der NAS im Heimnetz, wie die Electrum-Karte sie
             # sich gemerkt hat -- eine Stelle fuer beide. Die Anwendung kann
             # sie nicht selbst wissen: im Container sieht sie nur ihr
@@ -2237,42 +2366,59 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             # heran. Dann soll die Seite das sagen.
             "nur_lokal": (konf.mining_bind or "").strip() in (
                 "127.0.0.1", "localhost", "::1"),
-            # Das erste Einschalten traegt den Zugang in die bitcoind.conf
+            # Das erste Einschalten traegt den Socket in die bitcoind.conf
             # ein, und bitcoind startet dafuer einmal neu.
-            "bitcoind_neustart": not (
-                zugang and nodeconfig.lies_mining_rpcauth(btc)
-                == zugang.rpcauth),
-            "im_erstsync": (None if lage is None
-                            else bool(lage.get("im_erstsync"))),
-            "schwierigkeit": schwierigkeit,
+            "bitcoind_neustart": not nodeconfig.lies_mining_ipc(btc),
             # Die Uhr der NAS: danach steht auf der Seite, wie lange der
             # letzte Share her ist.
-            "jetzt": int(time.time()),
+            "jetzt": int(jetzt),
             "pool_name": _pool_name(),
             "pool_name_vorgabe": mining.KENNUNG,
-            "stand": stand,
-            # Antwortet der Dienst schon auf die erste Frage nicht, wartet die
-            # Seite nicht noch auf eine zweite.
-            "verlauf": (mining.lies_verlauf(dienst, time.time())
-                        if stand else None),
-            "aussicht": (mining.aussicht(stand["hashrate"], schwierigkeit)
-                         if stand else None),
+            "speicher": auswertung.verfuegbar,
         }
+        if not an:
+            return antwort
+        dienst = zaehlwerk.dienst()
+        uebersicht = zaehlwerk.uebersicht(jetzt)
+        netzlage = _mining_netz(lage)
+        pool = uebersicht["pool"]
+        return {
+            **antwort,
+            "zustand": _mining_zustand(lage, dienst),
+            "dienst": dienst,
+            "pool": pool,
+            "geraete": [_mit_geprueften_adressen(g)
+                        for g in uebersicht["geraete"]],
+            "funde": auswertung.mining_funde(),
+            "netz": netzlage,
+            # Mit dem ruhigsten Wert, den es gibt: der Schnitt der letzten
+            # Stunde schwankt viel weniger als der Augenblick.
+            "aussicht": mining.aussicht(pool["stunde"] or pool["jetzt"],
+                                        netzlage["schwierigkeit"]),
+        }
+
+    @api.get("/mining/verlauf", dependencies=geschuetzt)
+    def mining_verlauf(stunden: int = 24) -> Dict:
+        """Die Leistung des Pools ueber einen Tag, eine Woche oder einen
+        Monat."""
+        if stunden not in miningbuch.ZEITRAEUME:
+            raise HTTPException(400, {"meldung": "e_fehler"})
+        return {"stunden": stunden,
+                "verlauf": zaehlwerk.verlauf(time.time(), stunden)}
 
     @api.post("/mining", dependencies=geschuetzt)
     def mining_setzen(wahl: Miningwahl) -> Dict:
         """Mining ein- oder ausschalten.
 
         Aus: nur die Freigabe zuruecknehmen -- der Dienst faehrt herunter.
-        Zugang und Datei bleiben, und das naechste Einschalten startet
+        Schluessel und Datei bleiben, und das naechste Einschalten startet
         bitcoind nicht noch einmal neu.
 
-        An: beim ersten Mal den eigenen Zugang anlegen und in die
-        bitcoind.conf eintragen (durch denselben Trichter wie der Waechter,
-        soll_rpc), dann die pool.conf schreiben und freigeben.
+        An: beim ersten Mal den Schluessel des Pools anlegen und den Socket in
+        die bitcoind.conf eintragen (durch denselben Trichter wie der
+        Waechter, soll_rpc), dann die pool.conf schreiben und freigeben.
         """
-        e = zustand.laden()
-        if not e.eingerichtet:
+        if not zustand.laden().eingerichtet:
             raise HTTPException(409, {"meldung": "noch_nicht_eingerichtet"})
         if not wahl.an:
             ablage.sperre(mining.DIENST)
@@ -2280,26 +2426,34 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             return {"ok": True, "an": False, "bitcoind_neustart": False}
         if _mining_port() is None:
             raise HTTPException(409, {"meldung": "compose_ohne_mining"})
+        # Ohne Adresse nimmt der Pool keinen Miner an. Dann lieber gleich
+        # sagen, was fehlt, als einen Dienst einschalten, der nichts tut.
+        if not _pool_adresse():
+            raise HTTPException(409, {"meldung": "mi_adresse_fehlt"})
         vorhanden = ablage.lies("bitcoind")
         if not vorhanden:
             raise HTTPException(409, {"meldung": "konfiguration_fehlt"})
-        zugang = nodeconfig.hole_oder_erzeuge_mining_zugang(ablage)
+        schluessel = miningschluessel.hole_oder_erzeuge(ablage)
         neu = soll_rpc(vorhanden)
         neustart = neu != vorhanden
         if neustart:
             ablage.schreibe("bitcoind", neu)
             ablage.gib_frei("bitcoind")
-        # Den Ordner fuer die Datenbank gibt es seit dem Start dieser
-        # Fassung (storage.FAST_UNTERORDNER). Fehlt er trotzdem -- die
-        # Platte war beim Start nicht da --, entsteht er hier.
-        storage.lege_ablage_an(os.path.join(konf.fast, mining.DIENST))
-        ablage.schreibe(mining.DIENST, _mining_conf_soll(zugang))
+        ablage.schreibe(mining.DIENST, _mining_conf_soll(schluessel))
         ablage.gib_frei(mining.DIENST)
-        log.info("Mining eingeschaltet, Stratum auf Port %s%s.",
+        mining_anstossen()
+        log.info("Mining eingeschaltet, Stratum V2 auf Port %s%s.",
                  _mining_port(),
-                 " -- bitcoind startet einmal neu fuer den eigenen Zugang"
+                 " -- bitcoind startet einmal neu fuer den Mining-Socket"
                  if neustart else "")
         return {"ok": True, "an": True, "bitcoind_neustart": neustart}
+
+    def _miningwahl_merken(**neu: str) -> bool:
+        """Name oder Adresse festhalten. Gibt zurueck, ob der Dienst dafuer
+        gerade neu startet."""
+        with zustand.aendern() as e:
+            e.miningwahl = {**(e.miningwahl or {}), **neu}
+        return mining_nachziehen() and _mining_an()
 
     @api.post("/mining/name", dependencies=geschuetzt)
     def mining_benennen(wahl: Poolname) -> Dict:
@@ -2315,12 +2469,28 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             name = mining.pruefe_poolname(wahl.name)
         except ValueError:
             raise HTTPException(400, {"meldung": "mi_name_ungueltig"})
-        with zustand.aendern() as e:
-            e.miningwahl = {**(e.miningwahl or {}), "name": name}
-        geaendert = mining_nachziehen()
-        an = (ablage.status(mining.DIENST).zustand
-              == services.Zustand.FREIGEGEBEN)
-        return {"ok": True, "pool_name": name, "neustart": geaendert and an}
+        return {"ok": True, "pool_name": name,
+                "neustart": _miningwahl_merken(name=name)}
+
+    @api.post("/mining/adresse", dependencies=geschuetzt)
+    def mining_auszahlung(wahl: Auszahlung) -> Dict:
+        """Wohin die Belohnung eines gefundenen Blocks geht.
+
+        Geprueft von bitcoind selbst, bevor irgendetwas gespeichert wird: eine
+        Adresse mit Tippfehler, und der Fund gehoerte niemandem. Ist bitcoind
+        gerade nicht da, wird nichts uebernommen.
+        """
+        if not zustand.laden().eingerichtet:
+            raise HTTPException(409, {"meldung": "noch_nicht_eingerichtet"})
+        try:
+            gueltig = adressabfrage.pruefe(knotenverbindung(), wahl.adresse)
+        except adressabfrage.AdresseUngueltig:
+            raise HTTPException(400, {"meldung": "mi_adresse_ungueltig"})
+        except (rpc.NichtErreichbar, rpc.RpcFehler):
+            raise HTTPException(503, {"meldung": "mi_adresse_ungeprueft"})
+        log.info("Neue Auszahlungsadresse fuer den Mining-Pool.")
+        return {"ok": True, "adresse": gueltig,
+                "neustart": _miningwahl_merken(adresse=gueltig)}
 
     @api.post("/knoten/adresse", dependencies=geschuetzt)
     def adresse_setzen(wahl: Adresswahl) -> Dict:
@@ -2517,14 +2687,17 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                                else kennzahlen.naechster_block(knoten),
             "gebuehren": None if im_erstsync else kennzahlen.gebuehren(knoten),
             "schwierigkeit": kennzahlen.schwierigkeit(knoten, lage),
+            "netzleistung": None if im_erstsync
+                            else kennzahlen.netzleistung(knoten),
         })
         if not im_erstsync:
             verlauf_anstossen(int(lage.get("hoehe") or 0))
             # Waehrend des Abgleichs nicht: unsere juengsten Bloecke sind dann
             # Jahre alt, und ihr Takt sagt ueber das heutige Netz nichts.
             takt_anstossen(int(lage.get("hoehe") or 0))
-        # Der HTLC-Dauerlaeufer. Kostet nichts, wenn er schon laeuft.
+        # Die Dauerlaeufer. Kostet nichts, wenn sie schon laufen.
         htlc_anstossen()
+        mining_anstossen()
 
     @api.get("/logs", dependencies=geschuetzt)
     def logs_quellen() -> Dict:
@@ -8069,14 +8242,13 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
         """
         wallet = nodeconfig.hole_oder_erzeuge_wallet_zugang(ablage)
         in_datei = nodeconfig.lies_wallet_rpcauth(vorhanden)
-        # Seit 1.9.0 auch der Zugang des Mining-Dienstes -- aber nur, wenn
-        # es ihn gibt: hole_mining_zugang legt nichts an. Wer nie mined,
-        # bekommt keine Zeile, die niemand braucht.
-        mining_zugang = nodeconfig.hole_mining_zugang(ablage)
-        mining_soll = mining_zugang.rpcauth if mining_zugang else ""
+        # Seit 1.9.0 auch der Mining-Dienst -- aber nur, wenn er schon einmal
+        # an war. Wer nie mined, bekommt keine Zeile, die niemand braucht.
+        mining_soll = miningschluessel.gibt_es(ablage)
         if (nodeconfig.lies_rpc_compose_netz(vorhanden) == konf.compose_netz
                 and in_datei == wallet.rpcauth
-                and nodeconfig.lies_mining_rpcauth(vorhanden) == mining_soll):
+                and nodeconfig.lies_mining_ipc(vorhanden) == mining_soll
+                and not nodeconfig.hat_frueheren_mining_zugang(vorhanden)):
             return vorhanden
         if not in_datei:
             neu = nodeconfig.erneuere_zugang(ablage)
@@ -8786,6 +8958,7 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
                             "hinterlegt -- sie kommt beim naechsten "
                             "Durchgang.", ONION_FRIST_WAECHTER_SEKUNDEN,
                             ", ".join(fehlt))
+        mining_umziehen()
         netz_neu = bitcoind_netz_nachziehen()
         mining_nachziehen()
         if tor_neu or netz_neu:
@@ -8853,6 +9026,7 @@ def baue_app(konf: Optional[settings.Einstellungen] = None) -> FastAPI:
             return
         aufraeumstand["zuletzt"] = jetzt
         auswertung.aufraeumen()
+        auswertung.mining_aufraeumen(miningbuch.AUFBEWAHRUNG_TAGE)
 
 
 
