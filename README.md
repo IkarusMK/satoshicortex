@@ -311,13 +311,13 @@ Dark, dense, tabular — built to be read at a glance, not to be pretty in a
 screenshot. German and English, switchable at any moment; the toggle sits top
 right.
 
-**The overview.** Chain progress, the price, your balance split three ways,
-Lightning state, the block pace up to the next halving, and what your node
-contributes to the network.
+**The overview.** Chain progress, whether your miners are running, the price,
+your balance split three ways, Lightning state, the block pace up to the next
+halving, and what your node contributes to the network.
 
 <p align="center">
   <img src="assets/screenshots/10-overview.png" width="90%"
-       alt="Overview: chain progress, price, balance, Lightning state, block time, participation and services">
+       alt="Overview: chain progress, mining with active miners and hash rate, price, balance, Lightning state, block time, participation and services">
 </p>
 
 **What your node gives back.** Connections by network, what it has served and
